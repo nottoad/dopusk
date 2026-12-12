@@ -481,6 +481,24 @@ export const ROUTES = {
     access: "holder_or_admin",
     caller: "holder, admin",
   },
+  "serviceCredentials.issue": {
+    method: "POST",
+    path: "/api/grants/:id/credential",
+    access: "holder",
+    caller: "service identity owner",
+  },
+  "serviceCredentials.pickup": {
+    method: "POST",
+    path: "/api/service-credentials/:id/pickup",
+    access: "holder",
+    caller: "service identity owner",
+  },
+  "serviceCredentials.list": {
+    method: "GET",
+    path: "/api/grants/:id/credentials",
+    access: "holder_or_admin",
+    caller: "service identity owner, admin",
+  },
 
   "people.list": {
     method: "GET",

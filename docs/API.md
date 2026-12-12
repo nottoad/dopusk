@@ -202,6 +202,16 @@ For browser delivery, `deviceName` is 1–64 characters after trimming. `deviceP
 
 `Device` is `{ id, grantId, systemCode, endpoint, protocol, name, origin, publicKey?, address?, hasPsk?, lastSeenAt?, certNotAfter?, createdAt, deliveredAt? }`. The lists show devices whose revocation has not been recorded. `lastSeenAt` and `hasPsk` depend on the latest membership snapshot. WireGuard, AmneziaWG, and OpenVPN profiles are delivered by email as soon as the grant first becomes active without devices, subject to the per-person limit for that endpoint (`maxDevicesPerPerson`, default 3). The API returns `409 grant_not_active` for inactive grants, `409 vpn_endpoint_unknown` when profile delivery is unavailable, and `409 vpn_device_limit` when the endpoint has reached its limit. A queued issuance rechecks the limit at execution and may report `vpn_device_limit`, `vpn_address_pool_exhausted`, `vpn_key_in_use`, or `vpn_account_unsupported` via task polling.
 
+## Service credentials
+
+| Method | Path | Caller | DTO |
+|---|---|---|---|
+| POST | `/api/grants/:id/credential` | service identity owner | `{ recipientKey }` → `202 { taskId }`: queue rotation and sealed browser delivery of an access token for an active grant of the caller's service identity. Administrators who do not own the service identity, the service identity itself, and other callers receive `404 not_found`. Invalid keys or unexpected fields return `422 validation`. |
+| POST | `/api/service-credentials/:id/pickup` | service identity owner | Claim a sealed service credential once → `200 { sealed }` with `Cache-Control: no-store`. Missing, foreign, expired, revoked, or previously claimed pickups return `404 not_found`. |
+| GET | `/api/grants/:id/credentials` | service identity owner, admin | `{ items: ServiceCredential[] }`: credential metadata for a service identity grant (`id`, `grantId`, `externalId`, `issuedAt`, `expiresAt`, `deliveredAt?`, `revokedAt?`, `issuedBy?`), newest first. Never returns a secret or digest. Unknown or non-owned grants return `404 not_found` for non-admins. |
+
+`recipientKey` is the concatenated ML-KEM-768 and X25519 public keys (1,216 bytes total) encoded in unpadded Base64url (1,622 characters). Poll the order with `GET /api/tasks/:id` and read `result.credentialId`, then claim the ciphertext via `POST /api/service-credentials/:id/pickup` and open it with HKDF label `dopusk/service-credential/v1` and context `[credentialId, grantId, taskId, ownerPersonId]`. Pickups expire five minutes after issuance; an unclaimed pickup is deleted by worker cleanup without revoking the token. Rotating an access token immediately revokes the previous token in the target system. If the service identity's owner changes between ordering and execution, the task fails permanently with `owner_changed` without rotating the token. If no active token exists in the target system, the task fails permanently with `credential_inactive` without creating a new bot.
+
 ## People, onboarding, offboarding
 
 | Method | Path | Caller | DTO |

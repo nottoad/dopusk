@@ -16,6 +16,7 @@ export const CONNECTOR_ERROR_REASONS = [
   "yandex_mdb_connection_budget_exceeded",
   "yandex_mdb_iam_subject_missing",
   "yandex_mdb_iam_subject_conflict",
+  "credential_inactive",
   "system_unavailable",
   "unknown",
 ] as const;
@@ -59,12 +60,9 @@ export class ConnectorSecretRejectedError extends ConnectorError {
   }
 }
 
-// TEMP(own credential_inactive reason code in contract/i18n, #74 R5, remove when R5 adds credential error codes)
 export class ConnectorCredentialInactiveError extends ConnectorError {
-  readonly credentialReason = "credential_inactive" as const;
-
   constructor(technical: string) {
-    super("permanent", "account_missing", technical);
+    super("permanent", "credential_inactive", technical);
     this.name = "ConnectorCredentialInactiveError";
   }
 }

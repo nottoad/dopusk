@@ -122,4 +122,35 @@ export const serviceIdentities = {
   "serviceIdentities.agents.reveal.copy": "Скопировать ключ",
   "serviceIdentities.agents.reveal.copied": "Скопировано",
   "serviceIdentities.agents.reveal.done": "Готово",
+
+  "serviceIdentities.credentials.title": "Токены доступа",
+  "serviceIdentities.credentials.colResource": "Ресурс",
+  "serviceIdentities.credentials.colTokenId": "ID токена",
+  "serviceIdentities.credentials.colExpires": "Истекает",
+  "serviceIdentities.credentials.colStatus": "Статус",
+  "serviceIdentities.credentials.statusActive": "Активен",
+  "serviceIdentities.credentials.statusRevoked": "Отозван",
+  "serviceIdentities.credentials.deliveredAt": "Получен: {date}",
+  "serviceIdentities.credentials.notPickedUp": "Ещё не\u00a0забран",
+  "serviceIdentities.credentials.issueAction": "Выпустить токен",
+  "serviceIdentities.credentials.issue.title": "Выпустить токен доступа",
+  "serviceIdentities.credentials.issue.description":
+    "Ротация и\u00a0одноразовая выдача токена доступа для ресурса {resource} ({system}).",
+  "serviceIdentities.credentials.issue.rotationWarning":
+    "Выпуск нового токена сразу отключает прежний токен в\u00a0целевой системе. Сервисы со\u00a0старым токеном перестанут работать немедленно.",
+  "serviceIdentities.credentials.issue.unsupportedBrowser":
+    "Этот браузер не\u00a0поддерживает запечатанный забор токена (ML-KEM-768). Откройте dopusk в\u00a0актуальном браузере.",
+  "serviceIdentities.credentials.issue.confirm": "Выпустить токен",
+  "serviceIdentities.credentials.issue.busy": "Выпускаем…",
+  "serviceIdentities.credentials.issue.error":
+    "Не\u00a0удалось выпустить токен доступа. Повторите попытку.",
+  "serviceIdentities.credentials.issue.pickupError":
+    "Токен обновлён, но\u00a0запечатанный забор не\u00a0удался или истёк. Выпустите токен заново.",
+  "serviceIdentities.credentials.reveal.title": "Сохраните токен доступа",
+  "serviceIdentities.credentials.reveal.warning":
+    "Токен показывается один раз и\u00a0не\u00a0хранится в\u00a0dopusk. Скопируйте его до\u00a0закрытия окна.",
+  "serviceIdentities.credentials.reveal.copy": "Скопировать токен",
+  "serviceIdentities.credentials.reveal.copied": "Скопировано",
+  "serviceIdentities.credentials.reveal.copiedToast": "Токен скопирован",
+  "serviceIdentities.credentials.reveal.done": "Готово",
 } as const;

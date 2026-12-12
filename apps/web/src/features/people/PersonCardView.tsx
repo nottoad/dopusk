@@ -66,6 +66,7 @@ import { accessLevelLabel } from "../request-form/accessLevel";
 import {
   ChangeServiceIdentityOwnerDialog,
   RetireServiceIdentityDialog,
+  ServiceCredentialsPanel,
 } from "../service-identities";
 import { PersonSignInMethodsPanel } from "../sessions/PersonSignInMethodsPanel";
 import {
@@ -1369,6 +1370,16 @@ export function PersonCardView({
               ) : null}
 
               {isAdmin ? <VpnDevicesPanel personId={person.id} readOnly={isMerged} /> : null}
+
+              {isServiceIdentity &&
+              (isServiceIdentityOwner || isAdmin) &&
+              activeGrants.length > 0 ? (
+                <ServiceCredentialsPanel
+                  grants={activeGrants}
+                  ownerPersonId={person.owner?.id}
+                  canIssue={isServiceIdentityOwner && person.status === "active" && !isMerged}
+                />
+              ) : null}
 
               {!isServiceIdentity &&
               card.serviceIdentities !== undefined &&

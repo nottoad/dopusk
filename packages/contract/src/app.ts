@@ -328,12 +328,19 @@ import {
   adminServiceIdentitiesListResponseSchema,
   type CreateServiceIdentityBody,
   createServiceIdentityBodySchema,
+  type GrantServiceCredentialsResponse,
+  grantServiceCredentialsResponseSchema,
+  type IssueServiceCredentialBody,
+  issueServiceCredentialBodySchema,
   type MyServiceIdentitiesResponse,
   myServiceIdentitiesResponseSchema,
   type RetireServiceIdentityBody,
   retireServiceIdentityBodySchema,
+  type ServiceCredentialPickupResponse,
   type ServiceIdentity,
   type SetServiceIdentityOwnerBody,
+  serviceCredentialParamsSchema,
+  serviceCredentialPickupResponseSchema,
   serviceIdentityParamsSchema,
   serviceIdentitySchema,
   setServiceIdentityOwnerBodySchema,
@@ -654,6 +661,18 @@ export interface ContractHandlers {
     VpnDevicesResponse
   >;
   "vpn.revokeDevice": RouteHandler<HandlerBaseContext & { params: { id: number } }, TaskAccepted>;
+  "serviceCredentials.issue": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: IssueServiceCredentialBody },
+    TaskAccepted
+  >;
+  "serviceCredentials.pickup": RouteHandler<
+    HandlerBaseContext & { params: { id: number } },
+    ServiceCredentialPickupResponse
+  >;
+  "serviceCredentials.list": RouteHandler<
+    HandlerBaseContext & { params: { id: number } },
+    GrantServiceCredentialsResponse
+  >;
 
   "people.list": RouteHandler<HandlerBaseContext & { query: PeopleListQuery }, PeopleListResponse>;
   "people.duplicates": RouteHandler<HandlerBaseContext, PeopleDuplicatesResponse>;
@@ -1560,6 +1579,40 @@ function registerRoutes(
         status(202, await getHandler("vpn.revokeDevice")({ request, headers, params })),
       { params: grantIdParamsSchema, response: withErrors(202, taskAcceptedSchema) },
     )
+    .post(
+      "/grants/:id/credential",
+      async ({ request, headers, params, body, status }) =>
+        status(
+          202,
+          await getHandler("serviceCredentials.issue")({ request, headers, params, body }),
+        ),
+      {
+        params: grantIdParamsSchema,
+        body: issueServiceCredentialBodySchema,
+        response: withErrors(202, taskAcceptedSchema),
+      },
+    )
+    .post(
+      "/service-credentials/:id/pickup",
+      async ({ request, headers, params, set }) => {
+        const result = await getHandler("serviceCredentials.pickup")({ request, headers, params });
+        set.headers["cache-control"] = "no-store";
+        return result;
+      },
+      {
+        params: serviceCredentialParamsSchema,
+        response: withErrors(200, serviceCredentialPickupResponseSchema),
+      },
+    )
+    .get(
+      "/grants/:id/credentials",
+      ({ request, headers, params }) =>
+        getHandler("serviceCredentials.list")({ request, headers, params }),
+      {
+        params: grantIdParamsSchema,
+        response: withErrors(200, grantServiceCredentialsResponseSchema),
+      },
+    )
     .get(
       "/people",
       ({ request, headers, query }) => getHandler("people.list")({ request, headers, query }),
@@ -2228,6 +2281,13 @@ export function generateOpenApiDocument(): OpenApiDocument {
   const pickup = generated.paths["/api/vpn/devices/{id}/pickup"]?.post?.responses?.[200];
   if (pickup && "description" in pickup) {
     pickup.headers = { "Cache-Control": { schema: { type: "string", enum: ["no-store"] } } };
+  }
+  const credentialPickup =
+    generated.paths["/api/service-credentials/{id}/pickup"]?.post?.responses?.[200];
+  if (credentialPickup && "description" in credentialPickup) {
+    credentialPickup.headers = {
+      "Cache-Control": { schema: { type: "string", enum: ["no-store"] } },
+    };
   }
 
   return {

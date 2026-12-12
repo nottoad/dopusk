@@ -106,4 +106,34 @@ export const serviceIdentities = {
   "serviceIdentities.agents.reveal.copy": "复制密钥",
   "serviceIdentities.agents.reveal.copied": "已复制",
   "serviceIdentities.agents.reveal.done": "完成",
+
+  "serviceIdentities.credentials.title": "访问令牌",
+  "serviceIdentities.credentials.colResource": "资源",
+  "serviceIdentities.credentials.colTokenId": "令牌 ID",
+  "serviceIdentities.credentials.colExpires": "到期时间",
+  "serviceIdentities.credentials.colStatus": "状态",
+  "serviceIdentities.credentials.statusActive": "有效",
+  "serviceIdentities.credentials.statusRevoked": "已撤销",
+  "serviceIdentities.credentials.deliveredAt": "已领取：{date}",
+  "serviceIdentities.credentials.notPickedUp": "尚未领取",
+  "serviceIdentities.credentials.issueAction": "签发令牌",
+  "serviceIdentities.credentials.issue.title": "签发访问令牌",
+  "serviceIdentities.credentials.issue.description":
+    "为 {resource}（{system}）轮换并一次性发放访问令牌。",
+  "serviceIdentities.credentials.issue.rotationWarning":
+    "签发新令牌会立即吊销目标系统中的旧令牌。使用旧令牌的服务将立刻失效。",
+  "serviceIdentities.credentials.issue.unsupportedBrowser":
+    "当前浏览器不支持加密领取令牌（ML-KEM-768）。请使用新版浏览器打开 dopusk。",
+  "serviceIdentities.credentials.issue.confirm": "签发令牌",
+  "serviceIdentities.credentials.issue.busy": "签发中…",
+  "serviceIdentities.credentials.issue.error": "无法签发访问令牌，请重试。",
+  "serviceIdentities.credentials.issue.pickupError":
+    "令牌已轮换，但加密领取失败或已过期。请重新签发令牌。",
+  "serviceIdentities.credentials.reveal.title": "保存您的访问令牌",
+  "serviceIdentities.credentials.reveal.warning":
+    "此令牌仅显示一次且不会保存在 dopusk 中，请在关闭前立即复制。",
+  "serviceIdentities.credentials.reveal.copy": "复制令牌",
+  "serviceIdentities.credentials.reveal.copied": "已复制",
+  "serviceIdentities.credentials.reveal.copiedToast": "已复制令牌",
+  "serviceIdentities.credentials.reveal.done": "完成",
 } as const;

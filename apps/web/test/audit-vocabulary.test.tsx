@@ -103,6 +103,8 @@ const BACKEND_AUDIT_ACTIONS = [
   "service_identity.created",
   "service_identity.owner_changed",
   "service_identity.retired",
+  "service_credential.issued",
+  "service_credential.delivered",
 ] as const;
 
 const BACKEND_OBJECT_TYPES = [
@@ -124,6 +126,7 @@ const BACKEND_OBJECT_TYPES = [
   "recertification_campaign",
   "recertification_item",
   "agent_credential",
+  "service_credential",
 ] as const;
 
 beforeAll(() => {

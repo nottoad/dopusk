@@ -109,6 +109,11 @@ export const reason = {
     "Выберите поддерживаемый открытый SSH-ключ и\u00a0повторите",
   "reason.connector.ssh_ca_algorithm_unavailable": "алгоритм подписи SSH CA недоступен",
   "reason.connector.ssh_ca_algorithm_unavailable.action": "Проверьте настройки SSH CA",
+  "reason.connector.credential_inactive": "токен доступа больше не\u00a0действует в\u00a0системе",
+  "reason.connector.service_credential_exists":
+    "у\u00a0этой служебной идентичности уже есть действующий токен доступа в\u00a0системе",
+  "reason.connector.owner_changed":
+    "владелец служебной идентичности сменился до\u00a0ротации токена",
   "reason.connector.unknown": "причина не\u00a0определена",
   "reason.connector.unknown.action": "Подробности\u00a0— в\u00a0журнале аудита",
   "reason.check.invalidResult": "Не\u00a0удалось прочитать результат проверки связи",

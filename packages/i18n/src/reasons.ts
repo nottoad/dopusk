@@ -113,6 +113,9 @@ export const WRITING_REASON_CODES = {
     "ssh_grant_inactive",
     "ssh_key_unsupported",
     "ssh_ca_algorithm_unavailable",
+    "credential_inactive",
+    "service_credential_exists",
+    "owner_changed",
     "unknown",
   ],
   drift: [

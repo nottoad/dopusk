@@ -1,6 +1,7 @@
 import type {
   AdminServiceIdentitiesListQuery,
   CreateServiceIdentityBody,
+  IssueServiceCredentialBody,
   RetireServiceIdentityBody,
   SetServiceIdentityOwnerBody,
 } from "@dopusk/contract";
@@ -13,6 +14,7 @@ export const serviceIdentitiesKeys = {
   mine: ["service-identities", "mine"] as const,
   adminList: (query: AdminServiceIdentitiesListQuery = {}) =>
     ["service-identities", "admin", query] as const,
+  grantCredentials: (grantId: number) => ["grants", grantId, "service-credentials"] as const,
 };
 
 export function myServiceIdentitiesQueryOptions() {
@@ -57,4 +59,35 @@ export function retireServiceIdentityAsAdminMutationOptions() {
     mutationFn: async ({ id, body }: { id: number; body?: RetireServiceIdentityBody }) =>
       unwrapEden(await api.api.admin["service-identities"]({ id }).retire.post(body ?? {})),
   });
+}
+
+export function grantServiceCredentialsQueryOptions(grantId: number) {
+  return queryOptions({
+    queryKey: serviceIdentitiesKeys.grantCredentials(grantId),
+    queryFn: async ({ signal }) =>
+      unwrapEden(await api.api.grants({ id: grantId }).credentials.get({ fetch: { signal } })),
+  });
+}
+
+export function issueServiceCredentialMutationOptions() {
+  return mutationOptions({
+    mutationFn: async ({
+      grantId,
+      body,
+      signal,
+    }: {
+      grantId: number;
+      body: IssueServiceCredentialBody;
+      signal: AbortSignal;
+    }) =>
+      unwrapEden(
+        await api.api.grants({ id: grantId }).credential.post(body, { fetch: { signal } }),
+      ),
+  });
+}
+
+export async function pickupServiceCredential(id: number, signal: AbortSignal) {
+  return unwrapEden(
+    await api.api["service-credentials"]({ id }).pickup.post(undefined, { fetch: { signal } }),
+  );
 }

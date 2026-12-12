@@ -2888,6 +2888,9 @@
                             "ssh_grant_inactive",
                             "ssh_key_unsupported",
                             "ssh_ca_algorithm_unavailable",
+                            "credential_inactive",
+                            "service_credential_exists",
+                            "owner_changed",
                             "unknown"
                           ]
                         },
@@ -2986,6 +2989,9 @@
                                   "ssh_grant_inactive",
                                   "ssh_key_unsupported",
                                   "ssh_ca_algorithm_unavailable",
+                                  "credential_inactive",
+                                  "service_credential_exists",
+                                  "owner_changed",
                                   "unknown"
                                 ]
                               },
@@ -3032,6 +3038,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -3091,6 +3100,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -3146,6 +3158,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -3249,6 +3264,9 @@
                                   "ssh_grant_inactive",
                                   "ssh_key_unsupported",
                                   "ssh_ca_algorithm_unavailable",
+                                  "credential_inactive",
+                                  "service_credential_exists",
+                                  "owner_changed",
                                   "unknown"
                                 ]
                               },
@@ -3295,6 +3313,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -4226,6 +4247,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -4309,6 +4333,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     },
@@ -4501,6 +4528,7 @@
                       "enum": [
                         "sync_grant",
                         "issue_vpn_profile",
+                        "issue_credential",
                         "ensure_account",
                         "disable_account",
                         "apply_entitlement",
@@ -4561,6 +4589,9 @@
                         "ssh_grant_inactive",
                         "ssh_key_unsupported",
                         "ssh_ca_algorithm_unavailable",
+                        "credential_inactive",
+                        "service_credential_exists",
+                        "owner_changed",
                         "unknown"
                       ]
                     },
@@ -6263,6 +6294,9 @@
                         "ssh_grant_inactive",
                         "ssh_key_unsupported",
                         "ssh_ca_algorithm_unavailable",
+                        "credential_inactive",
+                        "service_credential_exists",
+                        "owner_changed",
                         "unknown"
                       ]
                     },
@@ -6538,6 +6572,9 @@
                               "ssh_grant_inactive",
                               "ssh_key_unsupported",
                               "ssh_ca_algorithm_unavailable",
+                              "credential_inactive",
+                              "service_credential_exists",
+                              "owner_changed",
                               "unknown"
                             ]
                           }
@@ -7028,6 +7065,9 @@
                               "ssh_grant_inactive",
                               "ssh_key_unsupported",
                               "ssh_ca_algorithm_unavailable",
+                              "credential_inactive",
+                              "service_credential_exists",
+                              "owner_changed",
                               "unknown"
                             ]
                           },
@@ -7666,6 +7706,9 @@
                         "ssh_grant_inactive",
                         "ssh_key_unsupported",
                         "ssh_ca_algorithm_unavailable",
+                        "credential_inactive",
+                        "service_credential_exists",
+                        "owner_changed",
                         "unknown"
                       ]
                     },
@@ -8929,6 +8972,9 @@
                             "ssh_grant_inactive",
                             "ssh_key_unsupported",
                             "ssh_ca_algorithm_unavailable",
+                            "credential_inactive",
+                            "service_credential_exists",
+                            "owner_changed",
                             "unknown"
                           ]
                         },
@@ -10279,6 +10325,9 @@
                         "ssh_grant_inactive",
                         "ssh_key_unsupported",
                         "ssh_ca_algorithm_unavailable",
+                        "credential_inactive",
+                        "service_credential_exists",
+                        "owner_changed",
                         "unknown"
                       ]
                     },
@@ -11089,6 +11138,9 @@
                         "ssh_grant_inactive",
                         "ssh_key_unsupported",
                         "ssh_ca_algorithm_unavailable",
+                        "credential_inactive",
+                        "service_credential_exists",
+                        "owner_changed",
                         "unknown"
                       ]
                     },
@@ -11905,6 +11957,9 @@
                         "ssh_grant_inactive",
                         "ssh_key_unsupported",
                         "ssh_ca_algorithm_unavailable",
+                        "credential_inactive",
+                        "service_credential_exists",
+                        "owner_changed",
                         "unknown"
                       ]
                     },
@@ -15380,6 +15435,9 @@
                             "ssh_grant_inactive",
                             "ssh_key_unsupported",
                             "ssh_ca_algorithm_unavailable",
+                            "credential_inactive",
+                            "service_credential_exists",
+                            "owner_changed",
                             "unknown"
                           ]
                         },
@@ -15478,6 +15536,9 @@
                                   "ssh_grant_inactive",
                                   "ssh_key_unsupported",
                                   "ssh_ca_algorithm_unavailable",
+                                  "credential_inactive",
+                                  "service_credential_exists",
+                                  "owner_changed",
                                   "unknown"
                                 ]
                               },
@@ -15524,6 +15585,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -15583,6 +15647,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -15638,6 +15705,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -15741,6 +15811,9 @@
                                   "ssh_grant_inactive",
                                   "ssh_key_unsupported",
                                   "ssh_ca_algorithm_unavailable",
+                                  "credential_inactive",
+                                  "service_credential_exists",
+                                  "owner_changed",
                                   "unknown"
                                 ]
                               },
@@ -15787,6 +15860,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -16718,6 +16794,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -16801,6 +16880,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     },
@@ -17590,6 +17672,9 @@
                             "ssh_grant_inactive",
                             "ssh_key_unsupported",
                             "ssh_ca_algorithm_unavailable",
+                            "credential_inactive",
+                            "service_credential_exists",
+                            "owner_changed",
                             "unknown"
                           ]
                         },
@@ -17688,6 +17773,9 @@
                                   "ssh_grant_inactive",
                                   "ssh_key_unsupported",
                                   "ssh_ca_algorithm_unavailable",
+                                  "credential_inactive",
+                                  "service_credential_exists",
+                                  "owner_changed",
                                   "unknown"
                                 ]
                               },
@@ -17734,6 +17822,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -17793,6 +17884,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -17848,6 +17942,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -17951,6 +18048,9 @@
                                   "ssh_grant_inactive",
                                   "ssh_key_unsupported",
                                   "ssh_ca_algorithm_unavailable",
+                                  "credential_inactive",
+                                  "service_credential_exists",
+                                  "owner_changed",
                                   "unknown"
                                 ]
                               },
@@ -17997,6 +18097,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -18928,6 +19031,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -19011,6 +19117,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     },
@@ -19431,6 +19540,9 @@
                             "ssh_grant_inactive",
                             "ssh_key_unsupported",
                             "ssh_ca_algorithm_unavailable",
+                            "credential_inactive",
+                            "service_credential_exists",
+                            "owner_changed",
                             "unknown"
                           ]
                         },
@@ -19529,6 +19641,9 @@
                                   "ssh_grant_inactive",
                                   "ssh_key_unsupported",
                                   "ssh_ca_algorithm_unavailable",
+                                  "credential_inactive",
+                                  "service_credential_exists",
+                                  "owner_changed",
                                   "unknown"
                                 ]
                               },
@@ -19575,6 +19690,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -19634,6 +19752,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -19689,6 +19810,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -19792,6 +19916,9 @@
                                   "ssh_grant_inactive",
                                   "ssh_key_unsupported",
                                   "ssh_ca_algorithm_unavailable",
+                                  "credential_inactive",
+                                  "service_credential_exists",
+                                  "owner_changed",
                                   "unknown"
                                 ]
                               },
@@ -19838,6 +19965,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -20769,6 +20899,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -20852,6 +20985,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     },
@@ -21284,6 +21420,9 @@
                             "ssh_grant_inactive",
                             "ssh_key_unsupported",
                             "ssh_ca_algorithm_unavailable",
+                            "credential_inactive",
+                            "service_credential_exists",
+                            "owner_changed",
                             "unknown"
                           ]
                         },
@@ -21382,6 +21521,9 @@
                                   "ssh_grant_inactive",
                                   "ssh_key_unsupported",
                                   "ssh_ca_algorithm_unavailable",
+                                  "credential_inactive",
+                                  "service_credential_exists",
+                                  "owner_changed",
                                   "unknown"
                                 ]
                               },
@@ -21428,6 +21570,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -21487,6 +21632,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -21542,6 +21690,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -21645,6 +21796,9 @@
                                   "ssh_grant_inactive",
                                   "ssh_key_unsupported",
                                   "ssh_ca_algorithm_unavailable",
+                                  "credential_inactive",
+                                  "service_credential_exists",
+                                  "owner_changed",
                                   "unknown"
                                 ]
                               },
@@ -21691,6 +21845,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -22622,6 +22779,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -22705,6 +22865,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     },
@@ -23850,6 +24013,9 @@
                                   "ssh_grant_inactive",
                                   "ssh_key_unsupported",
                                   "ssh_ca_algorithm_unavailable",
+                                  "credential_inactive",
+                                  "service_credential_exists",
+                                  "owner_changed",
                                   "unknown"
                                 ]
                               }
@@ -23933,6 +24099,9 @@
                                   "ssh_grant_inactive",
                                   "ssh_key_unsupported",
                                   "ssh_ca_algorithm_unavailable",
+                                  "credential_inactive",
+                                  "service_credential_exists",
+                                  "owner_changed",
                                   "unknown"
                                 ]
                               },
@@ -26055,6 +26224,9 @@
                                       "ssh_grant_inactive",
                                       "ssh_key_unsupported",
                                       "ssh_ca_algorithm_unavailable",
+                                      "credential_inactive",
+                                      "service_credential_exists",
+                                      "owner_changed",
                                       "unknown"
                                     ]
                                   }
@@ -26138,6 +26310,9 @@
                                       "ssh_grant_inactive",
                                       "ssh_key_unsupported",
                                       "ssh_ca_algorithm_unavailable",
+                                      "credential_inactive",
+                                      "service_credential_exists",
+                                      "owner_changed",
                                       "unknown"
                                     ]
                                   },
@@ -28685,6 +28860,9 @@
                               "ssh_grant_inactive",
                               "ssh_key_unsupported",
                               "ssh_ca_algorithm_unavailable",
+                              "credential_inactive",
+                              "service_credential_exists",
+                              "owner_changed",
                               "unknown"
                             ]
                           },
@@ -29298,6 +29476,9 @@
                             "ssh_grant_inactive",
                             "ssh_key_unsupported",
                             "ssh_ca_algorithm_unavailable",
+                            "credential_inactive",
+                            "service_credential_exists",
+                            "owner_changed",
                             "unknown"
                           ]
                         },
@@ -29396,6 +29577,9 @@
                                   "ssh_grant_inactive",
                                   "ssh_key_unsupported",
                                   "ssh_ca_algorithm_unavailable",
+                                  "credential_inactive",
+                                  "service_credential_exists",
+                                  "owner_changed",
                                   "unknown"
                                 ]
                               },
@@ -29442,6 +29626,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -29501,6 +29688,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -29556,6 +29746,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -29659,6 +29852,9 @@
                                   "ssh_grant_inactive",
                                   "ssh_key_unsupported",
                                   "ssh_ca_algorithm_unavailable",
+                                  "credential_inactive",
+                                  "service_credential_exists",
+                                  "owner_changed",
                                   "unknown"
                                 ]
                               },
@@ -29705,6 +29901,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -30636,6 +30835,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -30719,6 +30921,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     },
@@ -31163,6 +31368,9 @@
                             "ssh_grant_inactive",
                             "ssh_key_unsupported",
                             "ssh_ca_algorithm_unavailable",
+                            "credential_inactive",
+                            "service_credential_exists",
+                            "owner_changed",
                             "unknown"
                           ]
                         },
@@ -31261,6 +31469,9 @@
                                   "ssh_grant_inactive",
                                   "ssh_key_unsupported",
                                   "ssh_ca_algorithm_unavailable",
+                                  "credential_inactive",
+                                  "service_credential_exists",
+                                  "owner_changed",
                                   "unknown"
                                 ]
                               },
@@ -31307,6 +31518,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -31366,6 +31580,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -31421,6 +31638,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -31524,6 +31744,9 @@
                                   "ssh_grant_inactive",
                                   "ssh_key_unsupported",
                                   "ssh_ca_algorithm_unavailable",
+                                  "credential_inactive",
+                                  "service_credential_exists",
+                                  "owner_changed",
                                   "unknown"
                                 ]
                               },
@@ -31570,6 +31793,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -32501,6 +32727,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -32584,6 +32813,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     },
@@ -33899,6 +34131,509 @@
           }
         },
         "operationId": "deleteApiVpnDevicesById"
+      }
+    },
+    "/api/grants/{id}/credential": {
+      "post": {
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "recipientKey": {
+                    "type": "string",
+                    "minLength": 1622,
+                    "maxLength": 1622,
+                    "format": "base64url",
+                    "contentEncoding": "base64url",
+                    "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-]{2,3})?$"
+                  }
+                },
+                "required": [
+                  "recipientKey"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "recipientKey": {
+                    "type": "string",
+                    "minLength": 1622,
+                    "maxLength": 1622,
+                    "format": "base64url",
+                    "contentEncoding": "base64url",
+                    "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-]{2,3})?$"
+                  }
+                },
+                "required": [
+                  "recipientKey"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "recipientKey": {
+                    "type": "string",
+                    "minLength": 1622,
+                    "maxLength": 1622,
+                    "format": "base64url",
+                    "contentEncoding": "base64url",
+                    "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-]{2,3})?$"
+                  }
+                },
+                "required": [
+                  "recipientKey"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Response for status 202",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "taskId": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "taskId"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Response for status 422",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Response for status 500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "postApiGrantsByIdCredential"
+      }
+    },
+    "/api/service-credentials/{id}/pickup": {
+      "post": {
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "sealed": {
+                      "type": "string",
+                      "format": "base64url",
+                      "contentEncoding": "base64url",
+                      "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-]{2,3})?$"
+                    }
+                  },
+                  "required": [
+                    "sealed"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Response for status 422",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Response for status 500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "postApiService-credentialsByIdPickup"
+      }
+    },
+    "/api/grants/{id}/credentials": {
+      "get": {
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "grantId": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "externalId": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "issuedAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          },
+                          "expiresAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          },
+                          "deliveredAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          },
+                          "revokedAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          },
+                          "issuedBy": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "login": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "fullName": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "employee",
+                                  "guest",
+                                  "legacy",
+                                  "service"
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "pending",
+                                  "active",
+                                  "disabled"
+                                ]
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "team": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "login",
+                              "fullName",
+                              "kind",
+                              "status"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "grantId",
+                          "externalId",
+                          "issuedAt",
+                          "expiresAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Response for status 422",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Response for status 500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getApiGrantsByIdCredentials"
       }
     },
     "/api/people": {
@@ -35473,6 +36208,9 @@
                               "ssh_grant_inactive",
                               "ssh_key_unsupported",
                               "ssh_ca_algorithm_unavailable",
+                              "credential_inactive",
+                              "service_credential_exists",
+                              "owner_changed",
                               "unknown"
                             ]
                           },
@@ -36019,6 +36757,9 @@
                                   "ssh_grant_inactive",
                                   "ssh_key_unsupported",
                                   "ssh_ca_algorithm_unavailable",
+                                  "credential_inactive",
+                                  "service_credential_exists",
+                                  "owner_changed",
                                   "unknown"
                                 ]
                               },
@@ -36070,6 +36811,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -36125,6 +36869,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -36230,6 +36977,9 @@
                                   "ssh_grant_inactive",
                                   "ssh_key_unsupported",
                                   "ssh_ca_algorithm_unavailable",
+                                  "credential_inactive",
+                                  "service_credential_exists",
+                                  "owner_changed",
                                   "unknown"
                                 ]
                               }
@@ -37258,6 +38008,9 @@
                             "ssh_grant_inactive",
                             "ssh_key_unsupported",
                             "ssh_ca_algorithm_unavailable",
+                            "credential_inactive",
+                            "service_credential_exists",
+                            "owner_changed",
                             "unknown"
                           ]
                         },
@@ -37356,6 +38109,9 @@
                                   "ssh_grant_inactive",
                                   "ssh_key_unsupported",
                                   "ssh_ca_algorithm_unavailable",
+                                  "credential_inactive",
+                                  "service_credential_exists",
+                                  "owner_changed",
                                   "unknown"
                                 ]
                               },
@@ -37402,6 +38158,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -37461,6 +38220,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -37516,6 +38278,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -37619,6 +38384,9 @@
                                   "ssh_grant_inactive",
                                   "ssh_key_unsupported",
                                   "ssh_ca_algorithm_unavailable",
+                                  "credential_inactive",
+                                  "service_credential_exists",
+                                  "owner_changed",
                                   "unknown"
                                 ]
                               },
@@ -37665,6 +38433,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -38596,6 +39367,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -38679,6 +39453,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     },
@@ -40752,6 +41529,9 @@
                             "ssh_grant_inactive",
                             "ssh_key_unsupported",
                             "ssh_ca_algorithm_unavailable",
+                            "credential_inactive",
+                            "service_credential_exists",
+                            "owner_changed",
                             "unknown"
                           ]
                         },
@@ -40850,6 +41630,9 @@
                                   "ssh_grant_inactive",
                                   "ssh_key_unsupported",
                                   "ssh_ca_algorithm_unavailable",
+                                  "credential_inactive",
+                                  "service_credential_exists",
+                                  "owner_changed",
                                   "unknown"
                                 ]
                               },
@@ -40896,6 +41679,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -40955,6 +41741,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -41010,6 +41799,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -41113,6 +41905,9 @@
                                   "ssh_grant_inactive",
                                   "ssh_key_unsupported",
                                   "ssh_ca_algorithm_unavailable",
+                                  "credential_inactive",
+                                  "service_credential_exists",
+                                  "owner_changed",
                                   "unknown"
                                 ]
                               },
@@ -41159,6 +41954,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -42090,6 +42888,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -42173,6 +42974,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     },
@@ -45728,6 +46532,9 @@
                             "ssh_grant_inactive",
                             "ssh_key_unsupported",
                             "ssh_ca_algorithm_unavailable",
+                            "credential_inactive",
+                            "service_credential_exists",
+                            "owner_changed",
                             "unknown"
                           ]
                         },
@@ -45826,6 +46633,9 @@
                                   "ssh_grant_inactive",
                                   "ssh_key_unsupported",
                                   "ssh_ca_algorithm_unavailable",
+                                  "credential_inactive",
+                                  "service_credential_exists",
+                                  "owner_changed",
                                   "unknown"
                                 ]
                               },
@@ -45872,6 +46682,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -45931,6 +46744,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -45986,6 +46802,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -46089,6 +46908,9 @@
                                   "ssh_grant_inactive",
                                   "ssh_key_unsupported",
                                   "ssh_ca_algorithm_unavailable",
+                                  "credential_inactive",
+                                  "service_credential_exists",
+                                  "owner_changed",
                                   "unknown"
                                 ]
                               },
@@ -46135,6 +46957,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -47066,6 +47891,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     }
@@ -47149,6 +47977,9 @@
                                         "ssh_grant_inactive",
                                         "ssh_key_unsupported",
                                         "ssh_ca_algorithm_unavailable",
+                                        "credential_inactive",
+                                        "service_credential_exists",
+                                        "owner_changed",
                                         "unknown"
                                       ]
                                     },
@@ -48810,6 +49641,9 @@
                                           "ssh_grant_inactive",
                                           "ssh_key_unsupported",
                                           "ssh_ca_algorithm_unavailable",
+                                          "credential_inactive",
+                                          "service_credential_exists",
+                                          "owner_changed",
                                           "unknown"
                                         ]
                                       }
@@ -54442,6 +55276,9 @@
                               "ssh_grant_inactive",
                               "ssh_key_unsupported",
                               "ssh_ca_algorithm_unavailable",
+                              "credential_inactive",
+                              "service_credential_exists",
+                              "owner_changed",
                               "unknown"
                             ]
                           },
@@ -55492,6 +56329,9 @@
                             "ssh_grant_inactive",
                             "ssh_key_unsupported",
                             "ssh_ca_algorithm_unavailable",
+                            "credential_inactive",
+                            "service_credential_exists",
+                            "owner_changed",
                             "unknown"
                           ]
                         },
@@ -60139,7 +60979,9 @@
                 "agent_credential.revoked",
                 "service_identity.created",
                 "service_identity.owner_changed",
-                "service_identity.retired"
+                "service_identity.retired",
+                "service_credential.issued",
+                "service_credential.delivered"
               ]
             }
           },
@@ -60167,7 +61009,8 @@
                 "application",
                 "recertification_campaign",
                 "recertification_item",
-                "agent_credential"
+                "agent_credential",
+                "service_credential"
               ]
             }
           },
@@ -60308,7 +61151,9 @@
                               "agent_credential.revoked",
                               "service_identity.created",
                               "service_identity.owner_changed",
-                              "service_identity.retired"
+                              "service_identity.retired",
+                              "service_credential.issued",
+                              "service_credential.delivered"
                             ]
                           },
                           "objectType": {
@@ -60331,7 +61176,8 @@
                               "application",
                               "recertification_campaign",
                               "recertification_item",
-                              "agent_credential"
+                              "agent_credential",
+                              "service_credential"
                             ]
                           },
                           "objectId": {
@@ -61004,7 +61850,9 @@
                   "service_identity_has_sign_in",
                   "owner_not_eligible",
                   "service_account_missing",
-                  "service_identity"
+                  "service_identity",
+                  "credential_inactive",
+                  "service_credential_exists"
                 ]
               }
             },

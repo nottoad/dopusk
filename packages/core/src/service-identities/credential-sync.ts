@@ -99,13 +99,11 @@ export async function syncServiceCredentialGrant(
       (row) => row.revoked_at === null && row.grant_id !== grant.id,
     );
     if (activeOtherGrant) {
-      // TEMP(own reason code in contract/i18n, #74 R5, when R5 adds credential codes)
       throw new TaskError(
         "permanent",
         `Service identity ${person.id} already has an active service credential on grant ${activeOtherGrant.grant_id} in system "${entitlement.system_code}"`,
         {
-          code: "system_denied",
-          details: { credentialReason: "service_credential_exists" },
+          code: "service_credential_exists",
         },
       );
     }
@@ -194,7 +192,7 @@ export async function syncServiceCredentialGrant(
 
   const existingCredential = await trx
     .selectFrom("service_credential")
-    .select("id")
+    .select(["id", "external_account_id", "external_id", "expires_at"])
     .where("grant_id", "=", grant.id)
     .where("revoked_at", "is", null)
     .forUpdate()
@@ -211,6 +209,27 @@ export async function syncServiceCredentialGrant(
         expires_at: provisioned.expiresAt,
         issued_by: null,
       })
+      .execute();
+  } else if (
+    existingCredential.external_account_id !== externalAccountId ||
+    existingCredential.external_id !== provisioned.credentialId ||
+    existingCredential.expires_at.getTime() !== provisioned.expiresAt.getTime()
+  ) {
+    await trx
+      .deleteFrom("credential_pickup")
+      .where("credential_id", "=", existingCredential.id)
+      .execute();
+    await trx
+      .updateTable("service_credential")
+      .set({
+        external_account_id: externalAccountId,
+        external_id: provisioned.credentialId,
+        issued_at: now,
+        expires_at: provisioned.expiresAt,
+        delivered_at: null,
+        issued_by: null,
+      })
+      .where("id", "=", existingCredential.id)
       .execute();
   }
 

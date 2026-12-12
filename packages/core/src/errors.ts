@@ -140,6 +140,8 @@ export const REJECTION_REASONS = [
   "owner_not_eligible",
   "service_account_missing",
   "service_identity",
+  "credential_inactive",
+  "service_credential_exists",
 ] as const;
 
 export type RejectionReason = (typeof REJECTION_REASONS)[number];

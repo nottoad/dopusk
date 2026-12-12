@@ -39,6 +39,23 @@ export {
   createConnector,
   UnknownConnectorTypeError,
 } from "./registry";
+export type {
+  SealedRecipient,
+  ServiceCredentialSealContext,
+} from "./seal";
+export {
+  ML_KEM_PUBLIC_KEY_BYTES,
+  openForRecipient,
+  openServiceCredential,
+  SEAL_MIN_BYTES,
+  SEAL_RECIPIENT_KEY_BYTES,
+  SEAL_VERSION,
+  SERVICE_CREDENTIAL_SEAL_LABEL,
+  sealForRecipient,
+  sealServiceCredential,
+  validateRecipientPublicKey,
+  X25519_PUBLIC_KEY_BYTES,
+} from "./seal";
 export type { ConnectorSchemaMap } from "./validation";
 export {
   ConnectorValidationError,

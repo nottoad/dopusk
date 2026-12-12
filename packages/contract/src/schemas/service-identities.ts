@@ -92,3 +92,36 @@ export const setServiceIdentityOwnerBodySchema = z.object({
   ownerId: positiveIdSchema,
 });
 export type SetServiceIdentityOwnerBody = z.infer<typeof setServiceIdentityOwnerBodySchema>;
+
+export const issueServiceCredentialBodySchema = z.strictObject({
+  recipientKey: z.base64url().length(1622),
+});
+export type IssueServiceCredentialBody = z.output<typeof issueServiceCredentialBodySchema>;
+
+export const serviceCredentialPickupResponseSchema = z.strictObject({
+  sealed: z.base64url(),
+});
+export type ServiceCredentialPickupResponse = z.output<
+  typeof serviceCredentialPickupResponseSchema
+>;
+
+export const serviceCredentialParamsSchema = z.object({
+  id: paramIdSchema,
+});
+
+export const serviceCredentialSchema = z.object({
+  id: positiveIdSchema,
+  grantId: positiveIdSchema,
+  externalId: z.string().min(1),
+  issuedAt: isoDatetimeSchema,
+  expiresAt: isoDatetimeSchema,
+  deliveredAt: isoDatetimeSchema.optional(),
+  revokedAt: isoDatetimeSchema.optional(),
+  issuedBy: personSummarySchema.optional(),
+});
+export type ServiceCredential = z.infer<typeof serviceCredentialSchema>;
+
+export const grantServiceCredentialsResponseSchema = z.object({
+  items: z.array(serviceCredentialSchema),
+});
+export type GrantServiceCredentialsResponse = z.infer<typeof grantServiceCredentialsResponseSchema>;
