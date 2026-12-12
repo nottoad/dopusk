@@ -14,7 +14,8 @@ const sampleNotes = [
   "",
   "- [Access packages](../ADMIN.md#access-packages) and [API](../API.md).",
   "- [Database restore](../runbooks/database-restore.md), [Runbooks](../runbooks/index.md#requirements), [Home](../index.md), [Previous](./2026.12.10.md).",
-  "- Literal `[Keep](../ADMIN.md)` and code block stay unchanged:",
+  "- Inline code inside labels: [`INSTALL.md`](../INSTALL.md#upgrade) and [Build `dopusk-vpn-agent`](../ADMIN.md#build-dopusk-vpn-agent-from-a-release-checkout).",
+  "- Literal `[Keep](../ADMIN.md)` and ``[Keep `code`](../ADMIN.md)`` and code block stay unchanged:",
   "",
   "```md",
   "[Example](../ADMIN.md)",
@@ -65,7 +66,12 @@ it("renders the release page in order, rewrites docs links, and drops legacy not
   expect(body).toContain("[Home](https://docs.dopusk.dev/)");
   expect(body).toContain("[Previous](https://docs.dopusk.dev/releases/2026.12.10)");
   expect(body).toContain("[upgrade guide](https://docs.dopusk.dev/INSTALL#upgrade)");
+  expect(body).toContain("[`INSTALL.md`](https://docs.dopusk.dev/INSTALL#upgrade)");
+  expect(body).toContain(
+    "[Build `dopusk-vpn-agent`](https://docs.dopusk.dev/ADMIN#build-dopusk-vpn-agent-from-a-release-checkout)",
+  );
   expect(body).toContain("Literal `[Keep](../ADMIN.md)`");
+  expect(body).toContain("``[Keep `code`](../ADMIN.md)``");
   expect(body).toContain("```md\n[Example](../ADMIN.md)\n```");
   expect(body).toContain("https://docs.dopusk.dev/ADMIN#download-and-verify-dopusk-vpn-agent");
   expect(body).not.toContain("github.com/nottoad/dopusk/");
