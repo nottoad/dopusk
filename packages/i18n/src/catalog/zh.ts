@@ -5,6 +5,7 @@ import { applications } from "./zh/applications";
 import { approvals } from "./zh/approvals";
 import { audit } from "./zh/audit";
 import { auth } from "./zh/auth";
+import { bundles } from "./zh/bundles";
 import { cart } from "./zh/cart";
 import { catalog } from "./zh/catalog";
 import { catalogAdmin } from "./zh/catalogAdmin";
@@ -49,6 +50,7 @@ export const zh = {
   ...approvals,
   ...audit,
   ...auth,
+  ...bundles,
   ...cart,
   ...catalog,
   ...catalogAdmin,

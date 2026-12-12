@@ -49,6 +49,7 @@ export function createApprovalHandlers(
       secretValues: deps.secretValues,
       outbox,
       notify: (trx, event) => notifier.notify(trx, event),
+      systems: deps.config.systems,
       onOnboardingFirstItemApproved: createOnboardingApprovalHook({
         config: deps.config,
         outbox,

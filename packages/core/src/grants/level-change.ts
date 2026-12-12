@@ -16,6 +16,7 @@ import { getSettings } from "../settings";
 import { grantChangeAuthority, submitGrantChange } from "./change";
 import { assertKeepsGitLabGroupOwner } from "./gitlab-owner";
 import { normalizeGrantId } from "./service";
+import { assertDirectlyManaged } from "./sources";
 
 interface LevelChangeOptions {
   clock?: Clock;
@@ -71,6 +72,7 @@ export async function requestGrantLevelChange(
       if (grant.status !== "active" || (grant.expires_at !== null && grant.expires_at <= now)) {
         throw new AppError("conflict", "Grant is no longer active", { reason: "grant_not_active" });
       }
+      await assertDirectlyManaged(trx, grant.id);
       if (entitlement.retired_at !== null) {
         throw new AppError("conflict", "Access is retired", { reason: "already_retired" });
       }

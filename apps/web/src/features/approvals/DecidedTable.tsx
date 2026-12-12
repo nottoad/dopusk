@@ -64,6 +64,11 @@ export function DecidedTable({ items }: DecidedTableProps) {
               <div className="col flex-1 min-w-0">
                 <div className="row gap-ui-8 min-w-0">
                   <ResourceLink resource={entitlement} viewer={viewer} className="b" />
+                  {entry.item.bundle ? (
+                    <Tag tone="now">
+                      {t("approvals.bundleTag", { name: entry.item.bundle.name })}
+                    </Tag>
+                  ) : null}
                   {entitlement.approvalClass === "privileged" ? (
                     <Tag>{t("common.privileged")}</Tag>
                   ) : null}

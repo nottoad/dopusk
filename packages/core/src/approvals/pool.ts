@@ -39,6 +39,7 @@ export interface ItemApprovers {
   step?: 1 | 2;
   stepsTotal: 1 | 2;
   approvers?: StepApprovers;
+  awaitingBundle?: true;
   eligiblePersonIds: readonly number[];
 }
 
@@ -179,6 +180,118 @@ export interface ResolveStepPoolInput {
   owners: readonly PersonSummaryRow[];
   systemOwners?: readonly PersonSummaryRow[];
   admins: readonly PersonSummaryRow[];
+  // Everyone who decided any item of the same access package request: one person decides a package
+  // once.
+  bundleDeciders?: readonly string[];
+  // Every step of the item is passed and it waits for the other items of its access package.
+  awaitingBundle?: boolean;
+}
+
+export interface BundleItemContext {
+  bundleDeciders: string[];
+  awaitingBundle: boolean;
+}
+
+// An item of an access package request has passed its steps once it holds as many approvals as its
+// steps; it then waits for the items that have not, while every item of the request excludes the
+// people who decided any of them.
+export function bundleItemContexts(
+  items: readonly {
+    id: string;
+    status: string;
+    stepsTotal: 1 | 2;
+    approvals: readonly PriorApprovalRecord[];
+  }[],
+): Map<string, BundleItemContext> {
+  const deciders = [...new Set(items.flatMap((item) => item.approvals.map((a) => a.approver_id)))];
+  const passed = new Set(
+    items
+      .filter(
+        (item) =>
+          item.status === "pending" &&
+          item.approvals.filter((approval) => approval.decision === "approved").length >=
+            item.stepsTotal,
+      )
+      .map((item) => item.id),
+  );
+  const waiting = items.some((item) => item.status === "pending" && !passed.has(item.id));
+  return new Map(
+    items.map((item) => [
+      item.id,
+      { bundleDeciders: deciders, awaitingBundle: waiting && passed.has(item.id) },
+    ]),
+  );
+}
+
+// Context of the items of the access package requests among `requestIds`, keyed by item.
+export async function loadBundleItemContexts(
+  db: ApprovalDb,
+  requestIds: readonly string[],
+  settings: AdminSettings,
+): Promise<Map<string, BundleItemContext>> {
+  const result = new Map<string, BundleItemContext>();
+  if (requestIds.length === 0) {
+    return result;
+  }
+  const items = await db
+    .selectFrom("request_item")
+    .innerJoin("request", "request.id", "request_item.request_id")
+    .innerJoin("entitlement", "entitlement.id", "request_item.entitlement_id")
+    .select([
+      "request_item.id",
+      "request_item.request_id",
+      "request_item.status",
+      "request_item.peer_approval",
+      "entitlement.approval_class",
+      "entitlement.approvals_required",
+    ])
+    .where("request.id", "in", [...new Set(requestIds)])
+    .where("request.bundle_id", "is not", null)
+    .execute();
+  if (items.length === 0) {
+    return result;
+  }
+  const approvals = await db
+    .selectFrom("approval")
+    .select(["request_item_id", "step", "approver_id", "decision"])
+    .where(
+      "request_item_id",
+      "in",
+      items.map((item) => item.id),
+    )
+    .execute();
+  const approvalsByItem = new Map<string, PriorApprovalRecord[]>();
+  for (const row of approvals) {
+    const list = approvalsByItem.get(row.request_item_id) ?? [];
+    list.push({ step: row.step, approver_id: row.approver_id, decision: row.decision });
+    approvalsByItem.set(row.request_item_id, list);
+  }
+  const byRequest = new Map<string, typeof items>();
+  for (const item of items) {
+    const list = byRequest.get(item.request_id) ?? [];
+    list.push(item);
+    byRequest.set(item.request_id, list);
+  }
+  for (const list of byRequest.values()) {
+    const contexts = bundleItemContexts(
+      list.map((item) => ({
+        id: item.id,
+        status: item.status,
+        stepsTotal: item.peer_approval
+          ? 1
+          : resolveApprovalsRequired(
+              asApprovals(item.approvals_required),
+              asApprovalClass(item.approval_class),
+              settings,
+            ),
+        approvals: approvalsByItem.get(item.id) ?? [],
+      })),
+    );
+    for (const [itemId, context] of contexts) {
+      result.set(itemId, context);
+    }
+  }
+  return result;
 }
 
 export function resolveItemStepPool(input: ResolveStepPoolInput): ItemApprovers {
@@ -191,6 +304,16 @@ export function resolveItemStepPool(input: ResolveStepPoolInput): ItemApprovers 
       itemId: input.itemId,
       status: input.status,
       stepsTotal,
+      eligiblePersonIds: [],
+    };
+  }
+
+  if (input.awaitingBundle) {
+    return {
+      itemId: input.itemId,
+      status: input.status,
+      stepsTotal,
+      awaitingBundle: true,
       eligiblePersonIds: [],
     };
   }
@@ -218,6 +341,7 @@ export function resolveItemStepPool(input: ResolveStepPoolInput): ItemApprovers 
     input.authorId,
     input.beneficiaryId,
     ...input.priorApprovals.map((row) => row.approver_id),
+    ...(input.bundleDeciders ?? []),
   ]);
   const eligibleAdmins = input.admins.filter((admin) => !excluded.has(admin.id));
 
@@ -367,11 +491,13 @@ export async function resolveApproversForItems(
       .innerJoin("entitlement", "entitlement.id", "request_item.entitlement_id")
       .select([
         "request_item.id",
+        "request_item.request_id",
         "request_item.status",
         "request_item.peer_approval",
         "request_item.entitlement_id",
         "request.author_id",
         "request.beneficiary_id",
+        "request.bundle_id",
         "entitlement.system_id",
         "entitlement.approval_class",
         "entitlement.approvals_required",
@@ -388,10 +514,17 @@ export async function resolveApproversForItems(
     loadActiveAdmins(db, now),
   ]);
 
-  const ownersByEnt = await loadActiveOwnersByEntitlement(
-    db,
-    rows.map((row) => ({ id: row.entitlement_id, system_id: row.system_id })),
-  );
+  const [ownersByEnt, bundleContexts] = await Promise.all([
+    loadActiveOwnersByEntitlement(
+      db,
+      rows.map((row) => ({ id: row.entitlement_id, system_id: row.system_id })),
+    ),
+    loadBundleItemContexts(
+      db,
+      rows.filter((row) => row.bundle_id !== null).map((row) => row.request_id),
+      settings,
+    ),
+  ]);
 
   const approvalsByItem = new Map<string, PriorApprovalRecord[]>();
   for (const row of approvalRows) {
@@ -417,6 +550,7 @@ export async function resolveApproversForItems(
         owners: ownersByEnt.get(row.entitlement_id)?.owners ?? [],
         systemOwners: ownersByEnt.get(row.entitlement_id)?.systemOwners ?? [],
         admins,
+        ...bundleContexts.get(row.id),
       }),
     );
   }

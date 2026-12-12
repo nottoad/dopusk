@@ -47,6 +47,7 @@ import {
   lazyBossStart,
   startSignInMethodConnect,
 } from "./auth";
+import { createBundleHandlers } from "./bundles";
 import { createCatalogHandlers } from "./catalog";
 import { createCatalogReadHandlers } from "./catalog/read";
 import { createCatalogImportHandlers } from "./catalog-import";
@@ -671,6 +672,15 @@ export function createApp(deps: ApiDeps): ApiApp {
       clock,
       resolveRequestActor,
       secretValues,
+    }),
+    ...createBundleHandlers({
+      db: deps.db,
+      config: deps.config,
+      clock,
+      resolveRequestActor,
+      secretValues,
+      boss,
+      bossReady,
     }),
     ...createDriftHandlers({
       db: deps.db,

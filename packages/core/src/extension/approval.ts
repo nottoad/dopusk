@@ -10,6 +10,7 @@ import {
 import { AUDIT_ACTION, AUDIT_OBJECT_TYPE } from "../audit";
 import { recalculateRequestStatuses } from "../catalog/request-status";
 import { AppError } from "../errors";
+import { setDirectTerms } from "../grants/sources";
 import type { OutboxService } from "../outbox";
 import { cancelPendingGrantChanges } from "./cancel";
 import type { ExtensionNotifier } from "./notifications";
@@ -95,11 +96,7 @@ function extensionApproval(
         decided_at: ctx.now,
       })
       .execute();
-    await trx
-      .updateTable("access_grant")
-      .set({ expires_at: ctx.requestedUntil })
-      .where("id", "=", grant.id)
-      .execute();
+    await setDirectTerms(trx, grant.id, { expiresAt: ctx.requestedUntil });
     await trx
       .updateTable("request_item")
       .set({ status: "provisioned" })

@@ -292,6 +292,18 @@ The [administrative entitlement API](API.md#catalog) lists which items an access
 - **Restore** clears `retired_at` so the resource can be requested again (cancelled items are not restored).
 - **Delete** permanently removes a resource only when it has no grants, no requests, no drift items, and no running apply job.
 
+### Access packages
+
+An access package groups several catalog rights so employees can request and renew them together as one unit. Administrators manage packages in **Catalog → Access packages** (`/catalog?tab=bundles`).
+
+- **Composition and levels.** Each package combines one or more active catalog rights, including items whose direct catalog request flag is turned off (`not requestable directly`). For entitlements that have an access-level ladder (such as GitLab or Kubernetes), choose the level the package grants. Two components that map to the same hierarchy cannot require conflicting incompatible levels (`bundle_level_conflict`).
+- **Duration.** A package takes its duration bounds (`default`, `max`, or `No expiry`) dynamically from its components: the tightest maximum across all included rights applies. A single duration applies to every item when the package is requested or extended.
+- **Approval and fulfillment.** A package request creates one request with an item per component. Each component follows its own approval path (resource owners or admins, including two-step rules), and each reviewer decides their own part with one **Approve** or **Reject** decision across all package items they are responsible for. Provisioning starts all at once only after every component in the package is approved. Rejecting any component cancels the remaining items of the request (`access package request closed`).
+- **Combination with direct grants and other packages.** Each active access grant can be backed by multiple live sources (direct requests, imports, and one or more active package grants). An entitlement stays active as long as at least one source holds it, and its active level equals the highest level held across all live sources (for duration, the longest active term wins while package-managed items extend together with the package). When a package grant ends—through admin revocation (**Revoke package** with a required comment on the person's card), employee give-up, or expiry—components that are still held directly or by another package stay granted.
+- **Partial failures and retries.** If granting fails on one or more components, the package grant enters **Partially issued** or **Not granted**. Administrators can inspect the per-component state on the person's card (`/people/:id`) and trigger **Retry** on failed components once the underlying target issue is resolved.
+- **Editing and lifecycle.** Editing a package's components applies only to new requests; already issued package grants keep the components they were created with. Retiring a package hides it from the catalog and cancels open package requests while leaving active package grants in place; deleting a package is permitted only when it has no request or grant history (`bundle_has_history`).
+- **MVP scope.** Access packages do not alter offboarding revocation (all grants still revoke during offboarding), auto-import members as packages, or modify already granted package memberships retroactively when components are edited.
+
 ## Link an external account by login
 
 1. Open **People**, select the person, and go to **Accounts** → **Link account**.

@@ -95,11 +95,11 @@ function validText(value: string, multiline: boolean): boolean {
     return code >= 32 && (code < 127 || code > 159);
   });
 }
-const descriptionInputSchema = z
+export const descriptionInputSchema = z
   .string()
   .max(200)
   .refine((value) => validText(value, false));
-const detailsInputSchema = z
+export const detailsInputSchema = z
   .string()
   .max(4000)
   .refine((value) => validText(value, true));

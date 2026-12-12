@@ -466,8 +466,10 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
     setApprovalError(undefined);
     const single = approvalTargets.length === 1 ? approvalTargets[0] : undefined;
     let singleConflict = false;
+    const decidedIds = new Set<number>();
     const errors: Record<number, string> = {};
     for (const item of approvalTargets) {
+      if (decidedIds.has(item.id)) continue;
       clearItemActionError(item.id);
       const current = queryClient
         .getQueryData<RequestDetail>(requestKeys.detail(requestId))
@@ -477,10 +479,14 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
         continue;
       }
       try {
-        await decideMutation.mutateAsync({
+        const res = await decideMutation.mutateAsync({
           id: item.id,
           body: comment ? { decision: "approved", comment } : { decision: "approved" },
         });
+        decidedIds.add(item.id);
+        for (const id of res.decidedItemIds ?? []) {
+          decidedIds.add(id);
+        }
       } catch (error) {
         errors[item.id] = getErrorDisplay(error, locale).description;
         if (single) {
@@ -936,6 +942,12 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
                 />
               </>
             ) : null}
+            {detail.bundle ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <Tag tone="now">{t("requests.bundleTag", { name: detail.bundle.name })}</Tag>
+              </>
+            ) : null}
             <span aria-hidden="true">·</span>
             <span className="mono">{formatDateTime(detail.createdAt, locale)}</span>
           </>
@@ -1172,6 +1184,38 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
                         );
                       }
 
+                      const awaitingBundle = item.timeline.some(
+                        (step) => step.stage === "awaiting_bundle",
+                      );
+                      if (awaitingBundle) {
+                        return (
+                          <div key={`now-${item.id}`} className="li flex-wrap">
+                            <SystemMark
+                              name={item.entitlement.system.name}
+                              code={item.entitlement.system.code}
+                              mark={item.entitlement.system.mark}
+                              iconAt={item.entitlement.system.iconAt}
+                              size={32}
+                            />
+                            <div className="col flex-1 min-w-0 gap-ui-4">
+                              <span className="b">
+                                <ResourceLink
+                                  resource={item.entitlement}
+                                  viewer={linkViewer}
+                                  variant="inline"
+                                />
+                              </span>
+                              <span className="sm mu">{t("requests.nowAwaitingBundle")}</span>
+                            </div>
+                            <StatusBadge
+                              label={t("requests.summaryAwaitingBundle")}
+                              tone="default"
+                              shape="clock"
+                            />
+                          </div>
+                        );
+                      }
+
                       const approverPeople = item.currentApprovers?.people ?? [];
                       const approvedCount = item.decisions.filter(
                         (d) => d.decision === "approved",
@@ -1253,7 +1297,7 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
                                 {t("common.approve")}
                               </Button>
                             </div>
-                          ) : item.canCancel ? (
+                          ) : item.canCancel && !detail.bundle ? (
                             <div className="acts">
                               <Button
                                 variant="danger"
@@ -1410,7 +1454,7 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
                               </>
                             ) : null}
 
-                            {item.canCancel ? (
+                            {item.canCancel && !detail.bundle ? (
                               <PopoverMenu
                                 trigger={<MoreHorizontalIcon />}
                                 triggerLabel={t("common.moreActions")}
@@ -1524,6 +1568,12 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
                   <dt>{t("requests.colType")}</dt>
                   <dd>{requestTypeLabel}</dd>
                 </div>
+                {detail.bundle ? (
+                  <div>
+                    <dt>{t("requests.aboutBundle")}</dt>
+                    <dd>{detail.bundle.name}</dd>
+                  </div>
+                ) : null}
                 <div>
                   <dt>{t("requests.colRequestedBy")}</dt>
                   <dd>

@@ -5,7 +5,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
-import { grantKeys, revokeGrantMutationOptions } from "../../services";
+import { bundleKeys, grantKeys, revokeGrantMutationOptions } from "../../services";
 
 export interface GiveUpGrantDialogProps {
   grant: MyGrant | null;
@@ -28,16 +28,27 @@ export function GiveUpGrantDialog({ grant, onOpenChange }: GiveUpGrantDialogProp
       setServerError(null);
       const trimmed = value.comment.trim();
       try {
-        await revokeMutation.mutateAsync({
+        const res = await revokeMutation.mutateAsync({
           id: grant.id,
           body: {
             giveUp: true,
             ...(trimmed.length > 0 ? { comment: trimmed } : {}),
           },
         });
-        await queryClient.invalidateQueries({ queryKey: grantKeys.all });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: grantKeys.all }),
+          queryClient.invalidateQueries({ queryKey: bundleKeys.all }),
+        ]);
         onOpenChange(false);
-        toast.showSuccess(t("myAccess.giveUp.toast", { resource: grant.entitlement.name }));
+        if (res.status === "active" && res.heldBy && res.heldBy.length > 0) {
+          toast.showSuccess(
+            t("myAccess.giveUp.toastHeldBy", {
+              bundles: res.heldBy.map((entry) => entry.bundle.name).join(", "),
+            }),
+          );
+        } else {
+          toast.showSuccess(t("myAccess.giveUp.toast", { resource: grant.entitlement.name }));
+        }
       } catch (err) {
         setServerError(getErrorDisplay(err, locale).description);
       }
@@ -60,7 +71,11 @@ export function GiveUpGrantDialog({ grant, onOpenChange }: GiveUpGrantDialogProp
         }
       }}
       title={t("myAccess.giveUp.title", { resource: grant?.entitlement.name ?? "" })}
-      description={t("myAccess.giveUp.description", { system: grant?.system.name ?? "" })}
+      description={
+        grant?.bundleManaged
+          ? t("myAccess.giveUp.bundleManagedNote")
+          : t("myAccess.giveUp.description", { system: grant?.system.name ?? "" })
+      }
       confirmLabel={t("myAccess.giveUp.confirm")}
       cancelLabel={t("common.keep")}
       intent="destructive"

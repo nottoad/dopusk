@@ -17,6 +17,7 @@ export interface RequestGroup {
   requestId: number;
   requestCreatedAt: string;
   justification: string;
+  bundle?: ApprovalQueueItem["bundle"];
   author: ApprovalQueueItem["author"];
   beneficiary: ApprovalQueueItem["beneficiary"];
   items: ApprovalQueueItem[];
@@ -47,6 +48,7 @@ export function groupItemsByRequest(
         requestId: item.requestId,
         requestCreatedAt: item.requestCreatedAt,
         justification: item.justification,
+        bundle: item.bundle,
         author: item.author,
         beneficiary: item.beneficiary,
         items: [],

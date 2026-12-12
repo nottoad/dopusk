@@ -24,7 +24,7 @@ export interface StageRow {
 }
 
 export interface ItemStage extends StageRow {
-  id: "submitted" | "approval" | "granting" | "active";
+  id: "submitted" | "approval" | "awaiting_bundle" | "granting" | "active";
   state: StageState;
   steps?: StageRow[];
 }
@@ -51,6 +51,7 @@ export function buildItemStages(
     (step) => step.stage === "approved" || step.stage === "rejected",
   );
   const awaiting = timeline.find((step) => step.stage === "awaiting_approval");
+  const awaitingBundle = timeline.find((step) => step.stage === "awaiting_bundle");
   const newestFirst = [...timeline].reverse();
   const cancelled = newestFirst.find((step) => step.stage === "cancelled");
   const granting = newestFirst.find((step) => step.stage === "provisioning");
@@ -156,6 +157,10 @@ export function buildItemStages(
   let summary: string;
   switch (item.status) {
     case "pending":
+      if (awaitingBundle) {
+        summary = summarize(t("requests.stageAwaitingBundle"), stamp(lastDecision?.at), term);
+        break;
+      }
       approval.label = t("requests.stepApproval");
       approval.state = "waiting";
       approval.detail = t("requests.nowStepOf", { step: approvalStep, total: stepsTotal });
@@ -279,6 +284,14 @@ export function buildItemStages(
     },
     approval,
   ];
+  if (item.status === "pending" && awaitingBundle) {
+    stages.push({
+      id: "awaiting_bundle",
+      label: t("requests.stageAwaitingBundle"),
+      state: "waiting",
+      at: lastDecision?.at,
+    });
+  }
   if (item.status !== "cancelled" && item.status !== "rejected") {
     stages.push(grant, active);
   }
@@ -286,7 +299,7 @@ export function buildItemStages(
     stages,
     miniStates: [
       miniState.done,
-      miniState[approval.state],
+      item.status === "pending" && awaitingBundle ? miniState.waiting : miniState[approval.state],
       miniState[grant.state],
       miniState[active.state],
     ],

@@ -402,4 +402,31 @@ describe("request item stages", () => {
       `Waiting for access owners · ${approver.fullName}`,
     );
   });
+
+  it("shows the awaiting_bundle stage when approved and waiting for the rest of the package", () => {
+    const waitingBundle = createRequestItemDetail({
+      status: "pending",
+      decisions: [],
+      timeline: [
+        { stage: "submitted", actor: requester, at: submittedAt },
+        { stage: "approved", step: 1, actor: approver, at: approvedAt },
+        { stage: "awaiting_bundle" },
+      ],
+    });
+
+    const enResult = buildItemStages(waitingBundle, request, "en", t, "myAccess");
+    expect(enResult.stages).toMatchObject([
+      { id: "submitted", state: "done" },
+      { id: "approval", state: "done" },
+      {
+        id: "awaiting_bundle",
+        state: "waiting",
+        label: t("requests.stageAwaitingBundle"),
+        at: approvedAt,
+      },
+      { id: "granting", state: "upcoming" },
+      { id: "active", state: "upcoming" },
+    ]);
+    expect(enResult.summary).toContain(t("requests.stageAwaitingBundle"));
+  });
 });

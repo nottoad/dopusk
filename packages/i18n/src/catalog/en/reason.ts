@@ -20,6 +20,7 @@ export const reason = {
   "reason.cancel.already_granted": "access already granted",
   "reason.cancel.grant_revoked": "access already revoked",
   "reason.cancel.grant_revoked.action": "Request access again",
+  "reason.cancel.bundle_closed": "access package request closed",
 
   "reason.retire.retired": "access retired",
   "reason.retire.retired.full":
@@ -300,6 +301,18 @@ export const reason = {
   "reason.auth.level_change_pending": "An access level change is already pending",
   "reason.auth.level_unchanged": "Choose a different access level",
   "reason.auth.extension_pending": "An extension is already pending",
+  "reason.auth.bundle_managed": "Managed by an access package: change the package instead",
+  "reason.auth.bundle_component_busy": "Another change of this access is in progress. Retry later.",
+  "reason.auth.bundle_already_granted": "The person already has this access package",
+  "reason.auth.bundle_grant_not_active": "The access package is no longer active",
+  "reason.auth.bundle_has_history":
+    "Cannot delete: the access package has requests or grants. Retire it instead.",
+  "reason.auth.bundle_level_conflict":
+    "The level is below the level of a parent group in the same package.",
+  "reason.auth.bundle_not_requestable": "This access package cannot be requested",
+  "reason.auth.bundle_request_item": "An access package request is cancelled as a whole",
+  "reason.auth.entitlement_in_bundle":
+    "Cannot delete: the access is part of an access package. Remove it from the package first.",
   "reason.auth.not_retryable": "Only access that failed to be granted or revoked can be retried",
   "reason.auth.not_failed": "Only access that failed to be granted can be closed",
   "reason.auth.not_offboarded": "The person is not offboarded",
@@ -325,6 +338,7 @@ export const reason = {
   "reason.auth.merge_blocked": "The two people cannot be merged. Fix the listed reasons and retry.",
   "reason.auth.merge_same_system_account": "Both people have an account in the same system",
   "reason.auth.merge_open_grant_conflict": "Both people have the same access",
+  "reason.auth.merge_open_bundle_conflict": "Both people have the same access package",
   "reason.auth.merge_source_has_sign_in":
     "The person being merged has a sign-in. Keep that person instead",
   "reason.auth.merge_in_progress":

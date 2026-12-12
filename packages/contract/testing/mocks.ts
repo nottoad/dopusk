@@ -1,5 +1,9 @@
 import { type HttpHandler, HttpResponse, http } from "msw";
 import type {
+  AdminBundle,
+  BundleComponent,
+  BundleGrant,
+  CatalogBundle,
   CurrentApprovers,
   HierarchyResponse,
   Locale,
@@ -88,6 +92,7 @@ import {
   createUpdateAdminSettingsResponse,
   createUserSession,
   MOCK_APPLICATION_ID,
+  MOCK_EXPIRES_AT,
   MOCK_NOW,
 } from "./factories";
 
@@ -182,6 +187,81 @@ async function readJsonRecord(request: Request): Promise<Record<string, unknown>
     // Ignore empty or non-JSON bodies in mock handlers.
   }
   return {};
+}
+
+const MOCK_BUNDLE_ID = 30;
+
+function mockBundleComponents(): BundleComponent[] {
+  return [
+    {
+      entitlement: {
+        id: 10,
+        code: "grafana-editor",
+        name: "Grafana Editor",
+        system: createSystemSummaryRef(),
+      },
+    },
+    {
+      entitlement: {
+        id: 11,
+        code: "platform-developers",
+        name: "Platform developers",
+        system: createGitLabSystemRef(),
+      },
+      level: "developer",
+    },
+  ];
+}
+
+function mockCatalogBundle(id = MOCK_BUNDLE_ID): CatalogBundle {
+  return {
+    id,
+    code: "developer-onboarding",
+    name: "Developer onboarding",
+    description: "Access a new developer needs on the first day",
+    components: mockBundleComponents(),
+    term: { perpetual: false, defaultDays: 30, maxDays: 90 },
+    componentsHeld: 1,
+  };
+}
+
+function mockAdminBundle(id = MOCK_BUNDLE_ID): AdminBundle {
+  const { componentsHeld: _held, ...bundle } = mockCatalogBundle(id);
+  return {
+    ...bundle,
+    isRequestable: true,
+    requestable: true,
+    revision: 1,
+    retired: false,
+    createdAt: MOCK_NOW,
+    activeGrantsCount: 3,
+    pendingRequestsCount: 1,
+  };
+}
+
+const MOCK_BUNDLE_REF = {
+  id: MOCK_BUNDLE_ID,
+  code: "developer-onboarding",
+  name: "Developer onboarding",
+};
+
+function mockBundleGrant(id = 40): BundleGrant {
+  return {
+    id,
+    bundle: MOCK_BUNDLE_REF,
+    personId: 1,
+    status: "active",
+    validFrom: MOCK_NOW,
+    expiresAt: MOCK_EXPIRES_AT,
+    state: "active",
+    components: mockBundleComponents().map((component, index) => ({
+      ...component,
+      grantId: 101 + index,
+      grantStatus: "active" as const,
+      state: "applied" as const,
+    })),
+    canExtend: true,
+  };
 }
 
 function forbiddenReasonFor(routeKey: RouteKey): RejectionReason {
@@ -526,6 +606,21 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       });
     }),
 
+    "catalogBundles.list": http.get(url("catalogBundles.list"), () => {
+      const err = maybeScenarioError("catalogBundles.list");
+      if (err) return err;
+      return HttpResponse.json({ items: getScenario() === "empty" ? [] : [mockCatalogBundle()] });
+    }),
+
+    "catalogBundles.get": http.get(url("catalogBundles.get"), ({ params }) => {
+      const err = maybeScenarioError("catalogBundles.get");
+      if (err) return err;
+      return HttpResponse.json({
+        ...mockCatalogBundle(parsePositiveParam(params.id, MOCK_BUNDLE_ID)),
+        details: "Request it when a developer joins the platform team.",
+      });
+    }),
+
     "catalog.get": http.get(url("catalog.get"), ({ params }) => {
       const err = maybeScenarioError("catalog.get");
       if (err) return err;
@@ -789,6 +884,77 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       });
     }),
 
+    "adminBundles.list": http.get(url("adminBundles.list"), () => {
+      const err = maybeScenarioError("adminBundles.list");
+      if (err) return err;
+      return HttpResponse.json({ items: getScenario() === "empty" ? [] : [mockAdminBundle()] });
+    }),
+
+    "adminBundles.get": http.get(url("adminBundles.get"), ({ params }) => {
+      const err = maybeScenarioError("adminBundles.get");
+      if (err) return err;
+      return HttpResponse.json(mockAdminBundle(parsePositiveParam(params.id, MOCK_BUNDLE_ID)));
+    }),
+
+    "adminBundles.create": http.post(url("adminBundles.create"), async ({ request }) => {
+      const err = maybeScenarioError("adminBundles.create");
+      if (err) return err;
+      const body = await readJsonRecord(request);
+      return HttpResponse.json(
+        {
+          ...mockAdminBundle(MOCK_BUNDLE_ID + 1),
+          ...(typeof body.code === "string" ? { code: body.code } : {}),
+          ...(typeof body.name === "string" ? { name: body.name } : {}),
+          activeGrantsCount: 0,
+          pendingRequestsCount: 0,
+        },
+        { status: 201 },
+      );
+    }),
+
+    "adminBundles.update": http.patch(url("adminBundles.update"), async ({ params, request }) => {
+      const err = maybeScenarioError("adminBundles.update");
+      if (err) return err;
+      const body = await readJsonRecord(request);
+      return HttpResponse.json({
+        ...mockAdminBundle(parsePositiveParam(params.id, MOCK_BUNDLE_ID)),
+        ...(typeof body.name === "string" ? { name: body.name } : {}),
+        revision: 2,
+      });
+    }),
+
+    "adminBundles.retire": http.post(url("adminBundles.retire"), ({ params }) => {
+      const err = maybeScenarioError("adminBundles.retire");
+      if (err) return err;
+      return HttpResponse.json({
+        ...mockAdminBundle(parsePositiveParam(params.id, MOCK_BUNDLE_ID)),
+        requestable: false,
+        retired: true,
+        retiredAt: MOCK_NOW,
+        revision: 2,
+        pendingRequestsCount: 0,
+        cancelledItems: 2,
+      });
+    }),
+
+    "adminBundles.restore": http.post(url("adminBundles.restore"), ({ params }) => {
+      const err = maybeScenarioError("adminBundles.restore");
+      if (err) return err;
+      return HttpResponse.json({
+        ...mockAdminBundle(parsePositiveParam(params.id, MOCK_BUNDLE_ID)),
+        revision: 3,
+      });
+    }),
+
+    "adminBundles.delete": http.delete(url("adminBundles.delete"), ({ params }) => {
+      const err = maybeScenarioError("adminBundles.delete");
+      if (err) return err;
+      return HttpResponse.json({
+        deleted: true as const,
+        id: parsePositiveParam(params.id, MOCK_BUNDLE_ID),
+      });
+    }),
+
     "adminSystems.setOwners": http.put(url("adminSystems.setOwners"), ({ params }) => {
       const err = maybeScenarioError("adminSystems.setOwners");
       if (err) return err;
@@ -839,6 +1005,19 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
           ? body.justification
           : "Need access for project delivery";
       return HttpResponse.json(createRequestDetail({ justification }), { status: 201 });
+    }),
+
+    "bundleRequests.create": http.post(url("bundleRequests.create"), async ({ request }) => {
+      const err = maybeScenarioError("bundleRequests.create");
+      if (err) return err;
+      const body = await readJsonRecord(request);
+      return HttpResponse.json(
+        createRequestDetail({
+          bundle: MOCK_BUNDLE_REF,
+          ...(typeof body.justification === "string" ? { justification: body.justification } : {}),
+        }),
+        { status: 201 },
+      );
     }),
 
     "requests.list": http.get(url("requests.list"), () => {
@@ -1173,6 +1352,46 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       return HttpResponse.json(createRevokeGrantResponse({ id, revokeReason }));
     }),
 
+    "bundleGrants.mine": http.get(url("bundleGrants.mine"), () => {
+      const err = maybeScenarioError("bundleGrants.mine");
+      if (err) return err;
+      return HttpResponse.json({ items: getScenario() === "empty" ? [] : [mockBundleGrant()] });
+    }),
+
+    "bundleGrants.get": http.get(url("bundleGrants.get"), ({ params }) => {
+      const err = maybeScenarioError("bundleGrants.get");
+      if (err) return err;
+      return HttpResponse.json(mockBundleGrant(parsePositiveParam(params.id, 40)));
+    }),
+
+    "bundleGrants.extend": http.post(url("bundleGrants.extend"), () => {
+      const err = maybeScenarioError("bundleGrants.extend");
+      if (err) return err;
+      return HttpResponse.json(
+        createRequestDetail({
+          id: 216,
+          bundle: MOCK_BUNDLE_REF,
+          items: [createRequestItemDetail({ kind: "extension", grantId: 101 })],
+        }),
+        { status: 201 },
+      );
+    }),
+
+    "bundleGrants.revoke": http.post(url("bundleGrants.revoke"), async ({ params, request }) => {
+      const err = maybeScenarioError("bundleGrants.revoke");
+      if (err) return err;
+      const body = await readJsonRecord(request);
+      return HttpResponse.json({
+        id: parsePositiveParam(params.id, 40),
+        bundle: { id: MOCK_BUNDLE_ID, code: "developer-onboarding", name: "Developer onboarding" },
+        personId: 1,
+        status: "revoked" as const,
+        validFrom: MOCK_NOW,
+        revokedAt: MOCK_NOW,
+        revokeReason: body.giveUp === true ? ("given_up" as const) : ("manual" as const),
+      });
+    }),
+
     "grants.changeLevel": http.post(url("grants.changeLevel"), () => {
       const err = maybeScenarioError("grants.changeLevel");
       if (err) return err;
@@ -1380,7 +1599,7 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
         HttpResponse.json({
           canMerge: true,
           blockers: [],
-          moves: { accounts: 1, grants: 2, requests: 0, approvals: 1, owners: 0 },
+          moves: { accounts: 1, grants: 2, bundleGrants: 0, requests: 0, approvals: 1, owners: 0 },
         })
       );
     }),
@@ -1391,7 +1610,7 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
         HttpResponse.json({
           canMerge: true,
           blockers: [],
-          moves: { accounts: 1, grants: 2, requests: 0, approvals: 1, owners: 0 },
+          moves: { accounts: 1, grants: 2, bundleGrants: 0, requests: 0, approvals: 1, owners: 0 },
         })
       );
     }),

@@ -1,21 +1,17 @@
+import type { SystemConfig } from "@dopusk/config";
 import type { RevokeGrantBody, RevokeGrantResponse } from "@dopusk/contract";
 import type { DopuskDatabase } from "@dopusk/db";
 import type { Actor } from "../actor";
-import { AUDIT_ACTION, AUDIT_OBJECT_TYPE, type AuditLogger, auditedTransaction } from "../audit";
+import { type AuditLogger, type AuditReceipt, auditedTransaction } from "../audit";
 import type { UserActor } from "../auth";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
-import {
-  cancelPendingGrantChanges,
-  ExtensionBusyError,
-  type ExtensionNotifier,
-  waitForExtensionHolders,
-} from "../extension";
+import { ExtensionBusyError, type ExtensionNotifier, waitForExtensionHolders } from "../extension";
 import type { OutboxService } from "../outbox";
 import { grantChangeAuthority, submitGrantChange } from "./change";
 import { assertKeepsGitLabGroupOwner } from "./gitlab-owner";
 import { normalizeGrantId } from "./service";
-import { cancelUndeliveredItems } from "./undelivered";
+import { bundleHolders, releaseSources } from "./sources";
 
 const MAX_EXTENSION_BUSY_ATTEMPTS = 3;
 
@@ -26,6 +22,7 @@ export interface RevokeGrantOptions {
   secretValues?: readonly string[];
   outbox: OutboxService;
   notify: ExtensionNotifier;
+  systems?: readonly SystemConfig[];
 }
 
 function normalizeComment(comment: string | undefined): string | undefined {
@@ -93,26 +90,11 @@ async function revokeGrantOnce(
         throw new AppError("not_found", "Grant not found");
       }
 
-      const [entitlement, person] = await Promise.all([
-        trx
-          .selectFrom("entitlement")
-          .innerJoin("target_system", "target_system.id", "entitlement.system_id")
-          .select((eb) => [
-            "entitlement.id",
-            "entitlement.system_id",
-            "entitlement.code",
-            "entitlement.name",
-            eb.ref("target_system.code").as("system_code"),
-            eb.ref("target_system.name").as("system_name"),
-          ])
-          .where("entitlement.id", "=", grant.entitlement_id)
-          .executeTakeFirstOrThrow(),
-        trx
-          .selectFrom("person")
-          .select(["id", "login", "full_name"])
-          .where("id", "=", grant.person_id)
-          .executeTakeFirstOrThrow(),
-      ]);
+      const entitlement = await trx
+        .selectFrom("entitlement")
+        .select(["system_id", "name"])
+        .where("id", "=", grant.entitlement_id)
+        .executeTakeFirstOrThrow();
 
       const { isHolder, managesAccess, peerApproval } = await grantChangeAuthority(
         trx,
@@ -184,57 +166,61 @@ async function revokeGrantOnce(
         };
       }
 
-      await trx
-        .updateTable("access_grant")
-        .set({ status: "revoking", revoke_reason: revokeReason })
-        .where("id", "=", grant.id)
-        .execute();
+      // Giving up drops only the holder's own request; an access package keeps the grant going.
+      // An owner or admin revocation takes the access away whatever holds it.
+      let scope: "all" | "direct" = "all";
+      if (revokeReason === "given_up" && (await bundleHolders(trx, grant.id)).length > 0) {
+        const direct = await trx
+          .selectFrom("access_grant_source")
+          .select("id")
+          .where("grant_id", "=", grant.id)
+          .where("bundle_grant_id", "is", null)
+          .where("released_at", "is", null)
+          .executeTakeFirst();
+        if (!direct) {
+          throw new AppError("conflict", "The access is managed by an access package", {
+            reason: "bundle_managed",
+          });
+        }
+        scope = "direct";
+      }
 
-      await options.outbox.enqueue(trx, {
-        operation: "sync_grant",
-        grantId: grant.id,
-        grantStatus: "revoking",
-        expiresAt: grant.expires_at,
-        requestedBy: actor.personId,
-      });
-
-      await cancelPendingGrantChanges(trx, grant.id, {
-        now: clock.now(),
-        notify: options.notify,
-        record,
-      });
-      await cancelUndeliveredItems(trx, [grant.id], "grant_revoked", {
-        now: clock.now(),
-        record,
-        ...(comment !== undefined ? { comment } : {}),
-      });
-
-      const receipt = await record({
-        action: AUDIT_ACTION.GRANT_REVOKED,
-        objectType: AUDIT_OBJECT_TYPE.ACCESS_GRANT,
-        objectId: Number(grant.id),
-        details: {
-          systemCode: entitlement.system_code,
-          systemName: entitlement.system_name,
-          entitlementId: Number(entitlement.id),
-          entitlementCode: entitlement.code,
-          entitlementName: entitlement.name,
-          personId: Number(person.id),
-          personLogin: person.login,
-          personName: person.full_name,
-          status: "revoking",
-          reason: revokeReason,
-          ...(comment !== undefined ? { comment } : {}),
+      const receipts: AuditReceipt[] = [];
+      const released = await releaseSources(
+        trx,
+        {
+          grantId: grant.id,
+          scope,
+          cause: { reason: revokeReason, ...(comment !== undefined ? { comment } : {}) },
         },
-      });
+        {
+          now: clock.now(),
+          clock,
+          record: async (input) => {
+            const receipt = await record(input);
+            receipts.push(receipt);
+            return receipt;
+          },
+          outbox: options.outbox,
+          requestedBy: actor.personId,
+          notify: options.notify,
+          systems: options.systems,
+        },
+      );
+      const heldBy = released.status === "revoking" ? [] : await bundleHolders(trx, grant.id);
+      const [first, ...rest] = receipts;
+      if (!first) {
+        throw new AppError("internal", "Revocation recorded no audit event");
+      }
 
       return {
         result: {
           id: Number(grant.id),
-          status: "revoking",
+          status: released.status as RevokeGrantResponse["status"],
           revokeReason,
+          ...(heldBy.length > 0 ? { heldBy } : {}),
         },
-        audit: receipt,
+        audits: [first, ...rest],
       };
     },
   );

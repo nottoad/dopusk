@@ -254,6 +254,13 @@ export function DriftItemsTable({
               {item.kind === "extra" ? (
                 <span className="sm mu">{t("drift.note.noSuchAccess")}</span>
               ) : null}
+              {item.kind === "missing" && item.heldBy && item.heldBy.length > 0 ? (
+                <span className="sm mu">
+                  {t("drift.missingHeldBy", {
+                    bundles: item.heldBy.map((entry) => entry.bundle.name).join(", "),
+                  })}
+                </span>
+              ) : null}
               {accountStateNote ? <span className="sm mu">{accountStateNote}</span> : null}
               {mode === "open" &&
               item.kind === "account" &&

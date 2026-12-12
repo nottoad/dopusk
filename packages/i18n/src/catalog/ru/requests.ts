@@ -230,4 +230,11 @@ export const requests = {
   "requests.toastRejected": "Отклонено: {resource}",
   "requests.toastRetried": "Выдано: {resource}",
   "requests.toastClosed": "Позиция закрыта: {resource}",
+  "requests.bundleTag": "Пакет доступа: {name}",
+  "requests.aboutBundle": "Пакет доступа",
+  "requests.stageAwaitingBundle": "Ждёт остальных частей пакета",
+  "requests.nowAwaitingBundle": "Одобрено\u00a0— ждёт остальных частей пакета",
+  "requests.summaryAwaitingBundle": "Ждёт пакет",
+  "requests.bundleNoItemCancelNote":
+    "Это заявка на\u00a0пакет доступа. Отдельную позицию отменить нельзя\u00a0— отмените заявку целиком.",
 } as const;

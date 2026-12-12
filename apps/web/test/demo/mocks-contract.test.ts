@@ -2,6 +2,8 @@ import { createPrivateKey, createPublicKey, webcrypto } from "node:crypto";
 import { VPN_PRIVATE_KEY_PLACEHOLDER } from "@dopusk/connector-vpn/schema";
 import {
   adminAgentCredentialsListResponseSchema,
+  adminBundleSchema,
+  adminBundlesResponseSchema,
   adminCatalogListResponseSchema,
   adminEntitlementDetailSchema,
   adminSettingsResponseSchema,
@@ -14,7 +16,11 @@ import {
   approvalsListResponseSchema,
   auditListResponseSchema,
   authProvidersResponseSchema,
+  bundleGrantSchema,
+  bundleGrantsMineResponseSchema,
   catalogApplicationsResponseSchema,
+  catalogBundleDetailSchema,
+  catalogBundlesResponseSchema,
   catalogDetailSchema,
   catalogListResponseSchema,
   catalogTagsResponseSchema,
@@ -107,8 +113,12 @@ const GET_SCHEMAS: Record<GetRouteKey, z.ZodType | null> = {
   "catalog.tags": catalogTagsResponseSchema,
   "catalog.applications": catalogApplicationsResponseSchema,
   "catalog.get": catalogDetailSchema,
+  "catalogBundles.list": catalogBundlesResponseSchema,
+  "catalogBundles.get": catalogBundleDetailSchema,
   "entitlements.holders": entitlementHoldersResponseSchema,
   "adminCatalog.list": adminCatalogListResponseSchema,
+  "adminBundles.list": adminBundlesResponseSchema,
+  "adminBundles.get": adminBundleSchema,
   "adminCatalog.tags": catalogTagsResponseSchema,
   "adminEntitlements.get": adminEntitlementDetailSchema,
   "applications.list": applicationListResponseSchema,
@@ -122,6 +132,8 @@ const GET_SCHEMAS: Record<GetRouteKey, z.ZodType | null> = {
   "approvals.list": approvalsListResponseSchema,
   "approvals.decided": approvalsDecidedResponseSchema,
   "grants.mine": grantsMineResponseSchema,
+  "bundleGrants.mine": bundleGrantsMineResponseSchema,
+  "bundleGrants.get": bundleGrantSchema,
   "governance.list": governanceListSchema,
   "vpn.grantDevices": vpnGrantDevicesResponseSchema,
   "vpn.personDevices": vpnDevicesResponseSchema,
@@ -198,6 +210,8 @@ async function routePaths(): Promise<Record<GetRouteKey, string>> {
   const personId = (await first("/api/people", peopleListResponseSchema)).id;
   const userId = (await first("/api/admin/users", adminUsersListResponseSchema)).id;
   const systemCode = (await first("/api/admin/systems", adminSystemsListResponseSchema)).code;
+  const bundleId = (await first("/api/catalog/bundles", catalogBundlesResponseSchema)).id;
+  const bundleGrantId = (await first("/api/bundle-grants/mine", bundleGrantsMineResponseSchema)).id;
   // Only an administrator may list the directory; the detail route refuses the others first.
   const directory = await call("/api/admin/applications");
   const applicationId =
@@ -215,6 +229,9 @@ async function routePaths(): Promise<Record<GetRouteKey, string>> {
     ...(panelSystemId ? { "adminPanelSystems.get": panelSystemId } : {}),
     "tasks.get": TASK_ID,
     "catalog.get": catalogId,
+    "catalogBundles.get": bundleId,
+    "adminBundles.get": bundleId,
+    "bundleGrants.get": bundleGrantId,
     "entitlements.holders": catalogId,
     "adminEntitlements.get": entitlementId,
     "systems.icon": systemCode,

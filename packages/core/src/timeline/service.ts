@@ -132,12 +132,25 @@ async function loadGrantsByItemId(
     .filter((grantId): grantId is number => grantId !== undefined)
     .map(String);
 
+  // An access package item that joined an open grant holds it through a source, not as its creator.
+  const sourceRows = await db
+    .selectFrom("access_grant_source")
+    .select(["request_item_id", "grant_id"])
+    .where("request_item_id", "in", itemIds)
+    .execute();
+  const sourceGrantByItem = new Map(
+    sourceRows.flatMap((row) =>
+      row.request_item_id !== null ? [[row.request_item_id, row.grant_id] as const] : [],
+    ),
+  );
+  const linkedGrantIds = [...extensionGrantIds, ...sourceGrantByItem.values()];
+
   const rows = await db
     .selectFrom("access_grant")
     .select(["id", "request_item_id", "status", "valid_from"])
     .where((eb) =>
-      extensionGrantIds.length > 0
-        ? eb.or([eb("request_item_id", "in", itemIds), eb("id", "in", extensionGrantIds)])
+      linkedGrantIds.length > 0
+        ? eb.or([eb("request_item_id", "in", itemIds), eb("id", "in", linkedGrantIds)])
         : eb("request_item_id", "in", itemIds),
     )
     .execute();
@@ -158,10 +171,12 @@ async function loadGrantsByItemId(
   }
 
   for (const item of items) {
+    const sourceGrantId = sourceGrantByItem.get(String(item.id));
     const match =
       item.grantId !== undefined
         ? byGrantId.get(String(item.grantId))
-        : byRequestItemId.get(String(item.id));
+        : (byRequestItemId.get(String(item.id)) ??
+          (sourceGrantId !== undefined ? byGrantId.get(sourceGrantId) : undefined));
     if (match) {
       byItemId.set(item.id, match);
     }
@@ -503,7 +518,9 @@ function buildItemTimeline(
 
   switch (item.status) {
     case "pending": {
-      if (ctx.approvers?.step !== undefined && ctx.approvers.approvers !== undefined) {
+      if (ctx.approvers?.awaitingBundle) {
+        steps.push({ stage: "awaiting_bundle" });
+      } else if (ctx.approvers?.step !== undefined && ctx.approvers.approvers !== undefined) {
         steps.push({
           stage: "awaiting_approval",
           step: ctx.approvers.step,

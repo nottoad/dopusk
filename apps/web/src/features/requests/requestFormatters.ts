@@ -98,6 +98,9 @@ export function getItemStatusBadgeProps(
       if (item.canDecide) {
         return { label: t("status.awaitsYourDecision"), tone: "now", shape: "clock" };
       }
+      if (item.timeline.some((step) => step.stage === "awaiting_bundle")) {
+        return { label: t("requests.summaryAwaitingBundle"), tone: "default", shape: "clock" };
+      }
       return { label: t("status.pending"), tone: "default", shape: "clock" };
     case "approved":
       return {
@@ -522,7 +525,11 @@ export function buildRequestActivity(
     const itemTitle = (key: TranslationKey) =>
       formatRequestEntityText([t(key), item.entitlement]).content;
     for (const [idx, step] of item.timeline.entries()) {
-      if (step.stage === "submitted" || step.stage === "awaiting_approval") {
+      if (
+        step.stage === "submitted" ||
+        step.stage === "awaiting_approval" ||
+        step.stage === "awaiting_bundle"
+      ) {
         continue;
       }
       if (step.stage === "approved" || step.stage === "rejected") {

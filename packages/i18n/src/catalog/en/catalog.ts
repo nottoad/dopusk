@@ -7,6 +7,7 @@ export const catalog = {
   "catalog.tab.manage": "Management",
   "catalog.tab.mine": "My resources",
   "catalog.tab.applications": "Applications",
+  "catalog.tab.bundles": "Access packages",
   "catalog.summaryUnitOne": "access item",
   "catalog.summaryUnitFew": "access items",
   "catalog.summaryUnitOther": "access items",

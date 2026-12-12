@@ -51,6 +51,7 @@ import {
   meQueryOptions,
   personDetailQueryOptions,
 } from "../../services";
+import { PersonBundleGrantsPanel } from "../bundles/PersonBundleGrantsPanel";
 import { type EntityLinkViewer, linkInText, PersonLink, SystemLink } from "../links";
 import { ChangeGrantLevelDialog, hasAlternateLevel } from "../my-access/ChangeGrantLevelDialog";
 import {
@@ -121,6 +122,22 @@ function useIsCompactViewport(): boolean {
     getCompactViewportSnapshot,
     getCompactViewportServerSnapshot,
   );
+}
+
+function getGrantBundleOriginLabels(
+  grant: PersonGrant,
+  t: ReturnType<typeof useI18n>["t"],
+): string[] {
+  const labels: string[] = [];
+  for (const source of grant.sources) {
+    if (source.kind === "bundle" && source.bundle) {
+      labels.push(t("people.bundles.originVia", { name: source.bundle.name }));
+    }
+  }
+  if (labels.length > 0 && grant.sources.some((source) => source.kind === "direct")) {
+    labels.push(t("people.bundles.originDirect"));
+  }
+  return labels;
 }
 
 export type PersonTab = "access" | "history" | "owns" | "accounts" | "sign-in" | "offboarding";
@@ -279,7 +296,10 @@ function GrantsTable({
   const { t, locale } = useI18n();
   const isAdmin = me?.role === "admin";
   const manageable = grants.filter(
-    (grant) => grant.status === "active" && (isAdmin || me?.owns.includes(grant.entitlement.id)),
+    (grant) =>
+      grant.status === "active" &&
+      !grant.bundleManaged &&
+      (isAdmin || me?.owns.includes(grant.entitlement.id)),
   );
   const changeable = useQueries({
     queries: manageable.map((grant) => catalogDetailQueryOptions(grant.entitlement.id)),
@@ -332,7 +352,10 @@ function GrantsTable({
                   </span>
                 </div>
                 <span className="tbl-meta tbl-meta-low tbl-meta-med">
-                  {t(getGrantOriginLabelKey(grant.origin))}
+                  {[
+                    t(getGrantOriginLabelKey(grant.origin)),
+                    ...getGrantBundleOriginLabels(grant, t),
+                  ].join(" · ")}
                 </span>
               </div>
             </div>
@@ -390,6 +413,11 @@ function GrantsTable({
                   <ApprovedBy people={grant.approvedBy} viewer={viewer} />
                 </span>
               ) : null}
+              {getGrantBundleOriginLabels(grant, t).map((label) => (
+                <span key={label} className="sm mu">
+                  {label}
+                </span>
+              ))}
             </div>
           );
         },
@@ -424,14 +452,17 @@ function GrantsTable({
                   return null;
                 }
                 const items: PopoverMenuItem[] = [];
-                if (changeable.includes(grant.id)) {
+                if (!grant.bundleManaged && changeable.includes(grant.id)) {
                   items.push({
                     id: "change-level",
                     label: t("myAccess.level.action"),
                     onSelect: () => onChangeLevel(grant),
                   });
                 }
-                if (isAdmin) {
+                if (
+                  isAdmin &&
+                  (!grant.bundleManaged || grant.sources.some((source) => source.kind === "direct"))
+                ) {
                   items.push({
                     id: "revoke",
                     label: t("common.revoke"),
@@ -1275,6 +1306,16 @@ export function PersonCardView({
                   onOpenOffboardingTab={() => onTabChange("offboarding")}
                 />
               ) : null}
+              {card.accessVisible && card.bundleGrants.length > 0 ? (
+                <PersonBundleGrantsPanel
+                  personName={person.fullName}
+                  bundleGrants={card.bundleGrants}
+                  isAdmin={isAdmin}
+                  readOnly={isMerged}
+                  viewer={viewer}
+                />
+              ) : null}
+
               <Panel>
                 <PanelHeader
                   title={t("people.tab.access")}

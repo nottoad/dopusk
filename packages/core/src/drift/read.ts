@@ -13,6 +13,7 @@ import {
   type DriftListResponse,
   type DriftResolution,
   driftKindSchema,
+  type GrantBundleHolder,
   MAX_LIST_LIMIT,
   managedBySchema,
   type PersonKind,
@@ -442,12 +443,54 @@ async function loadDirectRoleCarriers(
   return carriers;
 }
 
+// Access packages holding the grants of `missing` items through a live source.
+async function loadBundleHolders(
+  db: DriftDb,
+  rows: readonly Pick<DriftRow, "kind" | "grant_id">[],
+): Promise<Map<string, GrantBundleHolder[]>> {
+  const result = new Map<string, GrantBundleHolder[]>();
+  const grantIds = [
+    ...new Set(
+      rows.flatMap((row) =>
+        row.kind === "missing" && row.grant_id !== null ? [row.grant_id] : [],
+      ),
+    ),
+  ];
+  if (grantIds.length === 0) {
+    return result;
+  }
+  const holders = await db
+    .selectFrom("access_grant_source")
+    .innerJoin("bundle_grant", "bundle_grant.id", "access_grant_source.bundle_grant_id")
+    .innerJoin("access_bundle", "access_bundle.id", "bundle_grant.bundle_id")
+    .select([
+      "access_grant_source.grant_id",
+      "bundle_grant.id as bundle_grant_id",
+      "access_bundle.id as bundle_id",
+      "access_bundle.name as bundle_name",
+    ])
+    .where("access_grant_source.grant_id", "in", grantIds)
+    .where("access_grant_source.released_at", "is", null)
+    .orderBy("bundle_grant.id")
+    .execute();
+  for (const holder of holders) {
+    const list = result.get(holder.grant_id) ?? [];
+    list.push({
+      bundleGrantId: Number(holder.bundle_grant_id),
+      bundle: { id: Number(holder.bundle_id), name: holder.bundle_name },
+    });
+    result.set(holder.grant_id, list);
+  }
+  return result;
+}
+
 function mapDriftRow(
   row: DriftRow,
   callerPersonId: number | null,
   config: AppConfig,
   openExtraCounts: ReadonlyMap<string, number>,
   directRoleCarriers: ReadonlyMap<string, readonly CatalogRoleCarrier[]>,
+  bundleHolders: ReadonlyMap<string, readonly GrantBundleHolder[]>,
 ): DriftItem {
   const parsedDetails = parseDriftDetails(row.details);
   const ceiling = systemCeiling(row.system_code, config);
@@ -538,6 +581,8 @@ function mapDriftRow(
         }
       : undefined;
   const lastError = toLastError(row.last_error);
+  const heldBy =
+    row.kind === "missing" && row.grant_id !== null ? bundleHolders.get(row.grant_id) : undefined;
 
   return {
     id: Number(row.id),
@@ -549,6 +594,7 @@ function mapDriftRow(
     ...(account !== undefined ? { account } : {}),
     ...(person !== undefined ? { person } : {}),
     ...(row.grant_id !== null ? { grantId: Number(row.grant_id) } : {}),
+    ...(heldBy !== undefined && heldBy.length > 0 ? { heldBy: [...heldBy] } : {}),
     ...(actualLevel !== undefined ? { actualLevel } : {}),
     ...(parsedDetails.level !== undefined ? { level: parsedDetails.level } : {}),
     ...(object !== undefined ? { object } : {}),
@@ -695,6 +741,7 @@ export async function loadDriftItemById(
     config,
     openExtraCounts,
     await loadDirectRoleCarriers(db, [row]),
+    await loadBundleHolders(db, [row]),
   );
 }
 
@@ -772,11 +819,21 @@ export async function listDrift(
     ),
   ];
   const openExtraCounts = await loadOpenExtraCounts(db, accountIds, options.config);
-  const directRoleCarriers = await loadDirectRoleCarriers(db, page);
+  const [directRoleCarriers, bundleHolders] = await Promise.all([
+    loadDirectRoleCarriers(db, page),
+    loadBundleHolders(db, page),
+  ]);
 
   return {
     items: page.map((row) =>
-      mapDriftRow(row, admin.personId, options.config, openExtraCounts, directRoleCarriers),
+      mapDriftRow(
+        row,
+        admin.personId,
+        options.config,
+        openExtraCounts,
+        directRoleCarriers,
+        bundleHolders,
+      ),
     ),
     nextCursor: hasMore && last ? encodeTimestampCursor(last.detected_at, last.id) : null,
   };

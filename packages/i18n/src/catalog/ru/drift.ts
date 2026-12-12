@@ -216,4 +216,5 @@ export const drift = {
   "drift.footerNoteMiddle": ". Режим сверки задаётся в\u00a0",
   "drift.footerCatalogAdminLink": "управлении каталогом",
   "drift.footerNoteSuffix": ".",
+  "drift.missingHeldBy": "Держат пакеты: {bundles}",
 } as const;

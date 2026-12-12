@@ -31,6 +31,8 @@ import {
   systemSummaryRefSchema,
   userRoleSchema,
 } from "../common";
+import { bundleGrantSchema } from "./bundles";
+import { grantSourceSchema } from "./grants";
 import {
   createRequestItemInputSchema,
   offboardingAccountResultShape,
@@ -153,6 +155,8 @@ const personGrantSchema = z.object({
   validFrom: isoDatetimeSchema,
   expiresAt: isoDatetimeSchema.optional(),
   approvedBy: z.array(personSummarySchema),
+  sources: z.array(grantSourceSchema),
+  bundleManaged: z.boolean(),
 });
 export type PersonGrant = z.infer<typeof personGrantSchema>;
 
@@ -318,6 +322,7 @@ export const personCardSchema = z.object({
   ownedSystems: z.array(systemSummaryRefSchema).optional(),
   accessVisible: z.boolean(),
   grants: z.array(personGrantSchema),
+  bundleGrants: z.array(bundleGrantSchema),
   historyVisible: z.boolean(),
   history: z.array(personHistoryEntrySchema),
   authUser: z
@@ -338,6 +343,7 @@ export type PersonCard = z.infer<typeof personCardSchema>;
 export const personMergeBlockerSchema = z.discriminatedUnion("reason", [
   z.object({ reason: z.literal("merge_same_system_account"), systemCode: z.string().min(1) }),
   z.object({ reason: z.literal("merge_open_grant_conflict"), entitlementId: positiveIdSchema }),
+  z.object({ reason: z.literal("merge_open_bundle_conflict"), bundleId: positiveIdSchema }),
   z.object({ reason: z.literal("merge_source_has_sign_in") }),
   z.object({
     reason: z.literal("merge_in_progress"),
@@ -359,6 +365,7 @@ export type PersonMergeBlocker = z.infer<typeof personMergeBlockerSchema>;
 export const personMergeMovesSchema = z.object({
   accounts: z.number().int().nonnegative(),
   grants: z.number().int().nonnegative(),
+  bundleGrants: z.number().int().nonnegative(),
   requests: z.number().int().nonnegative(),
   approvals: z.number().int().nonnegative(),
   owners: z.number().int().nonnegative(),

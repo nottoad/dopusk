@@ -1,4 +1,4 @@
-import { systemClock } from "@dopusk/config";
+import { type SystemConfig, systemClock } from "@dopusk/config";
 import type {
   AdminSettings,
   ApprovalQueueItem,
@@ -25,12 +25,13 @@ import {
   auditedTransaction,
 } from "../audit";
 import type { UserActor } from "../auth";
+import { decideBundleRequest } from "../bundles/approval";
 import { recalculateRequestStatuses } from "../catalog/request-status";
 import { asApprovalClass, asApprovals } from "../catalog/service";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
 import { enqueueLevelChange } from "../grants/change";
-import { cancelUndeliveredItems } from "../grants/undelivered";
+import { insertDirectSource, releaseSources } from "../grants/sources";
 import type { OutboxService } from "../outbox";
 import {
   type Caller,
@@ -60,6 +61,7 @@ import {
   type ItemApprovers,
   loadActiveAdmins,
   loadActiveOwnersByEntitlement,
+  loadBundleItemContexts,
   type PriorApprovalRecord,
   resolveItemStepPool,
 } from "./pool";
@@ -100,6 +102,8 @@ export interface ApprovalDecisionOptions {
   secretValues?: readonly string[];
   outbox: OutboxService;
   notify: ApprovalNotifier;
+  // Connections of the systems, for the levels of the grants an access package request activates.
+  systems?: readonly SystemConfig[];
   onOnboardingFirstItemApproved?: (
     trx: Transaction<DB>,
     ctx: OnboardingApprovalHookContext,
@@ -254,6 +258,9 @@ async function toQueueItem(
     system_name: string;
     system_mark: number;
     system_icon_at: Date | null;
+    bundle_id: string | null;
+    bundle_code: string | null;
+    bundle_name: string | null;
   },
   author: PersonSummaryRow,
   beneficiary: PersonSummaryRow,
@@ -295,6 +302,9 @@ async function toQueueItem(
     step,
     stepsTotal,
     isOwn: row.author_id === pid || row.beneficiary_id === pid,
+    ...(row.bundle_id !== null && row.bundle_code !== null && row.bundle_name !== null
+      ? { bundle: { id: Number(row.bundle_id), code: row.bundle_code, name: row.bundle_name } }
+      : {}),
   };
 }
 
@@ -315,6 +325,7 @@ export async function listPendingApprovals(
     .selectFrom("request_item")
     .innerJoin("request", "request.id", "request_item.request_id")
     .leftJoin("access_grant", "access_grant.id", "request_item.grant_id")
+    .leftJoin("access_bundle", "access_bundle.id", "request.bundle_id")
     .innerJoin("entitlement", "entitlement.id", "request_item.entitlement_id")
     .innerJoin("target_system", "target_system.id", "entitlement.system_id")
     .select((eb) => [
@@ -342,6 +353,9 @@ export async function listPendingApprovals(
       eb.ref("target_system.name").as("system_name"),
       eb.ref("target_system.mark").as("system_mark"),
       eb.ref("target_system.icon_at").as("system_icon_at"),
+      "request.bundle_id",
+      eb.ref("access_bundle.code").as("bundle_code"),
+      eb.ref("access_bundle.name").as("bundle_name"),
     ])
     .where("request.kind", "in", ["access", "onboarding"])
     .where("request.closed_at", "is", null)
@@ -378,6 +392,11 @@ export async function listPendingApprovals(
     db.selectFrom("person").select(PERSON_COLUMNS).where("id", "in", personIds).execute(),
   ]);
 
+  const bundleContexts = await loadBundleItemContexts(
+    db,
+    rows.flatMap((row) => (row.bundle_id !== null ? [row.request_id] : [])),
+    settings,
+  );
   const personById = new Map(persons.map((person) => [person.id, person]));
   const approvalsByItem = new Map<string, PriorApprovalRecord[]>();
   for (const row of priorRows) {
@@ -413,6 +432,7 @@ export async function listPendingApprovals(
       owners: ownersByEnt.get(row.entitlement_id)?.owners ?? [],
       systemOwners: ownersByEnt.get(row.entitlement_id)?.systemOwners ?? [],
       admins,
+      ...bundleContexts.get(row.item_id),
     });
 
     if (resolution.step === undefined) {
@@ -498,6 +518,7 @@ export async function listDecidedApprovals(
     .innerJoin("request_item", "request_item.id", "approval.request_item_id")
     .innerJoin("request", "request.id", "request_item.request_id")
     .leftJoin("access_grant", "access_grant.id", "request_item.grant_id")
+    .leftJoin("access_bundle", "access_bundle.id", "request.bundle_id")
     .innerJoin("entitlement", "entitlement.id", "request_item.entitlement_id")
     .innerJoin("target_system", "target_system.id", "entitlement.system_id")
     .select((eb) => [
@@ -528,6 +549,9 @@ export async function listDecidedApprovals(
       eb.ref("target_system.name").as("system_name"),
       eb.ref("target_system.mark").as("system_mark"),
       eb.ref("target_system.icon_at").as("system_icon_at"),
+      "request.bundle_id",
+      eb.ref("access_bundle.code").as("bundle_code"),
+      eb.ref("access_bundle.name").as("bundle_name"),
     ])
     .where("approval.approver_id", "=", String(caller.personId));
 
@@ -696,6 +720,13 @@ async function approveGrant(
     .returning(["id", "expires_at"])
     .executeTakeFirst();
   if (!grant) return undefined;
+  await insertDirectSource(trx, {
+    grantId: grant.id,
+    requestItemId: item.id,
+    level: item.level,
+    expiresAt: item.requested_until,
+    createdAt: approval.now,
+  });
 
   await insertApprovalRecord(trx, {
     request_item_id: item.id,
@@ -843,6 +874,47 @@ export async function autoApproveOwnerRequest(
   return { decidedItemIds, receipts };
 }
 
+// The decided item with its next step, as the decision response shows it.
+async function decidedItem(
+  trx: Transaction<DB>,
+  requestId: string,
+  itemId: string,
+  caller: Caller,
+  clock: Clock,
+) {
+  const detail = await buildRequestDetail(trx, await lockRequestRow(trx, requestId), caller);
+  const updatedItem = detail.items.find((entry) => entry.id === Number(itemId));
+  if (!updatedItem) {
+    throw new AppError("internal", "Decided item not found");
+  }
+
+  if (updatedItem.status === "pending") {
+    const nextApprovers = await approversOf(trx, updatedItem.id, { clock });
+    if (nextApprovers.step !== undefined) {
+      updatedItem.currentStep = nextApprovers.step;
+    }
+    if (nextApprovers.approvers !== undefined) {
+      updatedItem.currentApprovers = {
+        kind: nextApprovers.approvers.kind,
+        ...(nextApprovers.approvers.people !== undefined
+          ? { people: nextApprovers.approvers.people }
+          : {}),
+        ...(nextApprovers.approvers.noApprover !== undefined
+          ? { noApprover: nextApprovers.approvers.noApprover }
+          : {}),
+        ...(nextApprovers.approvers.escalationReason !== undefined
+          ? {
+              escalationReason: nextApprovers.approvers.escalationReason,
+              escalation: nextApprovers.approvers.escalationReason,
+            }
+          : {}),
+      };
+    }
+  }
+
+  return updatedItem;
+}
+
 export async function decideRequestItem(
   db: DopuskDatabase,
   actor: Actor | null,
@@ -869,7 +941,7 @@ export async function decideRequestItem(
     });
   }
 
-  return auditedTransaction(
+  return auditedTransaction<ItemDecisionResponse>(
     db,
     {
       actor: principal,
@@ -891,6 +963,38 @@ export async function decideRequestItem(
       }
 
       const request = await lockRequestRow(trx, pointer.request_id);
+      if (request.bundle_id !== null) {
+        const decided = await decideBundleRequest(
+          {
+            trx,
+            record,
+            clock,
+            outbox: options.outbox,
+            notify: options.notify,
+            ...(options.systems !== undefined ? { systems: options.systems } : {}),
+          },
+          {
+            request,
+            itemId: pointer.id,
+            principal,
+            caller,
+            decision: body.decision,
+            ...(comment !== undefined ? { comment } : {}),
+          },
+        );
+        const [first, ...rest] = decided.receipts;
+        if (!first) {
+          throw new AppError("internal", "Access package decision produced no audit receipt");
+        }
+        return {
+          result: {
+            item: await decidedItem(trx, request.id, pointer.id, caller, clock),
+            step: decided.step,
+            decidedItemIds: decided.decidedItemIds.map(Number),
+          },
+          audits: [first, ...rest],
+        };
+      }
       const item = await trx
         .selectFrom("request_item")
         .selectAll()
@@ -1130,37 +1234,31 @@ export async function decideRequestItem(
           decided_at: now,
         });
         if (item.kind === "revocation") {
+          // Closed first, so the cancellation of the grant's open changes passes over it.
           await trx
-            .updateTable("access_grant")
-            .set({ status: "revoking", revoke_reason: "manual" })
-            .where("id", "=", changeGrant.id)
+            .updateTable("request_item")
+            .set({ status: "provisioned" })
+            .where("id", "=", item.id)
             .execute();
-          await options.outbox.enqueue(trx, {
-            operation: "sync_grant",
-            grantId: changeGrant.id,
-            grantStatus: "revoking",
-            expiresAt: changeGrant.expires_at,
-            requestedBy: principal.personId,
-          });
-          await cancelUndeliveredItems(trx, [changeGrant.id], "grant_revoked", {
-            now,
-            record,
-            comment: request.justification,
-          });
-          await record({
-            action: AUDIT_ACTION.GRANT_REVOKED,
-            objectType: AUDIT_OBJECT_TYPE.ACCESS_GRANT,
-            objectId: Number(changeGrant.id),
-            details: {
-              requestId: Number(request.id),
-              requestItemId: Number(item.id),
-              personId: Number(changeGrant.person_id),
-              entitlementName: entitlement.name,
-              status: "revoking",
-              reason: "manual",
-              comment: request.justification,
+          await releaseSources(
+            trx,
+            {
+              grantId: changeGrant.id,
+              scope: "all",
+              cause: {
+                reason: "manual",
+                comment: request.justification,
+                details: { requestId: Number(request.id), requestItemId: Number(item.id) },
+              },
             },
-          });
+            {
+              now,
+              clock,
+              record,
+              outbox: options.outbox,
+              requestedBy: principal.personId,
+            },
+          );
         } else {
           await enqueueLevelChange(
             trx,
@@ -1307,37 +1405,10 @@ export async function decideRequestItem(
         }
       }
 
-      const detail = await buildRequestDetail(trx, await lockRequestRow(trx, request.id), caller);
-      const updatedItem = detail.items.find((entry) => entry.id === Number(item.id));
-      if (!updatedItem) {
-        throw new AppError("internal", "Decided item not found");
-      }
-
-      if (updatedItem.status === "pending") {
-        const nextApprovers = await approversOf(trx, updatedItem.id, { clock });
-        if (nextApprovers.step !== undefined) {
-          updatedItem.currentStep = nextApprovers.step;
-        }
-        if (nextApprovers.approvers !== undefined) {
-          updatedItem.currentApprovers = {
-            kind: nextApprovers.approvers.kind,
-            ...(nextApprovers.approvers.people !== undefined
-              ? { people: nextApprovers.approvers.people }
-              : {}),
-            ...(nextApprovers.approvers.noApprover !== undefined
-              ? { noApprover: nextApprovers.approvers.noApprover }
-              : {}),
-            ...(nextApprovers.approvers.escalationReason !== undefined
-              ? {
-                  escalationReason: nextApprovers.approvers.escalationReason,
-                  escalation: nextApprovers.approvers.escalationReason,
-                }
-              : {}),
-          };
-        }
-      }
-
-      return { result: { item: updatedItem, step }, audit: receipt };
+      return {
+        result: { item: await decidedItem(trx, request.id, item.id, caller, clock), step },
+        audit: receipt,
+      };
     },
   );
 }

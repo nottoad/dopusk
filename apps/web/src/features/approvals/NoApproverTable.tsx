@@ -50,6 +50,9 @@ export function NoApproverTable({ items }: NoApproverTableProps) {
               <div className="col flex-1 min-w-0">
                 <div className="row gap-ui-8 min-w-0">
                   <ResourceLink resource={entitlement} viewer={viewer} className="b" />
+                  {item.bundle ? (
+                    <Tag tone="now">{t("approvals.bundleTag", { name: item.bundle.name })}</Tag>
+                  ) : null}
                   {entitlement.approvalClass === "privileged" ? (
                     <Tag>{t("common.privileged")}</Tag>
                   ) : null}
