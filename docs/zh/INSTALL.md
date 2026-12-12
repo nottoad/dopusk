@@ -1402,6 +1402,15 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 3. **升级 Chart。** 提升 chart 版本号（执行 `helm upgrade dopusk oci://ghcr.io/nottoad/charts/dopusk --version <chart version> --namespace dopusk -f values.yaml`，或在 Argo CD 中更新 `targetRevision` 并执行 sync）。`migrate` Job 会作为 `pre-upgrade` hook 先行执行；只有当 `migrate` 成功后，新的 `api` 与 `worker` Pod 才会滚动更新。在 `pre-upgrade` 阶段保留旧 Pod 运行前，请先查阅对应版本的专项升级说明。若 `worker` 连接的数据库 Schema 落后于自身预期迁移版本，它会在开放健康探针前直接退出，而 `api` 的 `/readyz` 会返回 `503`。对于运行中的 `worker`，若 `pg-boss` 队列停止工作，`/healthz` 会返回 `503`。
 4. **验证升级结果。** 确认 `migrate` Job 已完成、`kubectl -n dopusk rollout status deploy/dopusk-api deploy/dopusk-worker` 成功，且 `GET /readyz` 返回 `200`。
 
+#### Docker Compose
+
+单主机部署（`deploy/compose/minimal/README.md`）：
+
+1. **先备份数据库。** 升级前执行 PostgreSQL 备份（`pg_dump --no-unlogged-table-data`）并验证恢复。
+2. **更新 `DOPUSK_VERSION` 与 `config.yaml`。** 在 `.env` 中设置新的 `DOPUSK_VERSION`，并在 `config.yaml` 中应用新增配置项。
+3. **拉取镜像并重启。** 运行 `docker compose pull && docker compose up -d`（若启用了 VPN 叠加配置，需加上 `-f compose.yaml -f compose.vpn.yaml`）。Compose 会先停止 `api` 与 `worker`，在新镜像上校验 `config.yaml` 并运行 `migrate`，待 `migrate` 以状态码 `0` 退出后再启动 `api` 与 `worker`。
+4. **验证。** 确认 `docker compose ps -a` 显示 `postgres`、`api` 与 `worker` 为 `healthy`、`migrate` 为 `Exited (0)`，且 `GET /readyz` 返回 `200`。
+
 ### 回滚
 
 - **回滚前必须先恢复数据库。** 使用升级前备份按 [database-restore.md](../runbooks/database-restore.md) 恢复数据库：设置 `worker.replicas: 0` 与 `reconcileCeiling: observe`，还原 PostgreSQL 后在 `worker` 仍停止的情况下将 chart 回滚至与备份 Schema 匹配的版本。在以 `observe` 模式启动 `worker` 前，先检查未完成的 `outbox_task` 记录与已到期的授权，启动后复核权限漂移情况再移除全局限制。
@@ -1444,4 +1453,4 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 - **备份：** 必须保持每日数据库备份并完成恢复演练；详见[运维手册要求](../runbooks/index.md#requirements)。
 - **从备份恢复：** 按照 [database-restore.md](../runbooks/database-restore.md) 执行恢复流程。
 
-[//]: # (dopusk-en-source: f4a9a745a62ff389b20cbeb1e549d970f2b1141da1c8e27c008df1fa8d6da865)
+[//]: # (dopusk-en-source: 91de1e0c45af4f8ec1a0aa2b42735a9a7e0937ac389fbdd9f6cb57fcbbf97380)

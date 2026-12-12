@@ -143,24 +143,34 @@ describe("planRelease", () => {
   git("tag", "v2026.11.1");
   const notesPath = "docs/releases/2026.12.1.md";
   const missingNotes = commit("docs: prepare the release", "release.txt");
-  const missingReleaseNotes = commit("docs: add upgrade notes", notesPath, "## Upgrade notes\n");
+  const missingWhatsNew = commit("docs: add upgrade notes", notesPath, "## Upgrade notes\n");
   const missingUpgradeNotes = commit(
-    "docs: add release notes",
+    "docs: add what's new",
     notesPath,
-    "## Release notes\n\n```md\n## Upgrade notes\n```\n",
+    "## What's new\n\n```md\n## Upgrade notes\n```\n",
   );
-  const quotedReleaseNotes = commit(
-    "docs: quote the release notes",
+  const quotedWhatsNew = commit(
+    "docs: quote what's new",
     notesPath,
-    "> ## Release notes\n\n## Upgrade notes\n",
+    "> ## What's new\n\n## Upgrade notes\n",
   );
   const listedUpgradeNotes = commit(
     "docs: list the upgrade notes",
     notesPath,
-    "## Release notes\n\n- ## Upgrade notes\n",
+    "## What's new\n\n- ## Upgrade notes\n",
   );
   const notes =
-    "## Release notes\n\nThe catalog has a new filter.\n\n## Upgrade notes\n\nNo extra steps.\n";
+    "## What's new\n\nThe catalog has a new filter.\n\n## Upgrade notes\n\nNo extra steps.\n";
+  const githubBlobLink = commit(
+    "docs: add github blob link",
+    notesPath,
+    "## What's new\n\nSee [Admin](https://github.com/nottoad/dopusk/blob/main/docs/ADMIN.md).\n\n## Upgrade notes\n\nNo extra steps.\n",
+  );
+  const githubTreeLink = commit(
+    "docs: add github tree link",
+    notesPath,
+    "## What's new\n\nSee [Deploy](https://github.com/nottoad/dopusk/tree/v2026.12.1/deploy).\n\n## Upgrade notes\n\nNo extra steps.\n",
+  );
   const openBlock = "leaves a Markdown or HTML block open";
   const unbalancedDetails = "has unbalanced <details> tags";
   const malformedNotes = (
@@ -180,7 +190,8 @@ describe("planRelease", () => {
         message,
       ] as const,
   );
-  const frontmatter = '---\ntitle: "dopusk 2026.12.1"\n---\n\n';
+  const frontmatter =
+    '---\ntitle: "dopusk 2026.12.1"\ndescription: "Summary of the release."\n---\n\n';
   const framedNotes = commit("docs: add the page frontmatter", notesPath, `${frontmatter}${notes}`);
   const openFrontmatter = commit(
     "docs: leave the frontmatter open",
@@ -199,14 +210,20 @@ describe("planRelease", () => {
 
   it.each([
     ["the file is missing", missingNotes, "Missing docs/releases/2026.12.1.md"],
-    ["Release notes is missing", missingReleaseNotes, "missing the ## Release notes heading"],
+    ["What's new is missing", missingWhatsNew, "missing the ## What's new heading"],
     ["Upgrade notes is missing", missingUpgradeNotes, "missing the ## Upgrade notes heading"],
-    [
-      "Release notes is only in a quote",
-      quotedReleaseNotes,
-      "missing the ## Release notes heading",
-    ],
+    ["What's new is only in a quote", quotedWhatsNew, "missing the ## What's new heading"],
     ["Upgrade notes is only in a list", listedUpgradeNotes, "missing the ## Upgrade notes heading"],
+    [
+      "a github.com blob link is present",
+      githubBlobLink,
+      "must not link to github.com/nottoad/dopusk/(blob|tree)/",
+    ],
+    [
+      "a github.com tree link is present",
+      githubTreeLink,
+      "must not link to github.com/nottoad/dopusk/(blob|tree)/",
+    ],
     ["the frontmatter is not closed", openFrontmatter, "never closes it"],
     ...malformedNotes,
   ] as const)("refuses a release when %s", (_reason, sha, message) => {

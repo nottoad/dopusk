@@ -611,8 +611,8 @@ The worker connector and the standalone agent manage WireGuard and AmneziaWG
 peers and OpenVPN client certificates, revocations, and connected sessions.
 Configure the connector in application `config.yaml` on a deployment that
 manages the file directly (for example, Docker Compose with
-[`compose.vpn.yaml`](../deploy/compose/minimal/compose.vpn.yaml) and
-[`config.vpn.example.yaml`](../deploy/compose/minimal/config.vpn.example.yaml)).
+`deploy/compose/minimal/compose.vpn.yaml` and
+`deploy/compose/minimal/config.vpn.example.yaml`).
 The Helm chart rejects `type: vpn` in `systems`.
 
 ### Download and verify `dopusk-vpn-agent`
@@ -857,7 +857,7 @@ Profile delivery by email requires `notify.email`; in production the relay must 
 
 ### Configure Compose and run the first sync
 
-For Docker Compose installations, run all Compose steps from [`deploy/compose/minimal/`](../deploy/compose/minimal/) so `config.yaml`, `.env`, `compose.yaml` and `compose.vpn.yaml` stay in the same directory:
+For Docker Compose installations, run all Compose steps from `deploy/compose/minimal/` so `config.yaml`, `.env`, `compose.yaml` and `compose.vpn.yaml` stay in the same directory:
 
 1. Change into `deploy/compose/minimal` and create `config.yaml` from the VPN example:
 

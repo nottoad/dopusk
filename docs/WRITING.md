@@ -764,7 +764,7 @@ Rules for the Markdown files that `docs/docs.json` lists. GitHub and the Mintlif
 
 - Every page starts with frontmatter holding `title` and `description` (one sentence, plain text, no Markdown). Add `sidebarTitle` only when the title is too long for the sidebar.
 - The body has no `# H1`: Mintlify draws the title from `title`. Sections start at `##`.
-- ADR titles read `ADR-NNNN: <decision>`; release notes read `dopusk YYYY.M.MICRO` and carry `title` only (the **Release** workflow drops the frontmatter before it publishes the file as the GitHub Release body).
+- ADR titles read `ADR-NNNN: <decision>`; release notes read `dopusk YYYY.M.MICRO` and carry `title` and a one-sentence `description` (the **Release** workflow drops the frontmatter before it publishes the file as the GitHub Release body).
 - Do not add a language selector line (`English | Русский | …`) to a page: the language switcher of the site replaces it.
 
 ```md
@@ -779,8 +779,8 @@ description: "Request access from the catalog, follow its approval and cancel a 
 ### 7.2. Links
 
 - A link to another page is relative and starts with `./` or `../`, keeps the `.md` extension and may end with an anchor: `[Install](./INSTALL.md#4-secrets)`, `[ADR-0013](../adr/0013-oidc-provider-list.md)`. GitHub opens the file; Mintlify drops the extension and resolves the path from the current file, so `./USER.md` on a Russian page opens the Russian page. A bare `INSTALL.md` is forbidden: GitHub resolves it, Mintlify does not and opens the raw Markdown file.
-- Link to a documentation page when it covers what the reader needs. For a repository file or directory, write its repo-relative path in backticks, for example `deploy/chart/values.yaml`. Documentation pages omit GitHub links to repository files and directories. Release notes under `docs/releases/` keep their historical links.
-- Check before a pull request. `grep -rnE '\]\([A-Za-z0-9][^):#]*\.md' docs` prints nothing outside `docs/releases/`. `grep -rnE 'github\.com/nottoad/dopusk/(blob|tree)/' docs --include='*.md' | grep -v '^docs/releases/'` prints nothing.
+- Link to a documentation page when it covers what the reader needs. For a repository file or directory, write its repo-relative path in backticks, for example `deploy/chart/values.yaml`. Documentation pages, including release notes under `docs/releases/`, omit GitHub links to repository files and directories (for GitHub Releases, `scripts/release/body.ts` rewrites relative `.md` links in release notes to `https://docs.dopusk.dev/...`).
+- Check before a pull request. `grep -rnE '\]\([A-Za-z0-9][^):#]*\.md' docs` prints nothing. `grep -rnE 'github\.com/nottoad/dopusk/(blob|tree)/' docs --include='*.md'` prints nothing.
 
 ### 7.3. Screenshots
 

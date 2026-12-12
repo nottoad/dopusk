@@ -221,6 +221,8 @@ function withoutFrontmatter(path: string, notes: string): string {
   return notes.slice(block[0].length).replace(/^(?:[ \t]*\r?\n)+/, "");
 }
 
+const GITHUB_REPO_LINK = /https?:\/\/github\.com\/nottoad\/dopusk\/(?:blob|tree)\//i;
+
 function readWrittenNotes(cwd: string, sha: string, version: string): string {
   const path = `docs/releases/${version}.md`;
   const result = git(cwd, "show", `${sha}:${path}`);
@@ -230,7 +232,7 @@ function readWrittenNotes(cwd: string, sha: string, version: string): string {
     );
   }
   const notes = withoutFrontmatter(path, result.out);
-  const required = ["Release notes", "Upgrade notes"];
+  const required = ["What's new", "Upgrade notes"];
   const boundary = `Release artifacts ${crypto.randomUUID()}`;
   const recognized = [...required, boundary];
   const omit = () => "";
@@ -254,6 +256,11 @@ function readWrittenNotes(cwd: string, sha: string, version: string): string {
   }
   if (!hasBalancedDetails(notes)) {
     throw new ReleaseRefused(`${path} has unbalanced <details> tags.`);
+  }
+  if (GITHUB_REPO_LINK.test(notes)) {
+    throw new ReleaseRefused(
+      `${path} must not link to github.com/nottoad/dopusk/(blob|tree)/; use relative ../...md links to docs/ or backticks for repository paths.`,
+    );
   }
   for (const heading of required) {
     if (!headings.has(heading)) {

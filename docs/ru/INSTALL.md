@@ -1459,6 +1459,15 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 3. **Обновите chart.** Поднимите версию chart (`helm upgrade dopusk oci://ghcr.io/nottoad/charts/dopusk --version <chart version> --namespace dopusk -f values.yaml` или обновите `targetRevision` в Argo CD и синхронизируйте). Job `migrate` выполняется первым как хук `pre-upgrade`. Новые поды `api` и `worker` раскатываются только после завершения `migrate`. Возможность оставить прежние поды на время миграции уточняйте в инструкции к релизу. Если `worker` запущен со схемой, в которой ещё отсутствуют нужные миграции, он завершает работу до обслуживания проб, а `/readyz` у `api` возвращает `503`. На работающем `worker` `/healthz` возвращает `503`, если очередь `pg-boss` остановилась.
 4. **Проверьте.** Убедитесь, что Job `migrate` завершён, `kubectl -n dopusk rollout status deploy/dopusk-api deploy/dopusk-worker` выполняется успешно и `GET /readyz` возвращает `200`.
 
+#### Docker Compose
+
+Для установки на одном хосте (`deploy/compose/minimal/README.md`):
+
+1. **Сначала сделайте резервную копию базы.** Перед обновлением снимите копию PostgreSQL (`pg_dump --no-unlogged-table-data`) и проверьте восстановление.
+2. **Обновите `DOPUSK_VERSION` и `config.yaml`.** Задайте новую версию `DOPUSK_VERSION` в `.env` и внесите новые ключи конфигурации в `config.yaml`.
+3. **Загрузите образ и перезапустите стек.** Выполните `docker compose pull && docker compose up -d` (добавив `-f compose.yaml -f compose.vpn.yaml`, если включён VPN-оверлей). Compose остановит `api` и `worker`, проверит `config.yaml` и выполнит `migrate` на новом образе, после чего запустит `api` и `worker` при коде выхода `0`.
+4. **Проверьте.** Убедитесь, что `docker compose ps -a` показывает `postgres`, `api` и `worker` в статусе `healthy` и `migrate` в статусе `Exited (0)`, а `GET /readyz` возвращает `200`.
+
 ### Откат
 
 - **Восстановите базу перед откатом.** Используйте резервную копию, сделанную до обновления, и следуйте [database-restore.md](../runbooks/database-restore.md). Установите `worker.replicas: 0` и `reconcileCeiling: observe`, восстановите PostgreSQL и откатите chart на версию со схемой из копии, пока `worker` остановлен. Проверьте незавершённые строки `outbox_task` и истёкшие доступы перед запуском `worker` в режиме `observe`. Просмотрите расхождения перед снятием ограничения.
@@ -1501,4 +1510,4 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 - **Резервные копии**: обязательны ежедневные копии базы и проверенное восстановление; см. [runbooks](../runbooks/index.md#requirements).
 - **Восстановление из копии**: следуйте [database-restore.md](../runbooks/database-restore.md).
 
-[//]: # (dopusk-en-source: f4a9a745a62ff389b20cbeb1e549d970f2b1141da1c8e27c008df1fa8d6da865)
+[//]: # (dopusk-en-source: 91de1e0c45af4f8ec1a0aa2b42735a9a7e0937ac389fbdd9f6cb57fcbbf97380)
