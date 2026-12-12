@@ -1274,11 +1274,13 @@ export async function runOffboarding(
     { now, record },
   );
 
+  // Every account gets a step, `disabled_at` set or not: a reactivated person's account keeps the mark
+  // until `enable_account` succeeds, and the disable task judges it. A task still queued from an
+  // earlier offboarding is not queued twice but returned, so this offboarding waits for it.
   const accounts = await trx
     .selectFrom("external_account")
     .select(["id", "system_id", "external_id", "disabled_at"])
     .where("person_id", "=", person.id)
-    .where("disabled_at", "is", null)
     .orderBy("id", "asc")
     .forUpdate()
     .execute();

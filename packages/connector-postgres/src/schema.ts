@@ -264,6 +264,9 @@ export const postgresRoleName = z
     "Expected a PostgreSQL role name of up to 63 ASCII characters",
   );
 
+// 1 to 63 bytes of visible ASCII without ":"; "." and ".." cannot be a segment of an API path.
+export const IAM_SUBJECT_ID_PATTERN = /^(?!\.\.?$)[!-9;-~]{1,63}$/;
+
 const postgresExternalRef = z
   .strictObject({ object: postgresRoleName })
   .meta({ linkedMemberImportScope: [] });
