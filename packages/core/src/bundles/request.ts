@@ -14,11 +14,13 @@ import {
 } from "../requests/notifications";
 import { buildRequestDetail, stepsTotalOf } from "../requests/read";
 import {
+  assertServiceIdentityAccounts,
+  lockRequestBeneficiary,
   mayKnowRecipientState,
   type RequestOptions,
   resolveRequestedUntil,
 } from "../requests/service";
-import { getEffectiveSettings, getSettings } from "../settings";
+import { getSettings } from "../settings";
 import { bundleTerm, isBundleRequestable } from "./term";
 
 // A request for an access package: one item per access item of the package, all with the term of
@@ -45,36 +47,25 @@ export async function createBundleRequest(
       const now = clock.now();
       const settings = await getSettings(trx);
       const beneficiaryId = String(input.beneficiaryId ?? principal.personId);
-      if (beneficiaryId !== String(principal.personId)) {
-        if (settings.requestVisibility === "participants" && !caller.isAdmin) {
-          throw new AppError("forbidden", "Requesting for another person is closed", {
-            reason: "request_for_others_closed",
-          });
-        }
-        if (!(await getEffectiveSettings(trx, principal)).requestForOthers) {
-          throw new AppError("forbidden", "Requesting for another person is not allowed", {
-            reason: "request_for_others_off",
-          });
-        }
-      }
-      // The recipient row lock serializes requests for one recipient, so two concurrent submissions
-      // cannot both pass the open request check below.
-      const beneficiary = await trx
-        .selectFrom("person")
-        .select([...PERSON_COLUMNS, "owner_id"])
-        .where("id", "=", beneficiaryId)
-        .forUpdate()
-        .executeTakeFirst();
-      if (beneficiary?.status !== "active") {
-        throw new AppError("validation", "Request validation failed", {
-          issues: [
-            {
-              path: "beneficiaryId",
-              message: beneficiary ? "Person is not active" : "Person not found",
-            },
-          ],
-        });
-      }
+      const previewEntitlementIds =
+        beneficiaryId !== String(principal.personId)
+          ? (
+              await trx
+                .selectFrom("access_bundle_item")
+                .select("entitlement_id")
+                .where("bundle_id", "=", String(input.bundleId))
+                .orderBy("entitlement_id")
+                .execute()
+            ).map((row) => row.entitlement_id)
+          : [];
+      const beneficiary = await lockRequestBeneficiary(trx, {
+        principal,
+        caller,
+        settings,
+        beneficiaryId,
+        entitlementIds: previewEntitlementIds,
+        systems: options.config?.systems,
+      });
 
       // The package and its access items are read under share locks: a concurrent change or
       // retirement either completes first or waits for this request, which it then cancels.
@@ -116,6 +107,14 @@ export async function createBundleRequest(
           reason: "bundle_not_requestable",
           issues: [{ path: "bundleId", message: "bundle_not_requestable" }],
         });
+      }
+      if (beneficiary.kind === "service" && beneficiary.owner_id !== null) {
+        await assertServiceIdentityAccounts(
+          trx,
+          beneficiaryId,
+          components.map((component) => component.entitlement_id),
+          options.config?.systems,
+        );
       }
 
       const issues: ValidationIssue[] = [];

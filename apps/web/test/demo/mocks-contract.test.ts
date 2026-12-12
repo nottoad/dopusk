@@ -245,7 +245,7 @@ async function routePaths(): Promise<Record<GetRouteKey, string>> {
     "requests.get": requestId,
     "vpn.grantDevices": grantId,
     "vpn.personDevices": personId,
-    "serviceCredentials.list": grantId,
+    "serviceCredentials.list": 115,
     "people.get": personId,
     "people.signInMethods": personId,
     "adminUsers.sessions": userId,

@@ -444,13 +444,15 @@ export async function getCatalogBundle(
 type BundleGrantRow = Selectable<DB["bundle_grant"]>;
 
 // Package grants as their holder, an admin or a viewer who sees others' access reads them. A viewer
-// who is neither holder nor admin sees only the components whose access they may see.
+// who is neither holder nor admin sees only the components whose access they may see, unless the
+// caller passes fullView (for example, the owner of a service identity on its card).
 async function toBundleGrants(
   db: BundleDb,
   caller: Caller,
   rows: readonly BundleGrantRow[],
   settings: AdminSettings,
   now: Date,
+  fullView = false,
 ): Promise<BundleGrant[]> {
   if (rows.length === 0) {
     return [];
@@ -502,7 +504,7 @@ async function toBundleGrants(
           .where("request_item.grant_id", "in", liveGrantIds)
           .where("request_item.status", "in", ["pending", "approved"])
           .execute(),
-    rows.every((row) => row.person_id === String(caller.personId)) || caller.isAdmin
+    fullView || rows.every((row) => row.person_id === String(caller.personId)) || caller.isAdmin
       ? undefined
       : ownersByEntitlement(
           db,
@@ -529,7 +531,7 @@ async function toBundleGrants(
     const all = [...byEntitlement.values()];
     const live = all.filter((source) => source.released_at === null);
     const visible =
-      holder || caller.isAdmin
+      fullView || holder || caller.isAdmin
         ? all
         : all.filter((source) =>
             seesOthersAccess(settings, caller, owners?.get(source.entitlement_id) ?? []),
@@ -587,8 +589,9 @@ export async function loadBundleGrants(
   caller: Caller,
   rows: readonly BundleGrantRow[],
   now: Date,
+  options?: { fullView?: boolean },
 ): Promise<BundleGrant[]> {
-  return toBundleGrants(db, caller, rows, await getSettings(db), now);
+  return toBundleGrants(db, caller, rows, await getSettings(db), now, options?.fullView ?? false);
 }
 
 export async function listMyBundleGrants(

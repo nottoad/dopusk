@@ -21,7 +21,7 @@ import {
   useToast,
 } from "@dopusk/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { getErrorDisplay, parseApiError } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import {
@@ -33,6 +33,8 @@ import {
   revokeMyAgentCredentialMutationOptions,
 } from "../../services";
 import { BlockErrorState } from "../shell/StateScreens";
+
+const ISSUE_AGENT_CREDENTIAL_MUTATION_KEY = ["me", "agent-credentials", "issue"] as const;
 
 const SCOPE_LABEL_KEY: Record<AgentScope, TranslationKey> = {
   "mcp:read": "serviceIdentities.agents.scope.read",
@@ -56,7 +58,11 @@ export function MyAgentCredentialsPanel({ open, onClose }: { open: boolean; onCl
   const settingsQuery = useQuery({ ...effectiveSettingsQueryOptions(), enabled: open });
   const listQuery = useQuery({ ...myAgentCredentialsQueryOptions(), enabled: open });
 
-  const issueMutation = useMutation(createAgentCredentialMutationOptions());
+  const issueMutation = useMutation({
+    ...createAgentCredentialMutationOptions(),
+    mutationKey: ISSUE_AGENT_CREDENTIAL_MUTATION_KEY,
+    gcTime: 0,
+  });
   const revokeMutation = useMutation(revokeMyAgentCredentialMutationOptions());
 
   const [issueOpen, setIssueOpen] = useState(false);
@@ -78,6 +84,19 @@ export function MyAgentCredentialsPanel({ open, onClose }: { open: boolean; onCl
 
   const { reset: resetIssueMutation } = issueMutation;
 
+  const clearIssueMutation = useCallback(() => {
+    resetIssueMutation();
+    const cache = client.getMutationCache();
+    for (const mutation of cache.findAll({
+      mutationKey: ISSUE_AGENT_CREDENTIAL_MUTATION_KEY,
+      exact: true,
+    })) {
+      if (mutation.state.status !== "pending") {
+        cache.remove(mutation);
+      }
+    }
+  }, [client, resetIssueMutation]);
+
   // Always drop the one-time token from memory, React Query state, and DOM when either the dialog or side panel closes.
   useEffect(() => {
     if (!open) {
@@ -85,11 +104,11 @@ export function MyAgentCredentialsPanel({ open, onClose }: { open: boolean; onCl
       setIssuedToken(null);
       setCopied(false);
       setRevokeTarget(null);
-      resetIssueMutation();
+      clearIssueMutation();
     }
-  }, [open, resetIssueMutation]);
+  }, [open, clearIssueMutation]);
 
-  useEffect(() => () => resetIssueMutation(), [resetIssueMutation]);
+  useEffect(() => () => clearIssueMutation(), [clearIssueMutation]);
 
   const closeIssueDialog = () => {
     if (issueMutation.isPending) return;
@@ -97,7 +116,7 @@ export function MyAgentCredentialsPanel({ open, onClose }: { open: boolean; onCl
     setIssuedToken(null);
     setCopied(false);
     setFormError(undefined);
-    resetIssueMutation();
+    clearIssueMutation();
   };
 
   const openIssueDialog = () => {
@@ -107,7 +126,7 @@ export function MyAgentCredentialsPanel({ open, onClose }: { open: boolean; onCl
     setFormError(undefined);
     setIssuedToken(null);
     setCopied(false);
-    resetIssueMutation();
+    clearIssueMutation();
     setIssueOpen(true);
   };
 
