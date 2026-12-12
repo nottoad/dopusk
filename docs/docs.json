@@ -134,12 +134,22 @@
               "adr/0017-mcp-endpoint-in-api",
               "adr/0018-people-import",
               "adr/0019-yandex-identity-federation",
-              "adr/0020-service-identities"
+              "adr/0020-service-identities",
+              "adr/0021-access-packages-and-grant-sources"
             ]
           },
           {
             "group": "Release Notes",
-            "pages": ["releases/2026.12.4", "releases/2026.12.5", "releases/2026.12.6", "releases/2026.12.7", "releases/2026.12.8", "releases/2026.12.9", "releases/2026.12.10"]
+            "pages": [
+              "releases/2026.12.11",
+              "releases/2026.12.10",
+              "releases/2026.12.9",
+              "releases/2026.12.8",
+              "releases/2026.12.7",
+              "releases/2026.12.6",
+              "releases/2026.12.5",
+              "releases/2026.12.4"
+            ]
           }
         ]
       },

@@ -1479,6 +1479,15 @@ For 2026.12.3 → 2026.12.4, follow the [maintenance procedure](#upgrade-from-20
 3. **Upgrade the chart.** Raise the chart version (`helm upgrade dopusk oci://ghcr.io/nottoad/charts/dopusk --version <chart version> --namespace dopusk -f values.yaml`, or update `targetRevision` in Argo CD and sync). The `migrate` Job runs first as a `pre-upgrade` hook; new `api` and `worker` pods roll out only after `migrate` succeeds. Check the release-specific instructions before leaving old pods running during that hook. A `worker` pod started against a schema older than its migrations exits before serving probes, and `api` `/readyz` returns `503`. On a running `worker`, `/healthz` returns `503` if the `pg-boss` queue stops.
 4. **Verify.** Confirm the `migrate` Job completed, `kubectl -n dopusk rollout status deploy/dopusk-api deploy/dopusk-worker` succeeds, and `GET /readyz` returns `200`.
 
+#### Docker Compose
+
+For a single-host installation (`deploy/compose/minimal/README.md`):
+
+1. **Back up the database first.** Take a PostgreSQL backup (`pg_dump --no-unlogged-table-data`) and verify a restore before upgrading.
+2. **Update `DOPUSK_VERSION` and `config.yaml`.** Set the new `DOPUSK_VERSION` in `.env` and apply any new configuration keys in `config.yaml`.
+3. **Pull and restart.** Run `docker compose pull && docker compose up -d` (with `-f compose.yaml -f compose.vpn.yaml` when the VPN overlay is active). Compose stops `api` and `worker`, validates `config.yaml` and runs `migrate` on the new image first, and restarts `api` and `worker` once `migrate` exits `0`.
+4. **Verify.** Confirm `docker compose ps -a` shows `postgres`, `api` and `worker` as `healthy` and `migrate` as `Exited (0)`, and that `GET /readyz` returns `200`.
+
 ### Rollback
 
 - **Restore the database before rolling back.** Follow [database-restore.md](./runbooks/database-restore.md) with the pre-upgrade backup. Set `worker.replicas: 0` and `reconcileCeiling: observe`, restore PostgreSQL, and roll back the chart to the version matching the backup's schema with the worker still stopped. Inspect unfinished `outbox_task` rows and expired grants before starting `worker` in `observe` mode. Review drift before removing the override.

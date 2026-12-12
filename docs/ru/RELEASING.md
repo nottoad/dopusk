@@ -7,11 +7,54 @@ description: "Заметки к выпуску, разовая настройк�
 
 ## Заметки к выпуску
 
-Добавьте в pull request, который готовит выпуск, файл `docs/releases/<version>.md` с разделами `## Release notes` и `## Upgrade notes`. Для подразделов используйте `###`. Файл начинается с frontmatter из строк `---`, `title: "dopusk <version>"`, `---`: он задаёт заголовок страницы на сайте документации, а workflow **Release** убирает его перед публикацией заметок. См. [пример для 2026.12.4](../releases/2026.12.4.md).
+Добавьте в pull request, который готовит выпуск, файл `docs/releases/<version>.md` и зарегистрируйте его в начале группы **Release Notes** в `docs/docs.json` (от нового к старому). Ориентир по объёму — **300–700 слов** (до ~900 для крупного релиза; для патч-выпуска без шагов обновления достаточно 1–3 пунктов в `## What's new` и 3 строк в `## Upgrade notes`), по 1–3 коротких предложения на пункт. Заметки к выпуску ведутся только на английском.
 
-Задача **Plan the release** читает файл из коммита выпуска. Она указывает путь к файлу в сообщении об ошибке и останавливается до одобрения и публикации, если отсутствует файл или обязательный заголовок верхнего уровня, в конце открыт блок Markdown или HTML либо теги `<details>` несбалансированы.
+Файл начинается с YAML frontmatter со строками `title: "dopusk <version>"` и `description: "<одно предложение>"` для сайта документации; workflow **Release** убирает frontmatter перед публикацией в GitHub Releases. Используйте следующую структуру:
 
-На странице выпуска сначала идут написанные заметки, затем **Artifacts** с образом, чартом, дайджестами и командами проверки. После них идут свёрнутый список коммитов **All changes since vX** и ссылка **Full changelog** на сравнение с предыдущим выпуском. Первый выпуск заканчивается строкой «First public release.»
+```markdown
+---
+title: "dopusk YYYY.M.MICRO"
+description: "One-sentence summary of the main user and operator changes."
+---
+
+> [!IMPORTANT]
+> *(Необязательно; только при обязательных шагах до обновления или несовместимостях.)* Summary of required action, linking to `#upgrade-notes`.
+
+## What's new
+
+### For users and resource owners
+- **Feature name:** What users or owners can now do and why it helps. [Guide](../USER.md#...)
+
+### For administrators and operators
+- **Feature or connector change:** Operational capability and constraints in plain language. [Guide](../ADMIN.md#...)
+
+## Upgrade notes
+
+> [!WARNING]
+> *(Необязательно; только при реальных операционных рисках или непроверенном поведении в облаке.)*
+
+### Before upgrading
+*(Необязательно; только реальные действия до обновления, удалённые ключи или несовместимости. Не повторяйте `What's new` и не перечисляйте таблицы миграций.)*
+
+### New options and defaults
+*(Необязательно; новые ключи конфигурации, Helm или настроек администратора со значениями по умолчанию.)*
+
+### API changes
+*(Необязательно; 1–2 строки о несовместимых изменениях контракта и краткая сводка новых маршрутов и событий аудита со ссылкой на [API reference](../API.md). Не переписывайте поля каждого DTO.)*
+
+### Migrations and rollback
+- **Migrations:** `037`–`041` *(или `none`)*
+- **Rollback without restore:** `no` *(или `yes` по правилу ниже)*
+- **Procedure:** Follow the [upgrade guide](../INSTALL.md#upgrade) and [database restore runbook](../runbooks/database-restore.md) *(и 1–3 уникальных шага этого выпуска, если они есть; общий порядок не копировать)*.
+```
+
+Не включайте в `docs/releases/<version>.md` внутреннюю кухню разработки (`Documentation and maintenance`, правки тестов, линтера, демо-моков, имена тест-фикстур) и внутренние детали БД (перечни таблиц и столбцов, имена индексов, check-ограничений и режимы блокировок) — для них есть свёрнутый список **All changes since vX**. Правки документации упоминайте только при выходе нового перевода или крупного руководства, а миграции — диапазоном номеров и указанием, блокирует/перезаписывает ли миграция данные или останавливается при конфликте.
+
+Используйте относительные ссылки `.md` от `docs/releases/` (`../ADMIN.md#...`, `../INSTALL.md#upgrade`, `../API.md`, `../runbooks/database-restore.md`) и обратные кавычки для файлов репозитория вне `docs/`. Ссылки `github.com/nottoad/dopusk` с `blob/` или `tree/` в заметках запрещены (`scripts/release/body.ts` переписывает относительные `.md`-ссылки в `https://docs.dopusk.dev/...` при сборке GitHub Release). Полный пример см. в [заметках для 2026.12.11](../releases/2026.12.11.md).
+
+Задача **Plan the release** читает файл из коммита выпуска. Она указывает путь к файлу в сообщении об ошибке и останавливается до одобрения и публикации, если отсутствует файл, отсутствует обязательный заголовок `## What's new` или `## Upgrade notes`, найдена ссылка `github.com/nottoad/dopusk/(blob|tree)/`, в конце открыт блок Markdown или HTML, не закрыт frontmatter либо теги `<details>` несбалансированы.
+
+На странице GitHub Release последовательно публикуются: написанные разделы `## What's new` и `## Upgrade notes` со ссылками на `https://docs.dopusk.dev/...`, **Artifacts** с образом, чартом, бинарными файлами VPN-агента, дайджестами и командами проверки, свёрнутый список коммитов **All changes since vX** и ссылка **Full changelog** на сравнение с предыдущим выпуском. Первый выпуск заканчивается строкой «First public release.»
 
 Сводка **Plan the release** показывает страницу выпуска. Вместо дайджеста чарта в списке артефактов и команде проверки указано `pending`, пока Helm не опубликует чарт после одобрения.
 
@@ -51,4 +94,4 @@ Push в `main`, который меняет `docs/`, публикует сайт
 3. **Настройте домен `docs.dopusk.dev`.** В Mintlify Dashboard → **Settings → Custom Domain** добавьте `docs.dopusk.dev`. В Cloudflare → **DNS → Records** для зоны `dopusk.dev` добавьте проверочные `TXT`-записи из Mintlify (`_acme-challenge` / `_cf-custom-hostname`), а после их подтверждения создайте запись `CNAME` с именем `docs` на `cname.mintlify.builders` в режиме **DNS only** (без Cloudflare Proxy), чтобы проксирование и `Always Use HTTPS` не блокировали выпуск TLS-сертификата.
 4. **Версионирование по релизным тегам.** Не копируйте Markdown в отдельные каталоги версий внутри `docs/` и не привязывайте ветки `release/YYYY.M` в **Git Settings** Mintlify (репозиторий `Nottoad/dopusk` подключается только один раз к ветке `main`, а ветки `release/YYYY.M` создаются исключительно для бэкпортов в прошлые серии и не создаются при обычных выпусках `vYYYY.M.MICRO`). Если позже понадобится переключатель версий по релизным тегам `vYYYY.M.MICRO`, в Mintlify он настраивается через `navigation.versions` в `docs.json` (или отдельным автоматическим контуром публикации из релизных тегов без дублирования Markdown в исходном дереве `docs/`).
 
-[//]: # (dopusk-en-source: 8ea9b87ca6d19b46001cf738c5aeb6f4612c4b20dc0ef5cffb24d330407c0db8)
+[//]: # (dopusk-en-source: 4aa2cc53695a7a8c7974dcc3e9ba9beca43550dc7d9a029ebd906ca1f2ae07a0)

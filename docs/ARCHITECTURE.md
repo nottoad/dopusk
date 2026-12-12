@@ -73,7 +73,7 @@ Browser ──HTTPS──> api ──SQL──> PostgreSQL <──SQL── work
 
 ### Package Layering
 
-Dependency direction is enforced bottom-up by `bun run layers:check` ([`scripts/check-layers.ts`](../scripts/check-layers.ts), [`scripts/package-layers.json`](../scripts/package-layers.json)):
+Dependency direction is enforced bottom-up by `bun run layers:check` (`scripts/check-layers.ts`, `scripts/package-layers.json`):
 
 1. **Tier 0:** `@dopusk/config`, `@dopusk/i18n` (only `@dopusk/config` reads `process.env` / `Bun.env`, alongside `apps/*/src/main.ts` composition roots).
 2. **Tier 1:** `@dopusk/observability`, `@dopusk/connector-kit`, `@dopusk/contract` (`createApp(handlers)`, zod DTOs, OpenAPI, `App` type for Eden Treaty).
@@ -90,30 +90,30 @@ Dependency direction is enforced bottom-up by `bun run layers:check` ([`scripts/
 
 ## 2. Data Model
 
-The canonical PostgreSQL 18 schema is defined by the TypeScript migrations in [`packages/db/src/migrations/`](../packages/db/src/migrations/) and verified against [`packages/db/schema.dump.sql`](../packages/db/schema.dump.sql) via `bun run db:schema:check`:
+The canonical PostgreSQL 18 schema is defined by the TypeScript migrations in `packages/db/src/migrations/` and verified against `packages/db/schema.dump.sql` via `bun run db:schema:check`:
 
-- [`001_domain_schema.ts`](../packages/db/src/migrations/001_domain_schema.ts) — 17 domain tables, constraints, indexes, and append-only audit triggers.
-- [`002_auth_schema.ts`](../packages/db/src/migrations/002_auth_schema.ts) — 4 `better-auth` tables (`auth_*`).
-- [`003_app_role_grants.ts`](../packages/db/src/migrations/003_app_role_grants.ts) — least-privilege grants for `dopusk_app`.
-- [`012_entitlement_managed_by.ts`](../packages/db/src/migrations/012_entitlement_managed_by.ts) — who manages each access item (`entitlement.managed_by` defaults to `dopusk`). PostgreSQL permits only `off` and `observe` reconciliation for items managed by `leads`.
-- [`013_entitlement_tags.ts`](../packages/db/src/migrations/013_entitlement_tags.ts) — bounded `entitlement.tags` array with an empty default and GIN index for containment queries.
+- `001_domain_schema.ts` — 17 domain tables, constraints, indexes, and append-only audit triggers.
+- `002_auth_schema.ts` — 4 `better-auth` tables (`auth_*`).
+- `003_app_role_grants.ts` — least-privilege grants for `dopusk_app`.
+- `012_entitlement_managed_by.ts` — who manages each access item (`entitlement.managed_by` defaults to `dopusk`). PostgreSQL permits only `off` and `observe` reconciliation for items managed by `leads`.
+- `013_entitlement_tags.ts` — bounded `entitlement.tags` array with an empty default and GIN index for containment queries.
 
-- [`014_grant_level_change.ts`](../packages/db/src/migrations/014_grant_level_change.ts) adds level-change and peer revocation items. The partial unique index allows one `pending` or `approved` change per grant.
-- [`016_vpn_device.ts`](../packages/db/src/migrations/016_vpn_device.ts) adds VPN devices and accepts `issue_vpn_profile` in the outbox with `grant_id` as its sole subject.
-- [`018_entitlement_link.ts`](../packages/db/src/migrations/018_entitlement_link.ts) adds `entitlement.link_mode` with default `auto` and the nullable manual address `entitlement.link`.
-- [`019_vpn_profile_pickup.ts`](../packages/db/src/migrations/019_vpn_profile_pickup.ts) allows `browser` as a peer device origin and creates the `UNLOGGED` pickup table.
-- [`020_enable_account_operation.ts`](../packages/db/src/migrations/020_enable_account_operation.ts) accepts `enable_account` in the outbox with `person_id` and `system_id` as its subject.
-- [`021_external_account_synced_email.ts`](../packages/db/src/migrations/021_external_account_synced_email.ts) adds the nullable `external_account.synced_email`, an address recorded by profile sync or, for a newly imported person, from the selected account of another sign-in provider.
-- [`022_auth_user_email_identity.ts`](../packages/db/src/migrations/022_auth_user_email_identity.ts) canonicalizes `auth_user.email` in code using Unicode NFC, JavaScript edge whitespace trimming, lowercasing, and NFC again; it refuses canonical duplicates and adds no index, as `auth_user_email_key` from migration 002 already keeps the stored value unique.
-- [`023_person_merged_into.ts`](../packages/db/src/migrations/023_person_merged_into.ts) adds the nullable `person.merged_into`, the person a merged person was merged into; a check constraint allows the mark only on a disabled person and never on the person itself.
-- [`025_person_canonical_email.ts`](../packages/db/src/migrations/025_person_canonical_email.ts) canonicalizes stored `person.email` and `external_account.synced_email` values in code with `normalizeEmail` (mapping empty/whitespace-only addresses to `null`), refuses canonical duplicates among `employee` and `guest` rows, and replaces the `lower(email)` unique index `person_email_uq` with a direct index on `email`.
-- [`028_admin_login_tokens.ts`](../packages/db/src/migrations/028_admin_login_tokens.ts) adds `admin_login_token` for CLI-issued, short-lived, single-use break-glass administrator sign-in links stored only as SHA-256 hashes.
-- [`029_applications.ts`](../packages/db/src/migrations/029_applications.ts) adds the `application` directory and the nullable `entitlement.application_id` with `ON DELETE SET NULL` and a partial index.
-- [`030_panel_systems.ts`](../packages/db/src/migrations/030_panel_systems.ts) adds `target_system.source` (`config` or `panel`), the panel lifecycle columns (`panel_status`, `reconcile_ceiling`, `panel_connection_json`, `panel_scope_json`, `panel_secret_refs_json`, `last_checked_at`, `last_check_ok`) and the constraints that keep a configuration row free of panel fields and a panel row within the limits of [ADR-0016](adr/0016-panel-systems.md).
-- [`031_recertification.ts`](../packages/db/src/migrations/031_recertification.ts) adds `recertification_campaign` and `recertification_item`: a campaign owns the snapshot items of its scope, and one grant appears at most once per campaign.
-- [`033_offboarding_schedule_approval.ts`](../packages/db/src/migrations/033_offboarding_schedule_approval.ts) adds `offboarding_plan`, the approval and date an offboarding waits for before it runs, with a unique partial index that keeps one open plan per person.
-- [`039_service_identities.ts`](../packages/db/src/migrations/039_service_identities.ts) adds nullable `person.owner_id` (`REFERENCES person (id)`) and `person.purpose` with `CHECK` constraints `person_owner_check` and `person_purpose_check` (both constrained to `kind = 'service'`, never self-referencing, with partial index `person_owner_idx` on `owner_id`), plus the optional `agent_token.label` (1–64 trimmed characters).
-- [`040_access_bundles.ts`](../packages/db/src/migrations/040_access_bundles.ts) adds access packages (`access_bundle`, `access_bundle_item`, `bundle_grant`), the grant sources `access_grant_source`, `request.bundle_id` (allowed only on `access` requests) and the item cancel reason `bundle_closed`. It backfills one live direct source with the grant's `request_item_id`, `level`, `expires_at` and `valid_from` for every `pending`, `active` and `failed` grant. Rolling it back is refused while a request item carries `bundle_closed`.
+- `014_grant_level_change.ts` adds level-change and peer revocation items. The partial unique index allows one `pending` or `approved` change per grant.
+- `016_vpn_device.ts` adds VPN devices and accepts `issue_vpn_profile` in the outbox with `grant_id` as its sole subject.
+- `018_entitlement_link.ts` adds `entitlement.link_mode` with default `auto` and the nullable manual address `entitlement.link`.
+- `019_vpn_profile_pickup.ts` allows `browser` as a peer device origin and creates the `UNLOGGED` pickup table.
+- `020_enable_account_operation.ts` accepts `enable_account` in the outbox with `person_id` and `system_id` as its subject.
+- `021_external_account_synced_email.ts` adds the nullable `external_account.synced_email`, an address recorded by profile sync or, for a newly imported person, from the selected account of another sign-in provider.
+- `022_auth_user_email_identity.ts` canonicalizes `auth_user.email` in code using Unicode NFC, JavaScript edge whitespace trimming, lowercasing, and NFC again; it refuses canonical duplicates and adds no index, as `auth_user_email_key` from migration 002 already keeps the stored value unique.
+- `023_person_merged_into.ts` adds the nullable `person.merged_into`, the person a merged person was merged into; a check constraint allows the mark only on a disabled person and never on the person itself.
+- `025_person_canonical_email.ts` canonicalizes stored `person.email` and `external_account.synced_email` values in code with `normalizeEmail` (mapping empty/whitespace-only addresses to `null`), refuses canonical duplicates among `employee` and `guest` rows, and replaces the `lower(email)` unique index `person_email_uq` with a direct index on `email`.
+- `028_admin_login_tokens.ts` adds `admin_login_token` for CLI-issued, short-lived, single-use break-glass administrator sign-in links stored only as SHA-256 hashes.
+- `029_applications.ts` adds the `application` directory and the nullable `entitlement.application_id` with `ON DELETE SET NULL` and a partial index.
+- `030_panel_systems.ts` adds `target_system.source` (`config` or `panel`), the panel lifecycle columns (`panel_status`, `reconcile_ceiling`, `panel_connection_json`, `panel_scope_json`, `panel_secret_refs_json`, `last_checked_at`, `last_check_ok`) and the constraints that keep a configuration row free of panel fields and a panel row within the limits of [ADR-0016](adr/0016-panel-systems.md).
+- `031_recertification.ts` adds `recertification_campaign` and `recertification_item`: a campaign owns the snapshot items of its scope, and one grant appears at most once per campaign.
+- `033_offboarding_schedule_approval.ts` adds `offboarding_plan`, the approval and date an offboarding waits for before it runs, with a unique partial index that keeps one open plan per person.
+- `039_service_identities.ts` adds nullable `person.owner_id` (`REFERENCES person (id)`) and `person.purpose` with `CHECK` constraints `person_owner_check` and `person_purpose_check` (both constrained to `kind = 'service'`, never self-referencing, with partial index `person_owner_idx` on `owner_id`), plus the optional `agent_token.label` (1–64 trimmed characters).
+- `040_access_bundles.ts` adds access packages (`access_bundle`, `access_bundle_item`, `bundle_grant`), the grant sources `access_grant_source`, `request.bundle_id` (allowed only on `access` requests) and the item cancel reason `bundle_closed`. It backfills one live direct source with the grant's `request_item_id`, `level`, `expires_at` and `valid_from` for every `pending`, `active` and `failed` grant. Rolling it back is refused while a request item carries `bundle_closed`.
 
 Assign each new migration its number when merging it into the delivery branch. Leave gaps below the latest applied migration unused.
 
@@ -161,8 +161,8 @@ Recertification asks the owners of access to confirm or revoke it. An administra
 
 `request.status` is computed by `core`, never set manually:
 
-- For `access` and `onboarding`: `recalculateRequestStatuses` ([`packages/core/src/catalog/request-status.ts`](../packages/core/src/catalog/request-status.ts)) derives status from item statuses (`pending` -> `in_progress` -> `completed` / `rejected` / `cancelled` / `failed`, or directly `pending` -> `completed` when all decided items provision immediately such as an approved extension), except `onboarding` stays `in_progress` (or enters `failed`) until `ensure_account` completes and `person.status` becomes `active`. Items cancelled with `bundle_closed` do not count while the request has other items, so an access package request with one rejected item is `rejected`, not `cancelled`.
-- For `offboarding`: `recalculateOffboardingStatus` ([`packages/core/src/offboarding/service.ts`](../packages/core/src/offboarding/service.ts)) tracks requests without items. An `offboarding` request starts in `in_progress` (or `completed` directly if there are no open grants to revoke and no `disable_account` tasks to run), remains `in_progress` while any grant is in `revoking` or any `disable_account` task is not `done`, enters `failed` when no queued tasks remain (`queuedCount === 0`) and at least one `disable_account` or revocation `sync_grant` task has `failed`, and becomes `completed` once all revocations and `disable_account` tasks finish. The `disable_account` tasks counted are the request's own: those naming it, those its audit records list (a still queued task of an earlier offboarding is reused) and, for tasks naming no request, only those within the time from this offboarding to the person's next one.
+- For `access` and `onboarding`: `recalculateRequestStatuses` (`packages/core/src/catalog/request-status.ts`) derives status from item statuses (`pending` -> `in_progress` -> `completed` / `rejected` / `cancelled` / `failed`, or directly `pending` -> `completed` when all decided items provision immediately such as an approved extension), except `onboarding` stays `in_progress` (or enters `failed`) until `ensure_account` completes and `person.status` becomes `active`. Items cancelled with `bundle_closed` do not count while the request has other items, so an access package request with one rejected item is `rejected`, not `cancelled`.
+- For `offboarding`: `recalculateOffboardingStatus` (`packages/core/src/offboarding/service.ts`) tracks requests without items. An `offboarding` request starts in `in_progress` (or `completed` directly if there are no open grants to revoke and no `disable_account` tasks to run), remains `in_progress` while any grant is in `revoking` or any `disable_account` task is not `done`, enters `failed` when no queued tasks remain (`queuedCount === 0`) and at least one `disable_account` or revocation `sync_grant` task has `failed`, and becomes `completed` once all revocations and `disable_account` tasks finish. The `disable_account` tasks counted are the request's own: those naming it, those its audit records list (a still queued task of an earlier offboarding is reused) and, for tasks naming no request, only those within the time from this offboarding to the person's next one.
 
 ```mermaid
 stateDiagram-v2
@@ -339,7 +339,7 @@ stateDiagram-v2
 
 ## 5. Connectors and the Connector Kit
 
-[`@dopusk/connector-kit`](../packages/connector-kit/src/index.ts) defines the shared contract between `core`/`worker` and external systems:
+`@dopusk/connector-kit` (`packages/connector-kit/src/index.ts`) defines the shared contract between `core`/`worker` and external systems:
 
 - **Interface (`Connector`):**
   - Required: `describe`, `check`, `listObjects`, `listMembers`, `grant`, `revoke`.

@@ -58,14 +58,57 @@ Release runs are serialized; cancelling a run that waits for approval is safe.
 
 ## Release notes
 
-In the pull request that prepares the release, add `docs/releases/<version>.md` with `## Release notes` and `## Upgrade notes`. Use `###` for subsections. Cover what changed for users, any steps operators need to take, and how to roll back. Start the file with the frontmatter `---`, `title: "dopusk <version>"`, `---`: it gives the page its title on the documentation site, and the **Release** workflow drops it before it publishes the notes. For an example, see [the notes for 2026.12.4](./releases/2026.12.4.md).
+In the pull request that prepares the release, add `docs/releases/<version>.md` and register it at the top of the **Release Notes** group in `docs/docs.json` (newest first). Aim for **300–700 words** (up to ~900 for a major release; 1–3 bullets under `## What's new` and a 3-line `## Upgrade notes` for a patch release with no operator steps), using 1–3 concise sentences per bullet.
 
-The plan job reads the file at the release commit. It reports the file path and stops before approval or publication if the file or a required top-level heading is missing, a Markdown or HTML block remains open at the end, or `<details>` tags are unbalanced.
+Start the file with YAML frontmatter containing `title: "dopusk <version>"` and a one-sentence `description` for the documentation site; the **Release** workflow drops the frontmatter before publishing to GitHub Releases. Use this structure:
 
-The published page contains, in order:
+```markdown
+---
+title: "dopusk YYYY.M.MICRO"
+description: "One-sentence summary of the main user and operator changes."
+---
 
-1. The written release and upgrade notes.
-2. **Artifacts** with the image, chart, digests and `gh attestation verify` commands.
+> [!IMPORTANT]
+> *(Optional; only if pre-upgrade steps or breaking changes apply.)* Summary of required action, linking to `#upgrade-notes`.
+
+## What's new
+
+### For users and resource owners
+- **Feature name:** What users or owners can now do and why it helps. [Guide](../USER.md#...)
+
+### For administrators and operators
+- **Feature or connector change:** Operational capability and constraints in plain language. [Guide](../ADMIN.md#...)
+
+## Upgrade notes
+
+> [!WARNING]
+> *(Optional; only for real operational risks or unverified cloud behavior.)*
+
+### Before upgrading
+*(Optional; real pre-upgrade actions, removed keys, or incompatibilities only. Do not repeat `What's new` or list migration tables.)*
+
+### New options and defaults
+*(Optional; new configuration, Helm, or admin setting keys with their defaults.)*
+
+### API changes
+*(Optional; 1–2 lines on breaking contract changes plus a compact summary of new routes and audit events linking to [API reference](../API.md). Do not list every DTO field.)*
+
+### Migrations and rollback
+- **Migrations:** `037`–`041` *(or `none`)*
+- **Rollback without restore:** `no` *(or `yes` per the rule below)*
+- **Procedure:** Follow the [upgrade guide](../INSTALL.md#upgrade) and [database restore runbook](../runbooks/database-restore.md) *(plus 1–3 release-unique steps only; never copy the generic procedure)*.
+```
+
+Keep internal development work (`Documentation and maintenance`, test updates, linter cleanups, demo mocks, fixture names) and internal database details (table/column breakdowns, index names, check constraints, lock modes) out of `docs/releases/<version>.md`—those belong in **All changes since vX**. Mention documentation updates only for a new translation or major guide, and mention migrations only by number range and whether a migration locks, rewrites data, or stops on conflict.
+
+Use relative `.md` links from `docs/releases/` (`../ADMIN.md#...`, `../INSTALL.md#upgrade`, `../API.md`, `../runbooks/database-restore.md`) and backticks for repository files outside `docs/`. Never add `github.com/nottoad/dopusk` `blob/` or `tree/` links (`scripts/release/body.ts` rewrites relative `.md` links to `https://docs.dopusk.dev/...` for GitHub Releases). For a full example, see [the notes for 2026.12.11](./releases/2026.12.11.md).
+
+The plan job reads the file at the release commit. It reports the file path and stops before approval or publication if the file or either `## What's new` or `## Upgrade notes` is missing, any `github.com/nottoad/dopusk/(blob|tree)/` link appears, a Markdown or HTML block remains open at the end, frontmatter is unclosed, or `<details>` tags are unbalanced.
+
+The published GitHub Release contains, in order:
+
+1. The written `## What's new` and `## Upgrade notes` with links resolved to `https://docs.dopusk.dev/...`.
+2. **Artifacts** with the image, chart, VPN agent binaries, digests and `gh attestation verify` commands.
 3. **All changes since vX**, a collapsed list of the non-merge commits since the previous release reachable from the release commit. It keeps the existing groups for breaking changes, features, fixes, performance and maintenance.
 4. **Full changelog**, a link to the comparison with the previous release. The first public release ends with “First public release.”
 
