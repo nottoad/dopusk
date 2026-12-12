@@ -85,7 +85,7 @@ export const offboarding = {
   "offboarding.plan.blocked.successor_merged":
     "{status}: {person} was merged into another person and cannot take over ownership. Choose another owner and reschedule.",
   "offboarding.plan.blocked.transfer_invalid":
-    "{status}: the person no longer owns what was planned to hand over. Choose one new owner for everything they own and reschedule.",
+    "{status}: the planned handoff no longer holds. Choose one new owner for everything they own and reschedule.",
   "offboarding.plan.approve": "Approve",
   "offboarding.plan.reject": "Reject",
   "offboarding.plan.cancel": "Cancel offboarding",
