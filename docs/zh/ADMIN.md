@@ -17,8 +17,6 @@ description: "角色与访问控制、初始设置、权限目录、导入、对
 
 ## 角色与访问控制
 
-当申请的所有项目均已结束且至少一项失败时，管理员可以填写必需的备注并将其归档。此操作记录 `request.archived`，但不发送通知。重新启动处理的重试会将申请移回工作列表。
-
 `dopusk` 独立管理自身的授权体系，不依赖身份提供方（IdP）的群组或声明：
 
 | 角色 | 权限范围 | 分配方式 |
@@ -69,6 +67,10 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-lo
   2. 在浏览器中打开打印出的 `/login#login-link=...` URL（令牌通过 URL 片段传输，从而避免进入 HTTP 服务器/代理日志及 `Referer` 请求头），然后点击 **Sign in**，通过 `POST /api/auth/login-link` 兑换为常规面板会话。
   3. 签发新链接会使同一管理员此前所有未使用的旧链接失效。链接签发（`admin.login_link_issued` + `cli.command`）以及兑换成功或失败（`admin.login_link_used` + `admin.sign_in` 或 `admin.login_link_failed`）均会记入审计日志，且绝不存储或记录明文令牌。
 
+### 归档失败的申请
+
+当申请的所有项目均已结束且至少一项失败时，管理员可以填写必需的备注并将其归档（申请人与接收人也可在 **Requests** 中归档）。此操作记录 `request.archived`，但不发送通知。重新启动处理的重试会将申请移回工作列表。
+
 ## 初始设置
 
 位于 `/admin/setup` 的初始设置向导（菜单项 **Initial setup**，仅限管理员可见）按顺序引导完成首次配置：登录规则与默认语言、连接检查与首次快照、目录导入、第二位管理员与负责人配置，以及未完成事项总览。向导中的每项操作均调用常规页面相同的路由，因此确认弹窗、审计事件与通知行为完全一致。
@@ -89,7 +91,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-lo
 
 | 模式 | 允许首次登录的人员 | 典型用途 |
 |---|---|---|
-| **Invite only**（`closed`，默认） | 仅限已通过入职配置或目录导入提前在 `dopusk` 中创建的人员 | 严格控制能够进入面板的人员 |
+| **Invite only**（`closed`，默认） | 仅限已通过入职配置、目录导入或人员导入提前在 `dopusk` 中创建的人员 | 严格控制能够进入面板的人员 |
 | **Invited people and email domains**（`domain`） | 额外允许拥有 **Email domains** 中已验证邮箱的任意人员；`dopusk` 会为其创建无初始权限的在职员工记录 | 拥有统一企业邮箱域名的组织 |
 | **Everyone the sign-in service lets in**（`open`） | 身份提供方放行的任何人，包括未验证邮箱（未验证时创建不含邮箱的人员记录） | 测试环境 |
 
@@ -147,8 +149,11 @@ GitHub 提供方（`type: github`）仅按数字形式的 GitHub 用户 ID 匹�
 | **Requests and auto-cancel** | 允许代他人申请的范围 | `All employees` | `All employees`、`Owners and admins` 或 `Admins only` |
 | **Requests and auto-cancel** | 未决定申请自动撤回 | `14` 天 | 无人作出决定的待审批项在多少天后自动撤回（设为 `0` 禁用） |
 | **Catalog** | 由团队负责人管理的权限 | `Off` | 允许管理员在目录项上选择 **Leads manage**。若希望所有权限均通过 `dopusk` 管理，请保持关闭 |
+| **Service identities** | 允许创建服务身份（`serviceIdentitiesEnabled`） | `Off` | 有登录用户且处于启用状态的员工和访客可通过 `POST /api/me/service-identities` 创建服务身份 |
+| **Recertification** | 定期复核权限 | `Off` | 启用定期和手动复核（`recertificationEnabled`、`recertificationPeriodDays` 默认 90 天、`recertificationDueDays` 默认 14 天） |
 | **Sign-in** | 允许首次登录的人员 | `Invite only` | `Invite only`、`Invited people and email domains` 或 `Everyone the sign-in service lets in`（见[注册模式](#注册模式)） |
 | **Sign-in** | 邮箱域名列表 | 无 | 最多 50 个域名；配合 `Invited people and email domains` 模式使用 |
+| **People import** | 自动导入人员 | `Off` | 启用 `peopleImportAuto` 后，每次刷新登录系统（`auth.identitySystem`）的快照都会将新的员工和访客账号导入为启用状态的人员，初始没有邮箱和权限。疑似重复项、服务账号和历史账号留待人工复核 |
 | **Language** | 默认界面语言 | `English` | `English`、`Russian`、`Simplified Chinese` 或 `Japanese`（见[默认语言](#默认语言)） |
 | **Usage statistics** | 发送使用统计 | `On` | 对应配置键 `telemetry.enabled`。允许 `worker` 每日发送[匿名使用统计](../TELEMETRY.md)；面板同时展示报告预览、首次发送日期与最近一次尝试状态。在非生产环境（`DOPUSK_ENV` 不为 `production`）或配置禁用（`telemetry.enabled: false`）时锁定为关闭；关闭后会删除已保存的实例 ID |
 
@@ -162,13 +167,33 @@ GitHub 提供方（`type: github`）仅按数字形式的 GitHub 用户 ID 匹�
 
 **Settings** 页面底部的 **From configuration** 区块以只读方式展示部署配置文件中的参数（目标系统及其对账上限、全局对账限制以及通知渠道）。修改这些配置需要更新部署配置并重启相应进程。
 
+> [!WARNING]
+> 启用 `peopleImportAuto` 后，符合条件的新员工和访客账号在导入后即可登录，即使注册模式为 **Invite only**。如果 IdP 允许自助注册或通过外部身份提供方自动创建账号，创建符合条件账号的人也能登录面板。请保持自动导入关闭，或先在 IdP 中禁用这些注册方式。
+
 ## 智能体访问
 
 智能体通过 `https://<panel>/mcp` 连接，使用的是人员为自己签发的凭据（[MCP.md](../MCP.md)，英文）。设置项 **Allow agents**（`agentsEnabled`）在每套部署中均为 `Off`，直到管理员将其开启。**Settings** 页面暂未显示该项：请按[管理员设置](#管理员设置)的说明，通过 `GET` 和 `PUT /api/admin/settings`（`{ "settings": { "agentsEnabled": true }, "revision": <current revision> }`）读取并修改。
 
 该项关闭时，`/mcp` 对所有请求返回 `404`，签发凭据会被拒绝（`agents_disabled`），已存在的凭据也无法使用。查看和吊销凭据的功能仍然可用。重新开启后，既未吊销也未过期的凭据会恢复有效，因此请在开启前先吊销不希望恢复的凭据。
 
-管理员可通过 `GET /api/admin/agent-credentials` 查看每位人员的凭据，并通过 `DELETE /api/admin/agent-credentials/:id` 吊销其中任意一个。凭据列表暂不显示标签和最近使用时间。审计日志记录每次签发（`agent_credential.issued`）和吊销（`agent_credential.revoked`），但从不记录令牌本身。封禁登录或禁用人员会永久吊销该人员的凭据。
+管理员可通过 `GET /api/admin/agent-credentials` 查看每位人员的凭据，并通过 `DELETE /api/admin/agent-credentials/:id` 吊销其中任意一个。用户可在页眉账号菜单的 **Agent keys** 面板（`?panel=agent-credentials`）管理自己的密钥。每个密钥可以有 1 至 64 个字符的标签。目前不记录最近使用时间。审计日志记录每次签发（`agent_credential.issued`）和吊销（`agent_credential.revoked`），但从不记录令牌本身。封禁登录或禁用人员会永久吊销该人员的凭据。
+
+## 服务身份
+
+服务身份代表 CI 作业、机器人或脚本，由启用状态的员工或访客所有（参见英文 [ADR-0020](../adr/0020-service-identities.md)）。管理员可在 **Settings → Service identities**（`/admin/settings`）中启用 `serviceIdentitiesEnabled`，或通过 `PUT /api/admin/settings` 一并提交该设置和当前修订号。
+
+功能关闭时，`POST /api/me/service-identities` 会在写入前返回 `403 service_identities_disabled`。仍可查看、停用服务身份以及由管理员更改所有者。在 **People**（`/people`）中按 **Service account** 类型筛选，可查看服务身份及其 **Owner** 列。人员卡片也会显示该人员拥有的服务身份。在服务身份卡片上，管理员可以更改所有者，给无所有者且无登录用户的记录指定所有者，或停用身份并撤销其有效授权。对应的接口为 `GET /api/admin/service-identities`、`PUT /api/admin/service-identities/:id/owner` 和 `POST /api/admin/service-identities/:id/retire`。创建、更改所有者和停用会在同一事务中记录 `service_identity.created`、`service_identity.owner_changed` 和 `service_identity.retired`。离职回收时，可逐个或批量将有效服务身份移交给符合条件的员工或访客。没有接任者的服务身份随原所有者一起停用。合并两名人员时，服务身份移交给保留的人员。禁止合并已有所有者的服务身份（`merge_service_identity`）。服务身份的权限通知发送给其所有者。
+
+签发 GitLab 项目或群组访问令牌时，请在 GitLab 系统中配置 `connection.serviceCredentials`：`enabled: true`、`scopes`（每个令牌都会获得的确切权限范围，默认 `["read_api"]`）、`maxLevel`（`guest` 至 `owner`，默认 `developer`）和 `maxDays`（`1` 至 `365`，默认 `365`）。超出 `connection.scope` 的目标和高于 `maxLevel` 的级别在向 GitLab 发出请求前即被拒绝。令牌的到期时间取授权到期时间和 `maxDays` 两者规定的较早日期。`service_credential` 仅保存令牌元数据。每个服务身份在单个 GitLab 系统中最多持有一个有效的令牌机器人。需要第二个资源时，可授予父群组权限或另建服务身份。撤销或到期之后的新授权会创建新的令牌与机器人。
+
+## 权限复核
+
+权限复核默认关闭。请在 **Settings → Recertification**（`/admin/settings`）中启用，设置复核周期（1 至 3650 天，默认 90 天）和复核期限（1 至 365 天，默认 14 天）。
+
+- **定期复核。** 每日运行的 `recertification.check` 会在达到设定间隔时发起一次全量权限复核，前提是没有处于开放状态的全量复核。
+- **手动发起。** 在 **Administration → Recertification**（`/admin/recertification`）中点击 **Create campaign**，填写标题，选择全部权限、单个系统或单个权限项。可设定未来的截止日期，默认取创建时间加上复核期限。范围内没有有效授权时，复核立即结束。
+- **跟踪与取消。** 列表显示范围、状态、截止日期，以及确认、撤销、跳过和待处理的数量。**Cancel campaign** 将剩余待处理项标为跳过，并保留已作出的决定。
+- **负责人决定。** 权限项负责人处理对应任务；如果权限项没有其他启用的负责人，由系统负责人处理。管理员可处理自己的权限以外的待处理任务。确认会保留授权；撤销会将其置为 `revoking`（原因 `manual`），排队执行移除操作，并记录 `recertification.item_decided` 和 `grant.revoked`。共同负责人为非管理员时，如需撤销另一位负责人的权限，请提交撤销申请。
 
 ## 默认语言
 
@@ -226,9 +251,33 @@ GitHub 提供方（`type: github`）仅按数字形式的 GitHub 用户 ID 匹�
   - 一旦资源拥有有效授权，其群组路径将被锁定，但仍可编辑角色。从拥有有效成员的群组中移除角色需要二次确认，并会提示受影响人数。
   - 如需提供自动应用链接，请在 Keycloak Realm 中打开 **Clients**，选择该群组所分配角色对应的客户端，并在 **Settings** 下设置其 **Home URL**（填写完整的 HTTP(S) URL 如 `https://tools.example.com/dashboard`，或搭配完整 **Root URL** 填写以 `/` 开头的路径）。`dopusk` 会在下一次刷新快照时采集变更。若群组本身未直接关联客户端角色，则沿用最近的上级群组；若群组及上级均无客户端角色，或最佳候选指向了多个不同地址，请手动配置链接。
 - **GitLab：** 指定已存在的目标对象（`group:<path>` 或 `project:<path>`）与 **Access level**（`guest`、`reporter`、`developer`、`maintainer`、`owner`）。一个群组或项目对应一个目录项。可通过管理员 API 设置 `externalRef.maxLevel`，以允许申请人从最低支持级别到该上限之间自由选择；否则只能申请目录项设定的固定级别。
-- **PostgreSQL：** 通过目录 API 使用 `externalRef: { "object": "app_ro" }` 注册系统 `connection.roles` 中已存在的只读分组角色。当首次为某人授予权限且账号尚不存在时，`worker` 会自动创建个人角色。除非已核实每个同名的 PostgreSQL 登录角色确实归属于对应人员，否则请保持 `adoptExisting` 关闭。参见 [接入 PostgreSQL 目标库](./INSTALL.md#接入-postgresql-目标库)。
+- **PostgreSQL：** 通过目录 API 使用 `externalRef: { "object": "app_ro" }` 注册系统 `connection.roles` 中已存在的只读分组角色。当首次为某人授予权限且账号尚不存在时，`worker` 会自动创建个人角色。除非已核实每个同名的 PostgreSQL 登录角色确实归属于对应人员，否则请保持 `adoptExisting` 关闭。参见 [接入 PostgreSQL 目标库](./INSTALL.md#接入-postgresql-目标库)。如果 `connection.auth.provider` 为 `yandex_mdb`，集群用户名来自[用户的 IAM 主体 ID](./INSTALL.md#用户的-yandex-iam-主体-id)。属性缺少有效值会返回 `yandex_mdb_iam_subject_missing`。有效值包含 1 至 63 个可见 ASCII 字符，不含 `:`，且在 Realm 中唯一。
 
 对于处于 `jit` 模式的 PostgreSQL 目标库，请设置固定的有效天数。首次授权会启用登录；当回收访问角色列表中的最后一条直接成员关系时，连接器会禁用登录并终止活动会话，而个人角色本身及其 `accountRoles` 认证角色成员关系会保留供下次授权复用。
+
+### Yandex Managed PostgreSQL：将旧账号迁移到 IAM 主体 ID
+
+在切换到 IAM 主体 ID 之前，dopusk 使用小写登录名创建 `yandex_mdb` 用户。这些用户无法使用 IAM 令牌登录。迁移前，属性没有有效值时，新授权和重新启用会返回 `yandex_mdb_iam_subject_missing`；有效 ID 与已保存的名称不同时，则返回 `yandex_mdb_iam_subject_conflict`。已有权限继续有效，撤销和禁用仍按已保存的名称执行。dopusk 不会自动迁移账号。对每名人员执行以下步骤：
+
+1. 在人员卡片的 **Accounts** 标签页定位按登录名命名的集群账号。
+2. 按[安装指南](./INSTALL.md#用户的-yandex-iam-主体-id)填写登录系统中的属性并刷新其快照。
+3. 撤销此人在目标系统中的有效授权，以移除旧集群用户的群组角色。
+4. 在 Yandex Cloud 管理界面删除旧用户，然后刷新系统快照。该账号会标记为 **Not in system**。在人员卡片中点击 **Unlink account**。若该账号属于你，请由另一位管理员解除关联。
+5. 重新提交权限申请。`worker` 会用 ID 创建并关联集群用户。
+
+第 3 步完成后再删除旧用户。第 5 步完成前，该人员无法登录数据库。
+
+### Yandex Managed PostgreSQL：迁移到身份联合
+
+通过受保护属性获取 ID 的部署以属性值命名集群用户。设置 `connection.auth.federationId` 后，新用户以其联合用户 ID 命名。原有账号须分别迁移。
+
+1. 按[通过身份联合](./INSTALL.md#通过身份联合)配置联合、Keycloak SAML 客户端、角色与配置项，然后应用配置。
+2. 若人员的 Keycloak 账号受保护，请先手动设置 NameID 属性，再按[旧账号迁移](#yandex-managed-postgresql将旧账号迁移到-iam-主体-id)的第 3 至 5 步撤销有效授权、删除并解除旧账号的关联，然后重新授权。`worker` 会写入 NameID、添加联合用户并按其 ID 创建集群用户。无需再填写原先的 IAM 主体 ID 属性。
+3. 让人员使用 `yc init --federation-id=<federation-id>` 登录。
+
+为联合系统群组绑定的 `managed-postgresql.clusters.connector` 涵盖新集群用户，可移除旧账号的绑定。只要还有 `yandex_mdb` 系统未配置 `federationId`，就应保留 `personAttributes.yandexIamSubjectId`。
+
+迁移之前，属性路径创建的旧账号仍保留已有权限，撤销与禁用按已保存的名称执行。由于保存的 ID 来自属性且未对应联合用户，新授权和重新启用会返回 `yandex_mdb_iam_subject_conflict`。失败的操作不会在集群中创建第二个用户。
 
 ### SSH 权限项
 
@@ -255,6 +304,17 @@ GitLab 群组授权会自动以继承级别覆盖子群组与项目；对于配�
 - **Restore（恢复）：** 清除 `retired_at` 使其重新开放申请（已被自动撤回的历史条目不会恢复）。
 - **Delete（删除）：** 仅当权限项没有任何授权记录、申请记录、漂移项且无运行中的应用任务时，才允许永久删除。
 
+### 权限包
+
+权限包将多个目录权限组合起来，可一并申请和延期。管理员在 **Catalog → Access packages**（`/catalog?tab=bundles`）中配置。
+
+- 每个包至少包含一个有效目录权限项，也可包含未开放直接申请的权限。对于具有权限层级的权限项，请选择该包授予的级别。同一层级内的不兼容级别会返回 `bundle_level_conflict`。
+- 整包使用同一个有效期，最长有效期取各项的最严格限制。
+- 一份权限包申请包含每个权限对应的申请项，各项沿用各自的审批规则。审批人一次批准或驳回自己负责的所有申请项。所有项通过后统一发放。任何一项被驳回将取消其余申请项。
+- 一个有效授权可以来自直接申请、导入或多个有效权限包，采用所有来源中的最高级别和最长有效期。管理员在人员卡片上填写理由撤销权限包、用户主动放弃或整包到期时，其他来源仍授予的权限将保留。
+- 若部分权限发放失败，权限包将显示为已部分发放或发放失败。管理员可在人员卡片（`/people/:id`）查看各项状态，并在修复原因后重试失败项。
+- 修改包的组成只影响新申请。停用后，目录隐藏该包，未结束的申请被取消，已授权的包保持有效。只有没有申请或授权记录时才可删除（`bundle_has_history`）。导入仍按单项授权。离职回收撤销所有授权。
+
 ## 按登录名关联外部账号
 
 1. 打开 **People**，选择目标人员，进入 **Accounts** → **Link account**。
@@ -270,6 +330,8 @@ GitLab 群组授权会自动以继承级别覆盖子群组与项目；对于配�
 - 已拥有登录账号的人员不能作为被合并方：请保留该人员，将另一条记录合并进来。
 - 以下卡片会隐藏 **Merge** 按钮：管理员本人卡片、已禁用人员、正在执行离职回收的人员，以及已被合并至其他人员的记录。
 - 在 **People**（`/people`）页面，当未合并且非服务账号的人员记录之间存在相同的标准化邮箱（跨人员资料及已关联系统账号比对）或相同的标准化全名时，管理员还会看到 **Possible duplicates** 提示面板。每组候选均会说明匹配原因，并提供一键打开预填充合并界面的 **Merge** 链接。
+
+- 已有所有者的服务身份无法合并（`merge_service_identity`）。合并两名人员时，合并源所拥有的服务身份会移交给保留的人员，并记录 `service_identity.owner_changed`（`source: "merge"`）。
 
 ## 通过导入初始化目录与授权
 
@@ -293,11 +355,11 @@ GitLab 群组授权会自动以继承级别覆盖子群组与项目；对于配�
 
 对账中点击 **Accept**（纳管）会在目录项允许的范围内按实际级别记录多余的 GitLab 权限；若级别超出允许范围，`dopusk` 会返回 `level_not_allowed`。
 
-VPN 快照不包含账号对象，也没有邮箱，因此导入会把每个成员与登录名和成员登录名相同的人员匹配。比较时完全精确，包括大小写，因为人员在网关上的账号就是其登录名。导入会在授权及其设备所在的同一事务中，把账号关联到该人员。若成员的登录名不属于任何人、仅大小写不同，或属于已禁用的人员，则该成员会作为 **No linked person** 列在 **Unlinked accounts** 下。人员的登录名无法修改。对于 `dopusk` 中尚不存在的人员，请导入其所在登录系统群组的成员来添加，或在[注册模式](#注册模式)允许时由其首次登录控制台来添加；已禁用的人员请重新启用。然后再次导入，导入会按登录名匹配该人员。没有账号的证书（`unmanaged`）仍作为 **No email** 列在 **Unlinked accounts** 下。
+VPN 快照不包含账号对象，也没有邮箱，因此导入会把每个成员与登录名和成员登录名相同的人员匹配。比较时完全精确，包括大小写，因为人员在网关上的账号就是其登录名。导入会在授权及其设备所在的同一事务中，把账号关联到该人员。若成员的登录名不属于任何人、仅大小写不同、属于已禁用的人员，或该人员在同一 VPN 系统中已有另一个账号，则该成员会作为 **No linked person** 列在 **Unlinked accounts** 下。人员的登录名无法修改。对于 `dopusk` 中尚不存在的人员，请导入其所在登录系统群组的成员来添加，或在[注册模式](#注册模式)允许时由其首次登录面板来添加；已禁用的人员请重新启用。再次导入前，请确认人员登录名与 VPN 成员的登录名完全一致。没有账号的证书（`unmanaged`）仍作为 **No email** 列在 **Unlinked accounts** 下。
 
 对于 `personal` 模式的 PostgreSQL 目标库，导入依据当前 `connection.roles` 列表及最新快照中的直接成员关系执行，会跳过 `NOLOGIN` 角色、受保护账号及连接器自身账号。已关联人员的 PostgreSQL 账号即使没有邮箱也可导入；未关联人员的账号则会因缺少邮箱而出现在 **Unlinked accounts** 中（即使账号与人员同名，导入仍要求先存在关联关系）。
 
-对账中的 **Link to person** 操作要求邮箱一致。如需通过常规授权流程建立 PostgreSQL 账号关联，请先核实已有数据库角色确实归属于目标人员、为该目标库开启 `adoptExisting`，并为该人员提交并批准一条权限申请：`worker` 会在账号配置阶段自动关联该已有角色，之后刷新快照并导入其余成员关系即可。导入仅在 `dopusk` 中补录授权记录；对于非 `dopusk` 授予的已有成员关系，其原始授权方（grantor）保持不变，回收该授权时必须由原授权方在数据库中移除对应成员关系。
+对账中的 **Link to person** 操作要求邮箱一致。如需通过常规授权流程建立 PostgreSQL 账号关联，请先核实已有数据库角色确实归属于目标人员、为该目标库开启 `adoptExisting`，并为该人员提交并批准一条权限申请：`worker` 会在账号配置阶段自动关联该已有角色，之后刷新快照并导入其余成员关系即可。导入仅在 `dopusk` 中补录授权记录；对于非 `dopusk` 授予的已有成员关系，其原始授权方（grantor）保持不变，回收该授权时必须由原授权方在数据库中移除对应成员关系。对于 `yandex_mdb`，用户必须使用 IAM 主体 ID 命名，且已经使用 IAM 认证的集群用户才能被关联。若同名用户未使用 IAM 认证，则返回 `yandex_mdb_iam_subject_conflict`。
 
 导入完成后，请在 **Catalog management** 中打开这些草稿权限项，指定负责人与有效期，启用 **Can be requested in the catalog**，并在启用 `enforce` 前先在 `observe` 模式下观察对账结果。
 
@@ -346,19 +408,21 @@ VPN 快照不包含账号对象，也没有邮箱，因此导入会把每个成�
 
 打开目标人员详情页（`/people/:id`）并点击 **Offboard person**：
 
-1. 核对受影响账号与当前有效授权，填写必填原因，并输入该人员的 `login` 以确认。管理员无法对自己或最后一位管理员执行离职回收。
+1. 检查受影响的账号、有效权限、所负责的系统和权限项，以及拥有的有效服务身份。可逐个或批量选择接任者。未指定接任者的服务身份会随所有者一起停用。填写必填理由，并输入该人员的 `login` 确认。不能回收自己的权限或最后一位管理员的权限。
 2. 在单个事务中，`dopusk` 会将该人员标记为已离职、封禁登录、删除所有活动会话、撤回所有待审批申请项、将所有有效授权置为 `revoking`，并入队高优先级的 `disable_account` 与权限回收任务。
-3. 可在 `/people/:id?tab=offboarding` 跟踪进度。若某个目标系统暂时不可达，其他系统的步骤仍会继续完成；待故障系统恢复后，在失败步骤上点击 **Retry** 即可。
+3. 在 `/people/:id?tab=offboarding` 或离职回收申请卡片（`/requests/:id`）查看账号、群组成员关系、直接角色和授权的回收步骤。步骤失败时，卡片显示原因，例如 VPN 端点只读，或 `observe` 上限阻止自动重试。活动记录显示每次完成、失败和重试。目标系统恢复写入后，在申请卡片（`POST /api/requests/:id/offboarding/retry`）或人员卡片上点击 **Retry**，只会重新排队失败的步骤。
 4. 若误操作执行了离职回收，请参阅[首位管理员与应急 CLI](#首位管理员与应急-cli)。
 
 #### 审批与预约日期
 
 默认情况下离职回收立即开始。以下两个选项可以改变这一行为：
 
-- **第二位管理员批准。** 在 **Settings → Offboarding** 中启用 **Require a second admin to approve offboarding**（`offboardingRequiresApproval`）。此后弹窗提交的是审批请求而非立即回收：该人员保持在职并保留全部权限，其卡片上显示带 **Approve** 与 **Reject** 按钮的横幅。发起请求的管理员不能批准或驳回该请求，任何人也不能处理针对自己的离职回收，因此至少需要两位启用中的管理员；除该人员本人外，任何管理员都可以执行 **Cancel offboarding**。
+- **第二位管理员批准。** 在 **Settings → Offboarding** 中启用 **Require a second admin to approve offboarding**（`offboardingRequiresApproval`）。此后弹窗提交的是审批请求而非立即回收：该人员保持在职并保留全部权限，其卡片上显示带 **Approve** 与 **Reject** 按钮的横幅。发起请求的管理员无法批准或驳回，改期的管理员也无法批准。如果发起和改期由两名不同管理员操作，必须由第三名管理员批准，或者取消后重新发起。批准时会核对页面上显示的计划、日期和移交内容。若发生变更，请再次查看计划。除离职人员本人外，管理员都可点击 **Cancel offboarding**。
 - **预约日期。** 在弹窗中选择 **Schedule date and time**，按您本地时区选定时间点。在此之前该人员保持在职；到点后 `dopusk` 按上述步骤 1–3 执行离职回收。启用审批时，预约日期在审批通过后才生效；若届时该日期已过，则立即执行。
 
-在已预约计划的横幅上使用 **Reschedule** 可以改期，**Cancel offboarding** 可以终止待审批或已预约的计划；两种情况下该人员都保持在职。预约执行前，`dopusk` 会再次检查该人员不是最后一位启用中的管理员，且为系统或权限项选定的每位负责人仍处于启用状态。若检查未通过，横幅变为红色并说明原因（例如选定的负责人已被禁用或合并），不会执行任何回收。请排除原因（添加管理员，或通过 **Reschedule** 选择另一位负责人；当原定的移交方案不再成立时，为该人员负责的全部对象选择一位新负责人）并选定日期；若该日期已过，则立即执行。计划未结束期间，**Offboard person** 与 **Merge** 会隐藏。每一步都写入审计日志（`person.offboarding.requested`、`approved`、`rejected`、`scheduled`、`cancelled`、`blocked`）。
+对已预约或暂缓的计划，点击横幅上的 **Reschedule** 可改期并按需替换移交内容。要求审批时，计划重新等待批准，即使新日期已过。关闭审批时，已过的日期会触发立即回收。**Cancel offboarding** 可取消待审批或已预约的计划，人员仍保持启用。
+
+预约执行前，dopusk 会再次检查最后一位管理员规则以及选定的接任者。接任者被禁用、已合并，或原移交内容已失效或无法读取时，会暂缓计划。请查看横幅中的原因并在处理后改期。若原移交内容已失效，请为该人员拥有的所有资源选择一名新负责人。计划尚未关闭时隐藏 **Offboard person** 和 **Merge**。各步骤均写入审计日志（`person.offboarding.requested`、`approved`、`rejected`、`scheduled`、`cancelled`、`blocked`）。
 
 离职回收属于显式操作，不受对账模式上限（`systems[].reconcileCeiling` 或 `DOPUSK_RECONCILE_CEILING`）限制。`dopusk` 从不删除外部账号：Keycloak 会禁用账号并终止其会话，GitLab 会封禁用户，从而完整保留历史与审计记录。禁用账号后，`dopusk` 会从最新快照中移除该账号在系统配置作用域内的全部成员关系（包括并非通过 `dopusk` 授予的成员关系）。在 Keycloak 中，接着还会移除该账号的所有直接分配角色（包括 Realm 角色和 Client 角色），仅保留 Realm 默认角色（`default-roles-<realm>` 及其包含角色）与 `connection.directRoles.keep` 中列出的角色。`/people/:id?tab=offboarding` 上的账号步骤会显示已移除的成员关系数量和直接角色数量，并列出任何移除失败的群组或角色及其原因；在已禁用的账号上点击 **Retry** 会继续移除剩余项。已移除的角色还会记入该步骤的审计事件以及 `worker` 日志（`connector-keycloak`、`Removed direct Keycloak roles on offboarding`）。
 
@@ -373,7 +437,9 @@ VPN 快照不包含账号对象，也没有邮箱，因此导入会把每个成�
 
 `dopusk` 绝不会禁用持有 `realm-management` 客户端任意角色的 Keycloak 账号，也不会修改其直接角色：对应账号步骤会以 `account is protected`（`protected_account`）原因失败，账号及其成员关系与角色保持启用状态不变。如需离职该账号，请先在 Keycloak 中移除该角色后再点击 **Retry**。
 
-对于 PostgreSQL，离职回收会保留数据库角色及其审计身份，将其切换为 `NOLOGIN`（当 `connection.auth.provider` 为 `yandex_mdb` 时，通过 Yandex Managed PostgreSQL API 设置 `login: false`），并终止现有活动会话。对于普通 PostgreSQL 与 AWS RDS PostgreSQL，如需允许 `dopusk` 禁用被纳管的既有角色，数据库管理员必须先将该角色的 `ADMIN OPTION` 授予连接器账号。在 `yandex_mdb` 个人账号模式下，重新激活人员时会通过云服务商 API 重新启用登录（`login: true`）。
+对于 PostgreSQL，离职回收保留数据库角色及其审计身份，将其切换为 `NOLOGIN`（`connection.auth.provider` 为 `yandex_mdb` 时通过 API 设置 `login: false`），并终止活跃会话。对于普通 PostgreSQL 与 AWS RDS，数据库管理员须先向连接器账号授予该既有角色的 `ADMIN OPTION`。在 `yandex_mdb` 个人账号模式下，重新激活人员时会通过提供方 API 设置 `login: true`，即使登录系统账号尚未恢复。[旧账号](#yandex-managed-postgresql将旧账号迁移到-iam-主体-id)会因 `yandex_mdb_iam_subject_conflict` 而拒绝启用，属性没有有效值时则返回 `yandex_mdb_iam_subject_missing`。
+
+只要任一集群中此人仍有一个以相同 ID 命名的启用账号，[联合用户](./INSTALL.md#通过身份联合)就保持启用。禁用最后一个同名账号时会暂停联合用户。在使用联合的集群上重新授予权限或启用账号可以恢复联合用户。在未设置 `federationId` 的集群中，新账号使用属性中的 ID。若该 ID 对应联合用户，则通过此人已有同 ID 账号且设置了 `federationId` 的另一 `yandex_mdb` 系统暂停或恢复。若恢复联合用户时返回 `yandex_mdb_iam_subject_conflict`，集群账号仍会启用并记录审计事件。暂停失败也记录在审计日志中，集群账号仍会停用。
 
 对于 Tailscale，离职回收会挂起（suspend）该用户；对于 Headscale，则会使该用户的个人节点与预授权密钥过期并保留用户记录。请单独处置带标签（tagged）的设备，并在身份提供方中封禁登录以防 Headscale 用户重新注册。误离职后的恢复步骤见[误离职恢复手册](../runbooks/mistaken-offboarding.md)。
 
@@ -418,7 +484,7 @@ VPN 快照不包含账号对象，也没有邮箱，因此导入会把每个成�
   - **Accept（接受当前级别）：** 仅当该行显示级别差异时（例如 `level Owner, expected Maintainer`），在行操作菜单 `⋯` 中提供。它保留该人员在目标系统中的现有级别：`dopusk` 将有效授权的级别设为该级别，把该漂移项标记为已接受并关闭，并写入一条包含两个级别的审计事件。必须由另一位管理员操作：处理自己的账号会返回 `403 own_account`。若成员关系或授权级别在漂移项检测之后发生了变化（请重新加载列表），`dopusk` 以 `409 level_changed` 拒绝；若该级别超出目录项的允许范围，以 `409 level_not_allowed` 拒绝；若授权已不再有效，以 `409 grant_not_active` 拒绝。没有级别差异的漂移项（缺少成员关系、账号或群组）不提供 **Accept**（`409 missing_not_acceptable`）。**Reconciliation** 中不提供 **Revoke**：若不再需要该权限，请在人员页面或权限页面执行回收。
 - **组设置（`object`）：** 群组在目标系统中不存在，或其直接角色与权限目录配置不一致。对账会为每个目录项记录一条漂移并在后续快照恢复一致时关闭，新漂移项计入漂移通知。点击 **Enforce** 可在支持的系统上应用目录设置：在 Keycloak 中可重建缺失群组并增删直接角色分配；若目录中引用了缺失或被禁止的角色，会显示为应用错误。
 - **直接角色（`direct_role`）：** 在 Keycloak 中（除非 `connection.directRoles.mode` 为 `ignore`），对账会为每个持有直接分配目录角色的账号记录一条漂移——包括嵌套在直接分配复合角色内的目录角色——但排除 `default-roles-<realm>`、`connection.directRoles.keep`、在职 `dopusk` 管理员以及受保护/排除/令牌/机器人账号。直接角色漂移无法被纳管（`409 direct_role_not_acceptable`）。执行 **Enforce**（生效 `enforce` 下自动执行、受 `DOPUSK_RECONCILE_CEILING=observe` 暂停，且在 `observe` 模式下可手动触发）仅移除这些命中目录的直接角色，保留不相关的非目录角色、`default-roles-<realm>` 及 `connection.directRoles.keep` 原样不动。批量操作 **Remove all access (N)**（`POST /api/drift/accounts/:id/enforce`）会将未决 `direct_role` 行与 `extra` 行一并包含在内，而针对已禁用未关联 Keycloak 账号的 **Remove all access**（`POST /api/drift/accounts/:id/remove-all-access`）也会移除直接角色并关闭对应的未决 `direct_role` 漂移。当任一有效目录角色与 `default-roles-<realm>` 相同或嵌套于其中时，**Reconciliation** 会在 **Mode by system** 上方显示警告横幅。
-- **未授予成功（`lastError`）：** 当重新授予永久失败（或耗尽重试次数）时，授权保持 `active`，漂移项保持未决并显示具体原因（如 `Not granted: group not found in the system` 或 `Not granted: no account in the system`）以及 **Retry** 按钮，自动重试会在快照更新前暂停。若提示群组缺失，请在 **Catalog management** 修复资源后点击 **Retry**；若为非身份系统中已删除的外部账号（人员卡片 **Accounts** 标签页及漂移行上标记为 **Not in system**），请在人员卡片点击 **Unlink account**，随后通过 **Grant again** / **Retry** 重新创建账号（在支持建号的系统中）或等待下次快照自动关联重建的账号——若不再需要该权限，请直接回收授权或离职回收该人员。登录系统（`auth.identitySystem`）中的账号无法通过该按钮解绑，需先恢复登录/身份提供方账号再重试。
+- **未授予成功（`lastError`）：** 当重新授予永久失败（或耗尽重试次数）时，授权保持 `active`，漂移项保持未决并显示具体原因（如 `Not granted: group not found in the system` 或 `Not granted: no account in the system`）以及 **Retry** 按钮，自动重试会在快照更新前暂停。若提示群组缺失，请在 **Catalog management** 修复资源后点击 **Retry**；若为非身份系统中已删除的外部账号（人员卡片 **Accounts** 标签页及漂移行上标记为 **Not in system**），请在人员卡片点击 **Unlink account**，随后通过 **Grant again** / **Retry** 重新创建账号（在支持建号的系统中）或等待下次快照自动关联重建的账号——若不再需要该权限，请直接回收授权或离职回收该人员。登录系统（`auth.identitySystem`）中的账号无法通过该按钮解绑，需先恢复登录/身份提供方账号再重试。登录系统之外的系统永久拒绝创建账号时，待授予项以目标系统提供的原因失败，请求时间线和 `grant.failed` 通知均会显示相同原因。若已有有效授权且存在开放的漂移项，原因会显示在该漂移项上，通知为 `drift.regrant_failed`。点击 **Retry**，或漂移项所用快照发生变化后，才会开始新的账号创建尝试。暂时失败时，等待中的申请仍处于授权中并会自动重试。
 - **本人账号：** 您无法处理涉及自己账号的漂移项（`another admin decides`）。
 - **受保护账号：** 在职 `dopusk` 管理员及 `systems[].connection.protectedAccounts` 所列账号免于账号禁用与密码邮件操作，但其普通群组成员关系仍参与对账和调整。GitLab `root` 与连接器自身服务账号则完全免于成员关系变更。列在 `systems[].connection.import.excludeAccounts` 中的账号（每条仅按登录名和外部 ID 忽略大小写比对，规则与成员导入完全一致，从不比对快照邮箱；纯数字条目亦匹配该外部 ID）会被成员导入与对账同时跳过：不会产生多余或缺失漂移，此前未决的漂移行会在下一次运行时以 `disappeared` 关闭，`enforce` 不会入队移除任务，手动 **Enforce** 也会以 `409 protected_account` 拒绝。Keycloak 服务客户端权限同样会保护持有高权限角色的用户和配置账号，并拒绝修改高权限群组成员关系——变更角色、群组或管理员后请重新运行 `keycloak-setup`。请谨慎审视登录 `dopusk` 所依赖群组的对账模式。
 
@@ -477,7 +543,7 @@ jwt:
 
 ## 接入 VPN 网关
 
-`worker` 连接器与独立运行在网关上的代理协同管理 WireGuard / AmneziaWG 对等节点以及 OpenVPN 客户端证书、吊销状态与活动会话。请在直接管理应用 `config.yaml` 的部署方式中配置该连接器（例如使用 [`compose.vpn.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/compose.vpn.yaml) 与 [`config.vpn.example.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/config.vpn.example.yaml) 的 Docker Compose 部署）；Helm chart 的 `systems` 校验拒绝 `type: vpn`。
+`worker` 连接器与独立运行在网关上的代理协同管理 WireGuard / AmneziaWG 对等节点以及 OpenVPN 客户端证书、吊销状态与活动会话。请在直接管理应用 `config.yaml` 的部署方式中配置该连接器（例如使用 `deploy/compose/minimal/compose.vpn.yaml` 与 `deploy/compose/minimal/config.vpn.example.yaml` 的 Docker Compose 部署）；Helm chart 的 `systems` 校验拒绝 `type: vpn`。
 
 ### 下载并验证 `dopusk-vpn-agent`
 
@@ -494,7 +560,7 @@ test -n "$sha"
 gh release download "$tag" -R nottoad/dopusk -p "$asset" -p SHA256SUMS
 for file in "$asset" SHA256SUMS; do
   gh attestation verify "$file" -R nottoad/dopusk \
-    --signer-workflow nottoad/dopusk/.github/workflows/release.yml --source-digest "$sha"
+    --signer-workflow nottoad/dopusk/.github/workflows/image.yml --source-digest "$sha"
 done
 awk -v name="$asset" '$2 == name { print; n++ } END { if (n != 1) exit 1 }' SHA256SUMS > selected.sha256
 sha256sum -c selected.sha256
@@ -709,7 +775,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -nodes -days 3
 
 ### 配置 Compose 并运行首次同步
 
-对于 Docker Compose 部署，请在 [`deploy/compose/minimal/`](https://github.com/nottoad/dopusk/tree/main/deploy/compose/minimal) 目录中执行所有 Compose 命令，确保 `config.yaml`、`.env`、`compose.yaml` 与 `compose.vpn.yaml` 处于同一目录：
+对于 Docker Compose 部署，请在 `deploy/compose/minimal/` 目录中执行所有 Compose 命令，确保 `config.yaml`、`.env`、`compose.yaml` 与 `compose.vpn.yaml` 处于同一目录：
 
 1. 进入 `deploy/compose/minimal` 并从 VPN 示例复制生成 `config.yaml`：
 
@@ -872,4 +938,4 @@ dopusk audit verify
 
 校验会读取审计日志及已保存链头的一致性快照。哈希链完整时退出码为 `0`；若链条断裂，会向 stderr 打印一条 `audit_event` ID 并以退出码 `1` 退出；若存在单个缺失事件，则会报告缺失的事件 ID。请将报告的 ID 与结构化审计日志及备份进行比对。能够同时篡改日志表与已保存链头的攻击者可以替换整条哈希链，因此务必另行留存外部日志与备份。
 
-[//]: # (dopusk-en-source: b267b53b80df18a39cf82eefee7e4890c2be68a3795c66fdaa072df095a9b5da)
+[//]: # (dopusk-en-source: 537554430cbd846d2542e6b9d51e86ba514ab526567b43c3932419e5d858dd2c)

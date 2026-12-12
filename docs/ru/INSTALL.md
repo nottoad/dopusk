@@ -5,7 +5,7 @@ description: "Установка через Helm или Compose, настрой�
 
 dopusk поставляется как один образ контейнера, один Helm chart и одна база данных PostgreSQL. Инсталляция хранит свои values (в своём GitOps-репозитории) и свои секреты (в своём хранилище секретов): по умолчанию chart не принимает значений секретов, только ссылки на существующие Secret; `secrets.create` — исключение для пробного запуска ([шаг 4](#4-секреты)).
 
-Примеры в [`deploy/examples/`](https://github.com/nottoad/dopusk/tree/main/deploy/examples) — отправная точка:
+Примеры в `deploy/examples/` — отправная точка:
 
 | Файл | Что даёт |
 |---|---|
@@ -15,11 +15,11 @@ dopusk поставляется как один образ контейнера,
 
 CI рендерит и валидирует все три файла вместе с chart; `bun run neutral:check` не даёт им содержать имена, адреса и секреты реальной инсталляции.
 
-Без Kubernetes [`deploy/compose/minimal`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/README.md) запускает те же три процесса на одном хосте в Docker Compose — PostgreSQL, одноразовый `migrate`, `api` и `worker` — с публичными адресами и идентификаторами клиентов в `config.yaml` и секретами в `.env`. Для подключения шлюзов WireGuard, AmneziaWG и OpenVPN используйте [`compose.vpn.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/compose.vpn.yaml) и [`config.vpn.example.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/config.vpn.example.yaml) (см. [Подключение VPN-шлюза (Compose)](#подключение-vpn-шлюза-compose)); Helm chart по-прежнему отклоняет `type: vpn`. Шаги [2](#2-realm-keycloak), [3](#3-токен-gitlab) и [8](#8-первый-вход) подходят для обоих вариантов; всё остальное на этой странице описывает chart. [`deploy/compose/full`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/full/README.md) добавляет Keycloak с демо-realm, Mailpit, Prometheus и Grafana, чтобы попробовать всё на одном хосте; это демо, не для продакшена.
+Без Kubernetes `deploy/compose/minimal/` запускает те же три процесса на одном хосте в Docker Compose — PostgreSQL, одноразовый `migrate`, `api` и `worker` — с публичными адресами и идентификаторами клиентов в `config.yaml` и секретами в `.env`. Для подключения шлюзов WireGuard, AmneziaWG и OpenVPN используйте `deploy/compose/minimal/compose.vpn.yaml` и `deploy/compose/minimal/config.vpn.example.yaml` (см. [Подключение VPN-шлюза (Compose)](#подключение-vpn-шлюза-compose)); Helm chart по-прежнему отклоняет `type: vpn`. Шаги [2](#2-realm-keycloak), [3](#3-токен-gitlab) и [8](#8-первый-вход) подходят для обоих вариантов; всё остальное на этой странице описывает chart. `deploy/compose/full/README.md` добавляет Keycloak с демо-realm, Mailpit, Prometheus и Grafana, чтобы попробовать всё на одном хосте; это демо, не для продакшена.
 
 ## Попробовать в GitHub Codespaces
 
-Чтобы посмотреть dopusk до установки, [откройте репозиторий в GitHub Codespaces](https://codespaces.new/Nottoad/dopusk?quickstart=1) (кнопка в [README](https://github.com/nottoad/dopusk/blob/main/README.ru.md)). При каждом старте codespace [dev container](https://github.com/nottoad/dopusk/blob/main/.devcontainer/devcontainer.json) скачивает `ghcr.io/nottoad/dopusk:latest`, запускает стенд и заполняет примерный каталог. Тег следует за последним релизом из `main`. Используйте тестовые учётные записи и сценарий из [Быстрого старта](https://github.com/nottoad/dopusk/blob/main/README.ru.md#быстрый-старт).
+Чтобы посмотреть dopusk до установки, [откройте репозиторий в GitHub Codespaces](https://codespaces.new/Nottoad/dopusk?quickstart=1) (кнопка в `README.ru.md`). При каждом старте codespace `.devcontainer/devcontainer.json` скачивает `ghcr.io/nottoad/dopusk:latest`, запускает стенд и заполняет примерный каталог. Тег следует за последним релизом из `main`. Используйте тестовые учётные записи и сценарий из `README.ru.md`.
 
 - Первый запуск занимает несколько минут: создаётся codespace, выполняется `bun install`, скачиваются образы стенда и импортируется realm Keycloak. Панель откроется в новой вкладке браузера, когда ответит порт 3000; журнал создания заканчивается адресами и тестовыми учётными записями.
 - В codespace стенд отвечает не на `localhost`, а по перенаправленным адресам: `https://<codespace>-3000.app.github.dev` — панель, `-8080` — Keycloak, `-8025` — Mailpit. Их используют вход, ссылки в письмах и `stand:seed`, а вкладка **Ports** показывает все три. В шагах быстрого старта подставляйте их вместо `http://localhost:<порт>`.
@@ -89,7 +89,7 @@ Chart создаёт для `worker` отдельный ServiceAccount с име
 
 Имена Secret, их ключей и переменных коннекторов — это values (`secrets.*`, `systems[].secrets`); в таблице — значения по умолчанию, которые сохраняют примеры. База не хранит секретов.
 
-Сами значения секретов в `systems[].connection` запрещены (ключи `agentClientKey`, `openvpnCaKey`, `openvpnTlsCryptKey`, `presharedKey`, `tlsCryptKey`, `passphrase` и подобные отклоняются при загрузке конфигурации); в `systems[].secrets` указываются только имена переменных окружения. Только `worker` читает и требует каждую переменную из `systems[].secrets` — передача секретов коннекторов в окружение `api` вызывает предупреждение при запуске, а `migrate` их не читает. Для VPN-шлюзов (включая OpenVPN) см. [Подключение VPN-шлюза (Compose)](#подключение-vpn-шлюза-compose) и [`compose.vpn.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/compose.vpn.yaml).
+Сами значения секретов в `systems[].connection` запрещены (ключи `agentClientKey`, `openvpnCaKey`, `openvpnTlsCryptKey`, `presharedKey`, `tlsCryptKey`, `passphrase` и подобные отклоняются при загрузке конфигурации); в `systems[].secrets` указываются только имена переменных окружения. Только `worker` читает и требует каждую переменную из `systems[].secrets` — передача секретов коннекторов в окружение `api` вызывает предупреждение при запуске, а `migrate` их не читает. Для VPN-шлюзов (включая OpenVPN) см. [Подключение VPN-шлюза (Compose)](#подключение-vpn-шлюза-compose) и `deploy/compose/minimal/compose.vpn.yaml`.
 
 ## Порядок установки
 
@@ -200,7 +200,7 @@ GitLab или другую систему с OIDC можно добавить р
 ```
 
 - Человек сопоставляется только по числовому ID пользователя GitHub. Логин и адрес почты никогда не используются для сопоставления, регистрации и привязки, поэтому `emailTrust` для этого типа всегда `never` и другого значения не принимает.
-- Необязательный `system` связывает провайдер с системой `github`. С ним первый вход принимает человека, у которого в этой системе уже есть аккаунт с таким ID GitHub, если dopusk создала эту привязку или снимок подтвердил её адрес и у человека ещё нет учётной записи входа. Без `system` аккаунты не сопоставляются, и для первого входа нужен режим регистрации `open`.
+- Необязательное поле `system` связывает провайдера с системой `github`. При первом входе dopusk сопоставляет человека без учётной записи входа, если у его учётки в этой системе тот же GitHub ID и привязка доверенная. Доверие даёт создание учётки в dopusk, подтверждённый в снимке адрес, импортированная выдача или отметка импорта людей. Для двух последних случаев почта человека должна отсутствовать или совпадать с `synced_email` учётки. Без `system` допуск по учётке недоступен, и для первого входа нужен режим `open`.
 - Необязательный `require` ограничивает вход организацией (`org`) и участниками хотя бы одной из `teams`, записанных как `org/team-slug` или как короткий `team-slug`, когда задан `org`. Членство должно быть активным: ожидающее приглашение не считается. dopusk спрашивает API GitHub при каждом входе и при каждой явной привязке; ошибка или задержка ответа отклоняет с `membership_required`.
 - `baseUrl` — адрес API GitHub Enterprise Server (например, `https://github.example.com/api/v3`); по умолчанию `https://api.github.com`. `scopes` по умолчанию `read:org` и `user:email`.
 
@@ -659,6 +659,8 @@ systems:
       auth:
         provider: yandex_mdb
         clusterId: c9q1234567890abcdef0
+        # Подключений на каждого нового пользователя (по умолчанию 10):
+        # connLimit: 25
         # Необязательные HTTPS-адреса API (по умолчанию iam/mdb/operation.api.cloud.yandex.net):
         # iamEndpoint: https://iam.api.cloud.yandex.net
         # mdbEndpoint: https://mdb.api.cloud.yandex.net
@@ -671,6 +673,109 @@ systems:
 
 `worker` локально подписывает PS256 JWT ключом из `yandexSaKeyJsonEnv`, обменивает его на кэшируемый IAM-токен, создаёт пользователей кластера с `AUTH_METHOD_IAM`, управляет их `grants` и флагом `login` через Managed PostgreSQL v1 API и Operations API, а SQL-подключение использует для проверки каталога, advisory-блокировок и завершения сессий. При подключении через порт пулера `:6432` (Odyssey/PgBouncer) сохраняйте для `dopusk_conn` режим пула `SESSION`, чтобы сессионные блокировки `pg_advisory_lock` работали корректно. Если в `urlEnv` не указан пароль, `worker` подключается к PostgreSQL по тому же кэшируемому IAM-токену. Разрешите исходящий трафик `worker` до кластера PostgreSQL и эндпоинтов API Yandex Cloud в NetworkPolicy инсталляции и проверьте подключение к реальному кластеру через **«Проверить связь»**.
 
+`connection.auth.connLimit` задаёт число подключений, которые кластер резервирует для каждого пользователя, созданного dopusk в режиме `personal` или `jit`. Это целое число от 1, по умолчанию `10`, одно на всю систему. Без лимита провайдер резервирует 50 подключений на пользователя. Лимит передаётся только при создании пользователя. Повторное создание, выдача, отзыв, оффбординг и возврат сотрудника действующий лимит не меняют. Для сессионного режима пула, где лимит применяется к каждому хосту кластера, провайдер указывает минимум 10. Значения от 1 до 9 сначала проверьте на кластере с его режимом пула. Сумма лимитов всех пользователей не должна превышать `max_connections` за вычетом 15 служебных подключений на хост. При превышении создание пользователя завершается с `yandex_mdb_connection_budget_exceeded`. Освободите зарезервированные подключения или уменьшите `connLimit`, затем повторите попытку.
+
+### IAM subject ID пользователя Yandex
+
+Для входа в кластер по IAM-токену имя пользователя PostgreSQL должно в точности совпадать с его IAM subject ID с учётом регистра. dopusk создаёт пользователей под этим ID и не сокращает его. Ни логин, ни ID пользователя Keycloak, ни почта для этого не используются. Источник ID зависит от настройки системы `yandex_mdb`:
+
+- с `connection.auth.federationId` — [через федерацию удостоверений](#через-федерацию-удостоверений), где dopusk управляет учёткой человека в Yandex Cloud;
+- без неё — [из защищённого атрибута](#без-федерации), который администратор заполняет ID созданной им учётки Yandex Cloud.
+
+#### Без федерации
+
+dopusk читает ID из защищённого пользовательского атрибута Keycloak в системе входа (`auth.identitySystem`).
+
+1. В realm Keycloak откройте **Realm settings → User profile** и объявите атрибут, например `iamSubjectId`. Разрешите просмотр и правку только администраторам. Значение определяет, какой пользователь базы принадлежит человеку. Не оставляйте атрибут неуправляемым и не заполняйте через маппер из источника, которым управляет сам пользователь.
+2. Укажите одно значение на человека — **ID** пользователя Yandex Cloud из Identity Hub, без префикса `federatedUser:` или `userAccount:` из привязки роли. Имя пользователя, почта и ID федерации здесь не подходят. Пригодное значение содержит от 1 до 63 видимых символов ASCII без `:` и уникально в realm, включая пользователей, которых dopusk ещё не знает.
+3. Укажите имя атрибута в подключении системы входа:
+
+   ```yaml
+   systems:
+     - code: keycloak
+       type: keycloak
+       connection:
+         personAttributes:
+           yandexIamSubjectId: iamSubjectId
+   ```
+
+4. Обновите снимок системы входа через **«Системы → Keycloak → Обновить снимок»** или дождитесь `snapshot.interval` (по умолчанию 15 минут). Значение меняется для dopusk после успешного обновления. Административный API снимков этот атрибут не возвращает.
+5. Выдайте каждому человеку роль `managed-postgresql.clusters.connector` на кластере в Yandex Cloud. Привязки IAM настраивает администратор установки. dopusk управляет пользователями базы в кластере.
+
+При создании пользователя, выдаче или повторном включении действует ID из последнего снимка системы входа. Если у атрибута нет пригодного значения, задача завершается с `yandex_mdb_iam_subject_missing`. Заполните атрибут, обновите снимок и повторите. Ошибка `yandex_mdb_iam_subject_conflict` означает, что ID уже принадлежит другой учётке или человеку либо пользователь кластера с таким именем не использует IAM-аутентификацию. В обоих случаях кластер и привязка учётки остаются прежними. С `adoptExisting` можно привязать только пользователя с этим ID, который уже входит через IAM.
+
+Старые пользователи созданы под логином в нижнем регистре. Новая выдача и повторное включение завершаются с `yandex_mdb_iam_subject_missing`, пока у атрибута нет пригодного значения, либо с `yandex_mdb_iam_subject_conflict`, когда ID отличается от сохранённого имени. Отзыв и отключение работают по сохранённому имени, даже если атрибут отсутствует. Переносите такие учётки по одной, следуя [порядку миграции](./ADMIN.md#yandex-managed-postgresql-перенос-старых-учёток-на-iam-subject-id).
+
+#### Через федерацию удостоверений
+
+dopusk управляет учёткой человека в Yandex Cloud через SAML-федерацию системы входа Keycloak (`auth.identitySystem`) с вашей организацией ([ADR-0019](../adr/0019-yandex-identity-federation.md)). При создании пользователя кластера `worker` записывает ID пользователя Keycloak в атрибут, добавляет в федерацию пользователя с таким NameID или находит существующего. Имя пользователя кластера берётся из ID федеративного пользователя. Предварительный вход человека в Yandex Cloud не нужен. При отключении учётки федеративный пользователь приостанавливается, если у человека нет другой включённой учётки с тем же ID. Новая выдача или включение учётки возобновляет его. Ошибка приостановки записывается в аудит и не отменяет отключение.
+
+**Yandex Cloud**
+
+Сначала создайте федерацию. Её ACS URL нужен как **Client ID** SAML-клиента Keycloak.
+
+1. Создайте SAML-федерацию для realm в организации по [руководству Yandex Cloud для Keycloak](https://yandex.cloud/en/docs/tutorials/security/integration-keycloak), отключив автоматическое создание пользователей (в `yc` опустите `--auto-create-account-on-login`). Добавьте сертификат подписи realm. Выберите отдельную федерацию, если в имеющуюся люди уже входят с другим NameID: смена NameID лишит их доступа к существующим учёткам. ACS URL имеет вид `https://console.yandex.cloud/federations/<federation-id>`.
+2. Назначьте роль подключения системной группе федерации один раз за всех пользователей:
+
+   ```sh
+   yc managed-postgresql cluster add-access-binding <cluster-id> \
+     --role managed-postgresql.clusters.connector \
+     --subject system:group:federation:<federation-id>:users
+   ```
+
+3. В дополнение к `managed-postgresql.editor` на кластере выдайте сервисному аккаунту `worker` роль управления федерацией на уровне организации:
+
+   ```sh
+   yc organization-manager organization add-access-binding <organization-id> \
+     --role organization-manager.federations.userAdmin \
+     --subject serviceAccount:<service-account-id>
+   ```
+
+   Yandex Cloud не позволяет ограничить эту роль одной федерацией. Она действует на всю организацию и также позволяет удалять федеративных пользователей, сбрасывать факторы MFA локальных и федеративных пользователей и завершать их сессии.
+
+**Keycloak**
+
+1. В **Realm settings → User profile** объявите атрибут, например `yandexNameId`. Просматривать и менять его должны только администраторы. Иначе человек сможет вписать чужой ID и получить доступ к чужой облачной учётке и пользователю базы. dopusk записывает в атрибут ID пользователя Keycloak.
+2. Создайте SAML-клиент по тому же руководству Yandex Cloud. В качестве **Client ID** укажите ACS URL федерации.
+   - В **Name ID format** выберите `persistent` и включите **Force Name ID format**.
+   - В **Client scopes** откройте выделенную область клиента. Добавьте маппер **User Attribute Mapper For NameID** через конфигурацию. Задайте **Name ID Format** `urn:oasis:names:tc:SAML:2.0:nameid-format:persistent` и **User Attribute** `yandexNameId`.
+
+   Keycloak применяет маппер только при совпадении форматов. Иначе он отправляет другое значение, и вход не проходит. С пустым атрибутом войти через этот клиент также нельзя.
+
+dopusk не может записать атрибут защищённой учётки, например администратора dopusk, аварийного пользователя или пользователя с ролью `realm-management` (см. [Realm Keycloak](#2-realm-keycloak)). Администратор один раз вручную записывает туда ID пользователя Keycloak. dopusk принимает существующее совпадающее значение, при расхождении возвращает `protected_account`.
+
+**dopusk**
+
+В настройках подключения системы входа укажите атрибут, а у каждой системы `yandex_mdb`, которая использует федерацию, — её ID:
+
+```yaml
+systems:
+  - code: keycloak
+    type: keycloak
+    connection:
+      personAttributes:
+        federationNameId: yandexNameId
+  - code: pg-mdb
+    type: postgres
+    connection:
+      auth:
+        provider: yandex_mdb
+        clusterId: c9q1234567890abcdef0
+        federationId: bpf1234567890abcdef0
+        # Необязательный HTTPS-адрес API (по умолчанию https://organization-manager.api.cloud.yandex.net):
+        # organizationEndpoint: https://organization-manager.api.cloud.yandex.net
+```
+
+Если у системы `yandex_mdb` есть `federationId`, а у системы входа нет `federationNameId`, конфигурация отклоняется при запуске. Человек без включённой учётки Keycloak получает `yandex_mdb_iam_subject_missing`. ID, под которым уже связана учётка другого человека, даёт `yandex_mdb_iam_subject_conflict`. Чтобы перейти на федерацию с атрибутного пути, см. [порядок миграции](./ADMIN.md#yandex-managed-postgresql-переход-на-федерацию-удостоверений).
+
+**Пользователи**
+
+После первой выдачи доступа каждый пользователь входит в Yandex Cloud командой:
+
+```sh
+yc init --federation-id=<federation-id>
+```
+
 ## Подключение кластера Kubernetes
 
 Настройте коннектор в `config.yaml` приложения при развёртывании, которое
@@ -680,7 +785,7 @@ systems:
 
 Каждый целевой кластер подключается отдельной системой `kubernetes` и требует Kubernetes 1.30 или новее. Настройте аутентификацию пользователей через тот же issuer, что у dopusk, и проверьте сопоставление имён до первой выдачи. См. раздел [«Доступ к Kubernetes»](./ADMIN.md#доступ-к-kubernetes).
 
-1. В целевом кластере выберите управляемые пространства имён и при необходимости создайте пространство для служебной учётной записи коннектора. Настройте [rbac.yaml](https://github.com/nottoad/dopusk/blob/main/deploy/kubernetes/rbac.yaml) и [fence.yaml](https://github.com/nottoad/dopusk/blob/main/deploy/kubernetes/fence.yaml) вместе. Имя и пространство учётной записи должны совпадать с субъектом в `fence.yaml`. Оставьте её пространство и пространства инфраструктуры за пределами управляемого набора. Создайте по одной RoleBinding в каждом управляемом пространстве, а в правиле `bind` перечислите конкретные ClusterRole.
+1. В целевом кластере выберите управляемые пространства имён и при необходимости создайте пространство для служебной учётной записи коннектора. Настройте `deploy/kubernetes/rbac.yaml` и `deploy/kubernetes/fence.yaml` вместе. Имя и пространство учётной записи должны совпадать с субъектом в `fence.yaml`. Оставьте её пространство и пространства инфраструктуры за пределами управляемого набора. Создайте по одной RoleBinding в каждом управляемом пространстве, а в правиле `bind` перечислите конкретные ClusterRole.
 2. Укажите те же пространства в `connection.scope.namespaces`, те же ClusterRole в порядке возрастания полномочий в `connection.levels` и тот же префикс, что в политике допуска и настройках OIDC API-сервера, в `connection.subject.prefix`. Зарезервируйте этот префикс для пользователей настроенного issuer. Проверьте фактические разрешения каждой ClusterRole с учётом агрегированных правил. Добавьте инфраструктурные пространства в `connection.denyNamespaces`, а имена аварийных учётных записей в `connection.protectedSubjects`.
 3. От имени администратора целевого кластера примените политики допуска и их привязки, затем манифест RBAC. Политики используют действие `Deny` и проверяют операции записи этой служебной учётной записи. При удалении проверяется сохранённая привязка. Сохраните имена политик и привязок из примеров, чтобы проверка связи распознавала их отказы.
 4. Запросите временный токен API выделенной учётной записи командой `kubectl create token dopusk-connector -n dopusk --duration=24h`. Направьте вывод напрямую в хранилище секретов. При планировании ротации учитывайте фактический срок, выданный API-сервером. Укажите `DOPUSK_KUBERNETES_TOKEN` в `systems[].secrets.tokenEnv` и передайте эту переменную только в окружение worker. После ротации перезапустите `worker`, чтобы он получил новый токен.
@@ -783,7 +888,7 @@ systems:
 
 Выполните обычный шаг миграции, чтобы зарегистрировать систему. Откройте её в разделе **«Системы»**, нажмите **«Проверить связь»** и обновите снимок. Проверка сверяет закрытый ключ Ed25519 в окружении `worker` с `caPublicKey`. Импортируйте снимок в каталог, чтобы создать черновик для каждой пары «группа машин × локальный логин» из `hostGroups`. В примере это `web-prod.deploy` и `web-prod.audit`. Состав групп задаётся в конфигурации инфраструктуры.
 
-Для настройки OpenSSH используйте блок **«Настройка серверов»** на странице системы. Возьмите конфигурацию и список разрешённых имён из [примеров](https://github.com/nottoad/dopusk/tree/main/deploy/examples/ssh). Разверните их через средства управления инфраструктурой на машинах зоны доверия, где `sshd` загружает файлы из `/etc/ssh/sshd_config.d/`.
+Для настройки OpenSSH используйте блок **«Настройка серверов»** на странице системы. Возьмите конфигурацию и список разрешённых имён из `deploy/examples/ssh`. Разверните их через средства управления инфраструктурой на машинах зоны доверия, где `sshd` загружает файлы из `/etc/ssh/sshd_config.d/`.
 
 ```text
 # /etc/ssh/sshd_config.d/40-dopusk.conf
@@ -942,7 +1047,7 @@ worker:
 
 ## Подключение VPN-шлюза (Compose)
 
-В Helm chart поддержка VPN не включена: поле `systems[].type` в [`deploy/chart/values.schema.json`](https://github.com/nottoad/dopusk/blob/main/deploy/chart/values.schema.json) по-прежнему отклоняет `vpn`. Разворачивайте dopusk с VPN-шлюзами (WireGuard, AmneziaWG и OpenVPN) через Docker Compose с файлами [`deploy/compose/minimal/compose.vpn.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/compose.vpn.yaml) и [`deploy/compose/minimal/config.vpn.example.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/config.vpn.example.yaml) либо другим способом, который передаёт `config.yaml` и переменные окружения `worker` напрямую.
+В Helm chart поддержка VPN не включена: поле `systems[].type` в `deploy/chart/values.schema.json` по-прежнему отклоняет `vpn`. Разворачивайте dopusk с VPN-шлюзами (WireGuard, AmneziaWG и OpenVPN) через Docker Compose с файлами `deploy/compose/minimal/compose.vpn.yaml` и `deploy/compose/minimal/config.vpn.example.yaml` либо другим способом, который передаёт `config.yaml` и переменные окружения `worker` напрямую.
 
 В каталоге `deploy/compose/minimal/`:
 
@@ -1259,7 +1364,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 [руководстве администратора](./ADMIN.md#подключение-vpn-шлюза) и
 [руководстве по внедрению](./ADOPTION.md#внедрение-существующих-vpn-шлюзов).
 
-Поведение и ключи секретов [`deploy/chart/values.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/chart/values.yaml) со значениями по умолчанию; остальные ключи — в [README chart](https://github.com/nottoad/dopusk/blob/main/deploy/chart/README.md#values). Длительности записываются как `30s`, `10m`, `12h`, `14d`.
+Поведение и ключи секретов `deploy/chart/values.yaml` со значениями по умолчанию; остальные ключи — в разделе **Values** файла `deploy/chart/README.md`. Длительности записываются как `30s`, `10m`, `12h`, `14d`.
 
 ### Поведение
 
@@ -1286,8 +1391,8 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 | `auth.sessionLifetime` | `12h` | Время жизни сессии |
 | `systems[].code` | — | Код системы, уникальный среди систем; не может быть `.` или `..` |
 | `systems[].name` | — | Имя системы в панели |
-| `systems[].type` | — | Chart принимает `keycloak`, `gitlab`, `google-workspace`, `github`, `postgres`, `tailscale`, `headscale`, `sentry` и `ssh-ca`. Chart по-прежнему не включает `vpn`; настраивайте `kubernetes` и `vpn` только в `config.yaml` вне этого chart (для VPN через Compose см. [`compose.vpn.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/compose.vpn.yaml) и [`config.vpn.example.yaml`](https://github.com/nottoad/dopusk/blob/main/deploy/compose/minimal/config.vpn.example.yaml)) |
-| `systems[].connection` | — | Адрес и настройки системы, без секретов. Keycloak и GitLab принимают `protectedAccounts` (логины, почты или внешние ID, защищённые от отключения и повторного письма с паролем; членство в обычных группах продолжает сверяться). Keycloak: `baseUrl`, `realm`, `clientId` служебного клиента, `forbiddenRoles` (`realm`, `clients`) с ролями, которые коннектор никогда не назначает, сверх встроенного списка запретов (составные роли, которые их содержат, распознаются по снимку, см. раздел 2), `personAttributes` (`title`, `team`) с атрибутами пользователя, которые копируются в должность и команду сотрудника, `actionLifespanSeconds` (время жизни ссылки письма «set password» в секундах, по умолчанию `86400`), `nameFormat` (`lastFirst` по умолчанию или `firstLast`), `directRoles` (`mode`: `remove` по умолчанию или `ignore`; `keep`: идентификаторы ролей `realm:<имя>`, `client:<клиент>:<имя>`, которые не нужно снимать), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). GitLab: `baseUrl`, `oidcProvider` (имя identity provider в учётных записях GitLab; обязательно, когда `createAccounts` — `true` или задан `oidcUidField`), `oidcUidField` (`sub` по умолчанию или `login`: поле учётной записи Keycloak, которое GitLab хранит как `extern_uid` identity), `createAccounts` (`true` — создавать недостающие учётные записи GitLab), `scope` (`groups`, `projects`, `usernamePrefix`), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). Sentry: `baseUrl`, `organizationSlug`, `createAccounts`, `sendInvite`, `caCert`, `protectedAccounts` (коннектор отклоняет изменение и снятие роли в организации для этих учётных записей; сверка их по-прежнему показывает, `import.excludeAccounts` пропускает учётную запись), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`) |
+| `systems[].type` | — | Chart принимает `keycloak`, `gitlab`, `google-workspace`, `github`, `postgres`, `tailscale`, `headscale`, `sentry` и `ssh-ca`. Chart по-прежнему не включает `vpn`; настраивайте `kubernetes` и `vpn` только в `config.yaml` вне этого chart (для VPN через Compose см. `deploy/compose/minimal/compose.vpn.yaml` и `deploy/compose/minimal/config.vpn.example.yaml`) |
+| `systems[].connection` | — | Адрес и настройки системы, без секретов. Keycloak и GitLab принимают `protectedAccounts` (логины, почты или внешние ID, защищённые от отключения и повторного письма с паролем; членство в обычных группах продолжает сверяться). Keycloak: `baseUrl`, `realm`, `clientId` служебного клиента, `forbiddenRoles` (`realm`, `clients`) с ролями, которые коннектор никогда не назначает, сверх встроенного списка запретов (составные роли, которые их содержат, распознаются по снимку, см. раздел 2), `personAttributes` (`title`, `team`) с атрибутами пользователя, которые копируются в должность и команду сотрудника, `personAttributes.yandexIamSubjectId` с защищённым атрибутом для [Yandex IAM subject ID](#iam-subject-id-пользователя-yandex) и `personAttributes.federationNameId` с атрибутом для NameID [федерации Yandex Cloud](#через-федерацию-удостоверений) (оба без значения по умолчанию), `actionLifespanSeconds` (время жизни ссылки письма «set password» в секундах, по умолчанию `86400`), `nameFormat` (`lastFirst` по умолчанию или `firstLast`), `directRoles` (`mode`: `remove` по умолчанию или `ignore`; `keep`: идентификаторы ролей `realm:<имя>`, `client:<клиент>:<имя>`, которые не нужно снимать), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). GitLab: `baseUrl`, `oidcProvider` (имя identity provider в учётных записях GitLab; обязательно, когда `createAccounts` — `true` или задан `oidcUidField`), `oidcUidField` (`sub` по умолчанию или `login`: поле учётной записи Keycloak, которое GitLab хранит как `extern_uid` identity), `createAccounts` (`true` — создавать недостающие учётные записи GitLab), `scope` (`groups`, `projects`, `usernamePrefix`), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`). Sentry: `baseUrl`, `organizationSlug`, `createAccounts`, `sendInvite`, `caCert`, `protectedAccounts` (коннектор отклоняет изменение и снятие роли в организации для этих учётных записей; сверка их по-прежнему показывает, `import.excludeAccounts` пропускает учётную запись), `import` (`excludeGroups`, `excludeAccounts`, `serviceAccounts`, `legacyAccounts`, `externalAccounts`) |
 | `systems[].secrets` | — | Имена переменных окружения worker: Keycloak `clientSecretEnv`, GitLab `tokenEnv`, Google Workspace `serviceAccountKeyEnv`, GitHub `privateKeyEnv`, PostgreSQL `urlEnv` (плюс `awsAccessKeyIdEnv`, `awsSecretAccessKeyEnv` и необязательная `awsSessionTokenEnv`, когда `connection.auth.provider` — `aws_rds_iam`; либо `yandexSaKeyJsonEnv`, когда `connection.auth.provider` — `yandex_mdb`), Tailscale `oauthClientSecretEnv`, Headscale `apiKeyEnv`, Sentry `tokenEnv`, SSH CA `caPrivateKeyEnv`, а также (вне chart) VPN `agentClientKeyEnv`, плюс для OpenVPN `openvpnCaKeyEnv`, `openvpnTlsCryptKeyEnv` и необязательная `openvpnCaKeyPassphraseEnv` |
 | `systems[].secretExpiresAt` | — | День истечения секретов; предупреждения за 30 и 7 дней |
 | `systems[].mark` | — | Номер глифа системы, от 0 до 11; выбирается, если не задан |
@@ -1334,7 +1439,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 
 ### Образ, рабочие нагрузки, сеть и метрики
 
-Ключи образа, ServiceAccount, рабочих нагрузок (реплики, порты, пробы, ресурсы, планирование, `extraEnv`), публикации (Service, Ingress, `HTTPRoute`), PodDisruptionBudget, NetworkPolicy и объектов метрик перечислены со значениями по умолчанию в [README chart](https://github.com/nottoad/dopusk/blob/main/deploy/chart/README.md#values). Поведение заметных из них описано в разделах [Публикация панели](#публикация-панели) и [Дополнительные переменные и тома](#дополнительные-переменные-и-тома).
+Ключи образа, ServiceAccount, рабочих нагрузок (реплики, порты, пробы, ресурсы, планирование, `extraEnv`), публикации (Service, Ingress, `HTTPRoute`), PodDisruptionBudget, NetworkPolicy и объектов метрик перечислены со значениями по умолчанию в разделе **Values** файла `deploy/chart/README.md`. Поведение заметных из них описано в разделах [Публикация панели](#публикация-панели) и [Дополнительные переменные и тома](#дополнительные-переменные-и-тома).
 
 ### Имена
 
@@ -1361,12 +1466,12 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 
 ### Обновление с 2026.12.3 до 2026.12.4
 
-Обновление применяет миграции 007–019. Для установок с GitLab запланируйте окно простоя. Миграция 010 переименовывает поле `accessLevel` в `level` в JSON каталога и членств GitLab. Прежние `api` и `worker` ожидают старое имя поля. Для установки на одном хосте следуйте [порядку обновления Compose](https://github.com/nottoad/dopusk/blob/main/deploy/compose/README.md#upgrade-from-2026123-to-2026124-with-compose).
+Обновление применяет миграции 007–019. Для установок с GitLab запланируйте окно простоя. Миграция 010 переименовывает поле `accessLevel` в `level` в JSON каталога и членств GitLab. Прежние `api` и `worker` ожидают старое имя поля. Для установки на одном хосте следуйте порядку в разделе обновления с 2026.12.3 до 2026.12.4 файла `deploy/compose/README.md`.
 
 Выполняйте проверки PostgreSQL из этой процедуры от имени владельца схемы с учётными данными `migrate`.
 
 1. **Подготовьте окно обновления.** Сохраните chart и образ 2026.12.3 с его дайджестом, values и ссылки на Secret для восстановления. Отрендерите chart 2026.12.4 со своими values и используйте образ той же версии. На время обновления задайте общий `reconcileCeiling: observe` и снизьте потолки отдельных систем с `enforce` до `observe`. Этот потолок ограничивает автоматическую сверку. Приостановите клиентов API и действия операторов на время окна, поскольку явные операции и задания в очереди по-прежнему могут менять доступ. Подготовьте клиентов GitLab API к отправке `externalRef.level` с необязательным `maxLevel` и чтению `level` у каждой выдачи.
-2. **Проверьте обновление на копии.** Сделайте резервную копию PostgreSQL со схемами приложения и `pgboss`. Восстановите её в изолированную базу с требуемыми ролями и убедитесь, что есть история миграций 2026.12.3, записи аудита и задания в очереди. Перед репетицией выполните запрос ниже. Учтите, что миграция 007 блокирует `audit_event` на время построения цепочки хешей. Если в `kysely_migration` уже записана миграция 016 из сборки для разработки, сравните фактические ограничения и индексы VPN с [дампом схемы релиза](https://github.com/nottoad/dopusk/blob/main/packages/db/schema.dump.sql). Устраните различия перед обновлением этой базы.
+2. **Проверьте обновление на копии.** Сделайте резервную копию PostgreSQL со схемами приложения и `pgboss`. Восстановите её в изолированную базу с требуемыми ролями и убедитесь, что есть история миграций 2026.12.3, записи аудита и задания в очереди. Перед репетицией выполните запрос ниже. Учтите, что миграция 007 блокирует `audit_event` на время построения цепочки хешей. Если в `kysely_migration` уже записана миграция 016 из сборки для разработки, сравните фактические ограничения и индексы VPN с `packages/db/schema.dump.sql`. Устраните различия перед обновлением этой базы.
 3. **Остановите старые процессы и сделайте копию для отката.** Если настроен GitLab, до запуска Job миграции уменьшите число реплик обоих Deployment до нуля. Приостановите автоматическую синхронизацию и контроллеры, которые могут перезапустить старые поды. Пример для стандартных имени релиза и пространства имён:
 
    ```sh
@@ -1396,4 +1501,4 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 - **Резервные копии**: обязательны ежедневные копии базы и проверенное восстановление; см. [runbooks](../runbooks/index.md#requirements).
 - **Восстановление из копии**: следуйте [database-restore.md](../runbooks/database-restore.md).
 
-[//]: # (dopusk-en-source: 49a1cd41c46ecee7cd52db06737c6ae9e7d18da889f950719beb7e9d6d93bae3)
+[//]: # (dopusk-en-source: f4a9a745a62ff389b20cbeb1e549d970f2b1141da1c8e27c008df1fa8d6da865)
