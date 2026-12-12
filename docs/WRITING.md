@@ -482,6 +482,7 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `merge_owner_request_conflict` | The person being merged owns a resource requested by the kept person | Same |
 | `merge_identity_link_untrusted` | The merge would trust an unverified sign-in account link | Same |
 | `merge_person_disabled` | One of the two people is disabled | Same |
+| `merge_service_identity` | A service identity with an owner cannot be merged | Same |
 | `person_merged` | The person is merged into another person and cannot be restored | Person card (reactivate), audit (offboarding plan cancelled) |
 
 Approver rejections carry user comments verbatim rather than system reason codes (§3.2).
