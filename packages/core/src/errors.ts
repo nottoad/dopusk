@@ -122,6 +122,7 @@ export const REJECTION_REASONS = [
   "merge_owner_request_conflict",
   "merge_identity_link_untrusted",
   "merge_person_disabled",
+  "merge_service_identity",
   "person_merged",
   "sign_in_method_in_use",
   "last_sign_in_method",

@@ -36337,6 +36337,29 @@
                                 ],
                                 "additionalProperties": false
                               }
+                            },
+                            "serviceIdentities": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "personId": {
+                                    "type": "integer",
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "toPersonId": {
+                                    "type": "integer",
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991
+                                  }
+                                },
+                                "required": [
+                                  "personId",
+                                  "toPersonId"
+                                ],
+                                "additionalProperties": false
+                              }
                             }
                           },
                           "additionalProperties": false
@@ -39459,6 +39482,25 @@
                             "properties": {
                               "reason": {
                                 "type": "string",
+                                "const": "merge_service_identity"
+                              },
+                              "personId": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "reason",
+                              "personId"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "reason": {
+                                "type": "string",
                                 "const": "own_account"
                               },
                               "personId": {
@@ -39915,6 +39957,25 @@
                             "properties": {
                               "reason": {
                                 "type": "string",
+                                "const": "merge_service_identity"
+                              },
+                              "personId": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "reason",
+                              "personId"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "reason": {
+                                "type": "string",
                                 "const": "own_account"
                               },
                               "personId": {
@@ -40244,6 +40305,29 @@
                           ],
                           "additionalProperties": false
                         }
+                      },
+                      "serviceIdentities": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "personId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "toPersonId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "personId",
+                            "toPersonId"
+                          ],
+                          "additionalProperties": false
+                        }
                       }
                     },
                     "additionalProperties": false
@@ -40321,6 +40405,29 @@
                           ],
                           "additionalProperties": false
                         }
+                      },
+                      "serviceIdentities": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "personId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "toPersonId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "personId",
+                            "toPersonId"
+                          ],
+                          "additionalProperties": false
+                        }
                       }
                     },
                     "additionalProperties": false
@@ -40394,6 +40501,29 @@
                           },
                           "required": [
                             "entitlementId",
+                            "toPersonId"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "serviceIdentities": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "personId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "toPersonId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "personId",
                             "toPersonId"
                           ],
                           "additionalProperties": false
@@ -42217,6 +42347,29 @@
                             ],
                             "additionalProperties": false
                           }
+                        },
+                        "serviceIdentities": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "personId": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "toPersonId": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "personId",
+                              "toPersonId"
+                            ],
+                            "additionalProperties": false
+                          }
                         }
                       },
                       "additionalProperties": false
@@ -42495,6 +42648,29 @@
                           ],
                           "additionalProperties": false
                         }
+                      },
+                      "serviceIdentities": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "personId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "toPersonId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "personId",
+                            "toPersonId"
+                          ],
+                          "additionalProperties": false
+                        }
                       }
                     },
                     "additionalProperties": false
@@ -42581,6 +42757,29 @@
                           ],
                           "additionalProperties": false
                         }
+                      },
+                      "serviceIdentities": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "personId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "toPersonId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "personId",
+                            "toPersonId"
+                          ],
+                          "additionalProperties": false
+                        }
                       }
                     },
                     "additionalProperties": false
@@ -42663,6 +42862,29 @@
                           },
                           "required": [
                             "entitlementId",
+                            "toPersonId"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "serviceIdentities": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "personId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "toPersonId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "personId",
                             "toPersonId"
                           ],
                           "additionalProperties": false
@@ -42768,6 +42990,29 @@
                             },
                             "required": [
                               "entitlementId",
+                              "toPersonId"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "serviceIdentities": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "personId": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "toPersonId": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "personId",
                               "toPersonId"
                             ],
                             "additionalProperties": false
@@ -43108,6 +43353,29 @@
                             ],
                             "additionalProperties": false
                           }
+                        },
+                        "serviceIdentities": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "personId": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "toPersonId": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "personId",
+                              "toPersonId"
+                            ],
+                            "additionalProperties": false
+                          }
                         }
                       },
                       "additionalProperties": false
@@ -43444,6 +43712,29 @@
                             ],
                             "additionalProperties": false
                           }
+                        },
+                        "serviceIdentities": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "personId": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "toPersonId": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "personId",
+                              "toPersonId"
+                            ],
+                            "additionalProperties": false
+                          }
                         }
                       },
                       "additionalProperties": false
@@ -43711,6 +44002,29 @@
                           ],
                           "additionalProperties": false
                         }
+                      },
+                      "serviceIdentities": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "personId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "toPersonId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "personId",
+                            "toPersonId"
+                          ],
+                          "additionalProperties": false
+                        }
                       }
                     },
                     "additionalProperties": false
@@ -43784,6 +44098,29 @@
                           ],
                           "additionalProperties": false
                         }
+                      },
+                      "serviceIdentities": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "personId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "toPersonId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "personId",
+                            "toPersonId"
+                          ],
+                          "additionalProperties": false
+                        }
                       }
                     },
                     "additionalProperties": false
@@ -43853,6 +44190,29 @@
                           },
                           "required": [
                             "entitlementId",
+                            "toPersonId"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "serviceIdentities": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "personId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "toPersonId": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "personId",
                             "toPersonId"
                           ],
                           "additionalProperties": false
@@ -43956,6 +44316,29 @@
                             },
                             "required": [
                               "entitlementId",
+                              "toPersonId"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "serviceIdentities": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "personId": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "toPersonId": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "personId",
                               "toPersonId"
                             ],
                             "additionalProperties": false
@@ -60604,6 +60987,7 @@
                   "merge_owner_request_conflict",
                   "merge_identity_link_untrusted",
                   "merge_person_disabled",
+                  "merge_service_identity",
                   "person_merged",
                   "sign_in_method_in_use",
                   "last_sign_in_method",

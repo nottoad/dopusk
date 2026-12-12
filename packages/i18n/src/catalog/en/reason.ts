@@ -342,6 +342,7 @@ export const reason = {
   "reason.auth.merge_identity_link_untrusted":
     "The merge would trust an unverified sign-in account link",
   "reason.auth.merge_person_disabled": "One of the two people is disabled",
+  "reason.auth.merge_service_identity": "A service identity with an owner cannot be merged",
   "reason.auth.sign_in_method_in_use": "This sign-in method is already in use",
   "reason.auth.last_sign_in_method": "Keep at least one sign-in method",
   "reason.auth.person_merged": "The person is merged into another person and cannot be restored",

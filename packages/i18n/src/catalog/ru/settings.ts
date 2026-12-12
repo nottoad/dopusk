@@ -172,6 +172,13 @@ export const settings = {
     "Требовать согласия второго администратора на\u00a0отключение",
   "settings.offboardingApproval.on": "Включено",
   "settings.offboardingApproval.off": "Выключено",
+  "settings.section.serviceIdentities": "Служебные идентичности",
+  "settings.serviceIdentities.label": "Создание служебных идентичностей",
+  "settings.serviceIdentities.desc":
+    "Когда настройка включена, активные сотрудники и\u00a0гости могут создавать служебные идентичности. Просмотр, вывод из\u00a0работы и\u00a0смена владельца работают всегда. По\u00a0умолчанию\u00a0— выключено.",
+  "settings.serviceIdentities.enable": "Разрешить создание служебных идентичностей",
+  "settings.serviceIdentities.on": "Включено",
+  "settings.serviceIdentities.off": "Выключено",
   "settings.section.recertification": "Пересертификация",
   "settings.recertification.label": "Периодическая пересертификация",
   "settings.recertification.desc":

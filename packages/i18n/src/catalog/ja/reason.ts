@@ -358,6 +358,7 @@ export const reason = {
   "reason.auth.merge_identity_link_untrusted":
     "統合すると、未確認のサインインアカウントの紐付けが信頼されることになります",
   "reason.auth.merge_person_disabled": "2人のうち1人は無効化されています",
+  "reason.auth.merge_service_identity": "オーナーのいるサービスIDは統合できません",
   "reason.auth.sign_in_method_in_use": "このサインイン方法は既に使用されています",
   "reason.auth.last_sign_in_method": "サインイン方法を1つ以上残してください",
   "reason.auth.person_merged": "このメンバーは別のメンバーに統合されており、復元できません",

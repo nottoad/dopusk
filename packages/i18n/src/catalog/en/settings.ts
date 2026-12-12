@@ -170,6 +170,13 @@ export const settings = {
   "settings.offboardingApproval.enable": "Require a second admin to approve offboarding",
   "settings.offboardingApproval.on": "On",
   "settings.offboardingApproval.off": "Off",
+  "settings.section.serviceIdentities": "Service identities",
+  "settings.serviceIdentities.label": "Service identity creation",
+  "settings.serviceIdentities.desc":
+    "When on, active employees and guests can create service identities. Viewing, retiring, and administrator ownership changes stay available. Default: off.",
+  "settings.serviceIdentities.enable": "Allow creating service identities",
+  "settings.serviceIdentities.on": "On",
+  "settings.serviceIdentities.off": "Off",
   "settings.section.recertification": "Recertification",
   "settings.recertification.label": "Periodic recertification",
   "settings.recertification.desc":
