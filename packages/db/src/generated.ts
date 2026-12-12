@@ -26,6 +26,24 @@ export type JsonValue = JsonArray | JsonObject | JsonPrimitive;
 
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
+export interface AccessBundle {
+  code: string;
+  created_at: Generated<Timestamp>;
+  description: string | null;
+  details: string | null;
+  id: Generated<Int8>;
+  is_requestable: Generated<boolean>;
+  name: string;
+  retired_at: Timestamp | null;
+  revision: Generated<number>;
+}
+
+export interface AccessBundleItem {
+  bundle_id: Int8;
+  entitlement_id: Int8;
+  level: string | null;
+}
+
 export interface AccessGrant {
   entitlement_id: Int8;
   expires_at: Timestamp | null;
@@ -38,6 +56,18 @@ export interface AccessGrant {
   revoked_at: Timestamp | null;
   status: Generated<string>;
   valid_from: Generated<Timestamp>;
+}
+
+export interface AccessGrantSource {
+  bundle_grant_id: Int8 | null;
+  created_at: Generated<Timestamp>;
+  expires_at: Timestamp | null;
+  grant_id: Int8;
+  id: Generated<Int8>;
+  level: string | null;
+  release_reason: string | null;
+  released_at: Timestamp | null;
+  request_item_id: Int8 | null;
 }
 
 export interface AdminLoginToken {
@@ -151,6 +181,18 @@ export interface AuthVerification {
   identifier: string;
   updated_at: Generated<Timestamp>;
   value: string;
+}
+
+export interface BundleGrant {
+  bundle_id: Int8;
+  expires_at: Timestamp | null;
+  id: Generated<Int8>;
+  person_id: Int8;
+  request_id: Int8;
+  revoke_reason: string | null;
+  revoked_at: Timestamp | null;
+  status: Generated<string>;
+  valid_from: Generated<Timestamp>;
 }
 
 export interface CredentialPickup {
@@ -380,6 +422,7 @@ export interface Request {
   archived_at: Timestamp | null;
   author_id: Int8;
   beneficiary_id: Int8;
+  bundle_id: Int8 | null;
   closed_at: Timestamp | null;
   created_at: Generated<Timestamp>;
   id: Generated<Int8>;
@@ -497,7 +540,10 @@ export interface VpnProfilePickup {
 }
 
 export interface DB {
+  access_bundle: AccessBundle;
+  access_bundle_item: AccessBundleItem;
   access_grant: AccessGrant;
+  access_grant_source: AccessGrantSource;
   admin_login_token: AdminLoginToken;
   agent_token: AgentToken;
   application: Application;
@@ -507,6 +553,7 @@ export interface DB {
   auth_session: AuthSession;
   auth_user: AuthUser;
   auth_verification: AuthVerification;
+  bundle_grant: BundleGrant;
   credential_pickup: CredentialPickup;
   "dopusk_audit.chain_head": DopuskAuditChainHead;
   drift_event: DriftEvent;

@@ -232,6 +232,50 @@ CREATE TABLE dopusk_audit.chain_head (
 
 
 --
+-- Name: access_bundle; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.access_bundle (
+    id bigint NOT NULL,
+    code text NOT NULL,
+    name text NOT NULL,
+    description text,
+    details text,
+    is_requestable boolean DEFAULT false NOT NULL,
+    revision integer DEFAULT 1 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    retired_at timestamp with time zone,
+    CONSTRAINT access_bundle_description_check CHECK ((char_length(description) <= 200)),
+    CONSTRAINT access_bundle_details_check CHECK ((char_length(details) <= 4000))
+);
+
+
+--
+-- Name: access_bundle_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.access_bundle ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.access_bundle_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: access_bundle_item; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.access_bundle_item (
+    bundle_id bigint NOT NULL,
+    entitlement_id bigint NOT NULL,
+    level text
+);
+
+
+--
 -- Name: access_grant; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -262,6 +306,39 @@ CREATE TABLE public.access_grant (
 
 ALTER TABLE public.access_grant ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME public.access_grant_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: access_grant_source; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.access_grant_source (
+    id bigint NOT NULL,
+    grant_id bigint NOT NULL,
+    bundle_grant_id bigint,
+    request_item_id bigint,
+    level text,
+    expires_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    released_at timestamp with time zone,
+    release_reason text,
+    CONSTRAINT access_grant_source_check CHECK (((released_at IS NULL) = (release_reason IS NULL))),
+    CONSTRAINT access_grant_source_release_reason_check CHECK ((release_reason = ANY (ARRAY['expired'::text, 'manual'::text, 'given_up'::text, 'offboarding'::text])))
+);
+
+
+--
+-- Name: access_grant_source_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.access_grant_source ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.access_grant_source_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -446,6 +523,42 @@ CREATE TABLE public.auth_verification (
     expires_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: bundle_grant; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.bundle_grant (
+    id bigint NOT NULL,
+    person_id bigint NOT NULL,
+    bundle_id bigint NOT NULL,
+    request_id bigint NOT NULL,
+    status text DEFAULT 'active'::text NOT NULL,
+    valid_from timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone,
+    revoked_at timestamp with time zone,
+    revoke_reason text,
+    CONSTRAINT bundle_grant_check CHECK (((expires_at IS NULL) OR (expires_at > valid_from))),
+    CONSTRAINT bundle_grant_check1 CHECK (((status = 'revoked'::text) = (revoked_at IS NOT NULL))),
+    CONSTRAINT bundle_grant_check2 CHECK (((status = 'revoked'::text) = (revoke_reason IS NOT NULL))),
+    CONSTRAINT bundle_grant_revoke_reason_check CHECK ((revoke_reason = ANY (ARRAY['expired'::text, 'manual'::text, 'given_up'::text, 'offboarding'::text]))),
+    CONSTRAINT bundle_grant_status_check CHECK ((status = ANY (ARRAY['active'::text, 'revoked'::text])))
+);
+
+
+--
+-- Name: bundle_grant_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.bundle_grant ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.bundle_grant_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -1008,6 +1121,8 @@ CREATE TABLE public.request (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     closed_at timestamp with time zone,
     archived_at timestamp with time zone,
+    bundle_id bigint,
+    CONSTRAINT request_bundle_kind_check CHECK (((bundle_id IS NULL) OR (kind = 'access'::text))),
     CONSTRAINT request_kind_check CHECK ((kind = ANY (ARRAY['access'::text, 'onboarding'::text, 'offboarding'::text]))),
     CONSTRAINT request_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'in_progress'::text, 'completed'::text, 'rejected'::text, 'cancelled'::text, 'failed'::text])))
 );
@@ -1042,7 +1157,7 @@ CREATE TABLE public.request_item (
     cancel_reason text,
     level text,
     peer_approval boolean DEFAULT false NOT NULL,
-    CONSTRAINT request_item_cancel_reason_check CHECK ((cancel_reason = ANY (ARRAY['author_cancelled'::text, 'retired'::text, 'auto_cancel_timeout'::text, 'offboarding'::text, 'term_passed'::text, 'already_granted'::text, 'grant_revoked'::text]))),
+    CONSTRAINT request_item_cancel_reason_check CHECK ((cancel_reason = ANY (ARRAY['author_cancelled'::text, 'retired'::text, 'auto_cancel_timeout'::text, 'offboarding'::text, 'term_passed'::text, 'already_granted'::text, 'grant_revoked'::text, 'bundle_closed'::text]))),
     CONSTRAINT request_item_check CHECK (((status = 'cancelled'::text) = (cancel_reason IS NOT NULL))),
     CONSTRAINT request_item_check1 CHECK (((kind = ANY (ARRAY['extension'::text, 'level'::text, 'revocation'::text])) = (grant_id IS NOT NULL))),
     CONSTRAINT request_item_kind_check CHECK ((kind = ANY (ARRAY['grant'::text, 'extension'::text, 'level'::text, 'revocation'::text]))),
@@ -1297,6 +1412,30 @@ ALTER TABLE ONLY dopusk_audit.chain_head
 
 
 --
+-- Name: access_bundle access_bundle_code_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.access_bundle
+    ADD CONSTRAINT access_bundle_code_key UNIQUE (code);
+
+
+--
+-- Name: access_bundle_item access_bundle_item_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.access_bundle_item
+    ADD CONSTRAINT access_bundle_item_pkey PRIMARY KEY (bundle_id, entitlement_id);
+
+
+--
+-- Name: access_bundle access_bundle_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.access_bundle
+    ADD CONSTRAINT access_bundle_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: access_grant access_grant_id_entitlement_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1318,6 +1457,14 @@ ALTER TABLE ONLY public.access_grant
 
 ALTER TABLE ONLY public.access_grant
     ADD CONSTRAINT access_grant_request_item_id_key UNIQUE (request_item_id);
+
+
+--
+-- Name: access_grant_source access_grant_source_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.access_grant_source
+    ADD CONSTRAINT access_grant_source_pkey PRIMARY KEY (id);
 
 
 --
@@ -1470,6 +1617,14 @@ ALTER TABLE ONLY public.auth_user
 
 ALTER TABLE ONLY public.auth_verification
     ADD CONSTRAINT auth_verification_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: bundle_grant bundle_grant_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bundle_grant
+    ADD CONSTRAINT bundle_grant_pkey PRIMARY KEY (id);
 
 
 --
@@ -1761,6 +1916,13 @@ ALTER TABLE ONLY public.vpn_profile_pickup
 
 
 --
+-- Name: access_bundle_item_entitlement_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX access_bundle_item_entitlement_idx ON public.access_bundle_item USING btree (entitlement_id);
+
+
+--
 -- Name: access_grant_entitlement_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1779,6 +1941,34 @@ CREATE INDEX access_grant_expiry_idx ON public.access_grant USING btree (expires
 --
 
 CREATE UNIQUE INDEX access_grant_open_uq ON public.access_grant USING btree (person_id, entitlement_id) WHERE (status = ANY (ARRAY['pending'::text, 'active'::text, 'revoking'::text]));
+
+
+--
+-- Name: access_grant_source_bundle_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX access_grant_source_bundle_uq ON public.access_grant_source USING btree (bundle_grant_id, grant_id) WHERE (bundle_grant_id IS NOT NULL);
+
+
+--
+-- Name: access_grant_source_direct_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX access_grant_source_direct_uq ON public.access_grant_source USING btree (grant_id) WHERE (bundle_grant_id IS NULL);
+
+
+--
+-- Name: access_grant_source_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX access_grant_source_due_idx ON public.access_grant_source USING btree (expires_at) WHERE ((released_at IS NULL) AND (expires_at IS NOT NULL));
+
+
+--
+-- Name: access_grant_source_live_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX access_grant_source_live_idx ON public.access_grant_source USING btree (grant_id) WHERE (released_at IS NULL);
 
 
 --
@@ -1849,6 +2039,27 @@ CREATE INDEX auth_session_user_idx ON public.auth_session USING btree (user_id);
 --
 
 CREATE INDEX auth_verification_identifier_idx ON public.auth_verification USING btree (identifier);
+
+
+--
+-- Name: bundle_grant_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX bundle_grant_expiry_idx ON public.bundle_grant USING btree (expires_at) WHERE ((status = 'active'::text) AND (expires_at IS NOT NULL));
+
+
+--
+-- Name: bundle_grant_open_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX bundle_grant_open_uq ON public.bundle_grant USING btree (person_id, bundle_id) WHERE (status = 'active'::text);
+
+
+--
+-- Name: bundle_grant_person_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX bundle_grant_person_idx ON public.bundle_grant USING btree (person_id);
 
 
 --
@@ -2041,6 +2252,13 @@ CREATE INDEX request_beneficiary_idx ON public.request USING btree (beneficiary_
 
 
 --
+-- Name: request_bundle_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX request_bundle_idx ON public.request USING btree (bundle_id) WHERE (bundle_id IS NOT NULL);
+
+
+--
 -- Name: request_item_grant_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -2174,6 +2392,22 @@ CREATE TRIGGER audit_event_no_truncate BEFORE TRUNCATE ON public.audit_event FOR
 
 
 --
+-- Name: access_bundle_item access_bundle_item_bundle_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.access_bundle_item
+    ADD CONSTRAINT access_bundle_item_bundle_id_fkey FOREIGN KEY (bundle_id) REFERENCES public.access_bundle(id) ON DELETE CASCADE;
+
+
+--
+-- Name: access_bundle_item access_bundle_item_entitlement_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.access_bundle_item
+    ADD CONSTRAINT access_bundle_item_entitlement_id_fkey FOREIGN KEY (entitlement_id) REFERENCES public.entitlement(id);
+
+
+--
 -- Name: access_grant access_grant_entitlement_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2195,6 +2429,30 @@ ALTER TABLE ONLY public.access_grant
 
 ALTER TABLE ONLY public.access_grant
     ADD CONSTRAINT access_grant_request_item_id_fkey FOREIGN KEY (request_item_id) REFERENCES public.request_item(id);
+
+
+--
+-- Name: access_grant_source access_grant_source_bundle_grant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.access_grant_source
+    ADD CONSTRAINT access_grant_source_bundle_grant_id_fkey FOREIGN KEY (bundle_grant_id) REFERENCES public.bundle_grant(id);
+
+
+--
+-- Name: access_grant_source access_grant_source_grant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.access_grant_source
+    ADD CONSTRAINT access_grant_source_grant_id_fkey FOREIGN KEY (grant_id) REFERENCES public.access_grant(id);
+
+
+--
+-- Name: access_grant_source access_grant_source_request_item_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.access_grant_source
+    ADD CONSTRAINT access_grant_source_request_item_id_fkey FOREIGN KEY (request_item_id) REFERENCES public.request_item(id);
 
 
 --
@@ -2259,6 +2517,30 @@ ALTER TABLE ONLY public.auth_session
 
 ALTER TABLE ONLY public.auth_user
     ADD CONSTRAINT auth_user_person_id_fkey FOREIGN KEY (person_id) REFERENCES public.person(id);
+
+
+--
+-- Name: bundle_grant bundle_grant_bundle_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bundle_grant
+    ADD CONSTRAINT bundle_grant_bundle_id_fkey FOREIGN KEY (bundle_id) REFERENCES public.access_bundle(id);
+
+
+--
+-- Name: bundle_grant bundle_grant_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bundle_grant
+    ADD CONSTRAINT bundle_grant_person_id_fkey FOREIGN KEY (person_id) REFERENCES public.person(id);
+
+
+--
+-- Name: bundle_grant bundle_grant_request_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bundle_grant
+    ADD CONSTRAINT bundle_grant_request_id_fkey FOREIGN KEY (request_id) REFERENCES public.request(id);
 
 
 --
@@ -2638,6 +2920,14 @@ ALTER TABLE ONLY public.request
 
 
 --
+-- Name: request request_bundle_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.request
+    ADD CONSTRAINT request_bundle_id_fkey FOREIGN KEY (bundle_id) REFERENCES public.access_bundle(id);
+
+
+--
 -- Name: request_item request_item_entitlement_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2811,6 +3101,27 @@ REVOKE ALL ON FUNCTION dopusk_audit.prepare_event() FROM PUBLIC;
 
 
 --
+-- Name: TABLE access_bundle; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.access_bundle TO dopusk_app;
+
+
+--
+-- Name: SEQUENCE access_bundle_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT USAGE ON SEQUENCE public.access_bundle_id_seq TO dopusk_app;
+
+
+--
+-- Name: TABLE access_bundle_item; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.access_bundle_item TO dopusk_app;
+
+
+--
 -- Name: TABLE access_grant; Type: ACL; Schema: public; Owner: -
 --
 
@@ -2822,6 +3133,20 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.access_grant TO dopusk_app;
 --
 
 GRANT USAGE ON SEQUENCE public.access_grant_id_seq TO dopusk_app;
+
+
+--
+-- Name: TABLE access_grant_source; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.access_grant_source TO dopusk_app;
+
+
+--
+-- Name: SEQUENCE access_grant_source_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT USAGE ON SEQUENCE public.access_grant_source_id_seq TO dopusk_app;
 
 
 --
@@ -2892,6 +3217,20 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.auth_user TO dopusk_app;
 --
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.auth_verification TO dopusk_app;
+
+
+--
+-- Name: TABLE bundle_grant; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.bundle_grant TO dopusk_app;
+
+
+--
+-- Name: SEQUENCE bundle_grant_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT USAGE ON SEQUENCE public.bundle_grant_id_seq TO dopusk_app;
 
 
 --

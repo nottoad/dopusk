@@ -118,7 +118,12 @@ export function createTools({ db, config, clock, boss }: McpToolsOptions) {
           actor,
           itemId,
           decision,
-          { ...mutation, outbox, notify: (trx, event) => notifier.notify(trx, event) },
+          {
+            ...mutation,
+            outbox,
+            notify: (trx, event) => notifier.notify(trx, event),
+            systems: config.systems,
+          },
           (trx, event) => notifier.notify(trx, event),
         ),
     ),

@@ -1,6 +1,7 @@
 import { normalizeEmail, type SystemConfig, systemClock } from "@dopusk/config";
 import { parseDirectRoleId } from "@dopusk/connector-keycloak/schema";
 import type {
+  BundleGrant,
   EntitlementHolder,
   EntitlementHoldersResponse,
   GrantOrigin,
@@ -25,6 +26,7 @@ import type { DB, DopuskDatabase, JsonValue } from "@dopusk/db";
 import { type ExpressionBuilder, type RawBuilder, sql, type Transaction } from "kysely";
 import type { Actor } from "../actor";
 import { isUserBanned, requireAuth } from "../auth";
+import { loadBundleGrants } from "../bundles/read";
 import { isResourceOwner, ownersByEntitlement } from "../catalog/owners";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
@@ -35,6 +37,7 @@ import {
   snapshotHasMembership,
   systemHasAccountSnapshot,
 } from "../external-accounts/snapshot-presence";
+import { liveGrantSources } from "../grants/mine";
 import { lastRevokeErrors } from "../grants/revoke-errors";
 import { loadOffboardingProgress, loadOpenOffboardingPlan } from "../offboarding";
 import { extractCatalogRoleKeys } from "../reconcile/direct-roles";
@@ -514,11 +517,17 @@ async function loadPersonGrants(
   const itemIds = rows.flatMap((row) =>
     row.request_item_id !== null ? [row.request_item_id] : [],
   );
-  const approversByItem = await loadApproversByItemId(db, itemIds);
-  const revokeErrors = await lastRevokeErrors(
-    db,
-    rows.filter((row) => row.status === "revoking").map((row) => row.id),
-  );
+  const [approversByItem, revokeErrors, sourcesByGrant] = await Promise.all([
+    loadApproversByItemId(db, itemIds),
+    lastRevokeErrors(
+      db,
+      rows.filter((row) => row.status === "revoking").map((row) => row.id),
+    ),
+    liveGrantSources(
+      db,
+      rows.map((row) => row.id),
+    ),
+  ]);
 
   return rows.map((row) => ({
     id: Number(row.id),
@@ -536,7 +545,30 @@ async function loadPersonGrants(
     ...(row.expires_at !== null ? { expiresAt: row.expires_at.toISOString() } : {}),
     approvedBy:
       row.request_item_id !== null ? (approversByItem.get(row.request_item_id) ?? []) : [],
+    sources: sourcesByGrant.get(row.id) ?? [],
+    bundleManaged: (sourcesByGrant.get(row.id) ?? []).some((source) => source.kind === "bundle"),
   }));
+}
+
+// Active access packages of the person; a viewer who sees only the access they own sees the
+// packages holding some of it, with those components only.
+async function loadPersonBundleGrants(
+  db: PeopleDb,
+  personId: string,
+  caller: { personId: number | null; isAdmin: boolean },
+  now: Date,
+): Promise<BundleGrant[]> {
+  const rows = await db
+    .selectFrom("bundle_grant")
+    .selectAll()
+    .where("person_id", "=", personId)
+    .where("status", "=", "active")
+    .orderBy("valid_from", "desc")
+    .orderBy("id", "desc")
+    .execute();
+  const grants = await loadBundleGrants(db, caller, rows, now);
+  const full = caller.isAdmin || String(caller.personId) === personId;
+  return full ? grants : grants.filter((grant) => grant.components.length > 0);
 }
 
 // The requests among `ids` that the caller may read: the same rule as the request itself.
@@ -972,6 +1004,7 @@ export async function getPersonCard(
     ownedSystems,
     serviceIdentities,
     grants,
+    bundleGrants,
     history,
     authUser,
     accounts,
@@ -983,6 +1016,9 @@ export async function getPersonCard(
     loadOwnedSystems(db, person.id),
     isSelf || isAdmin ? loadOwnedServiceIdentities(db, person) : Promise.resolve(undefined),
     accessVisible ? loadPersonGrants(db, person.id, ownerScopePersonId) : Promise.resolve([]),
+    accessVisible
+      ? loadPersonBundleGrants(db, person.id, caller, (options.clock ?? systemClock).now())
+      : Promise.resolve([]),
     historyInFull
       ? loadPersonHistory(db, person)
       : caller.personId !== null
@@ -1018,6 +1054,7 @@ export async function getPersonCard(
     ...(serviceIdentities !== undefined ? { serviceIdentities } : {}),
     accessVisible,
     grants,
+    bundleGrants,
     historyVisible,
     history,
     ...(isAdmin && authUser !== undefined ? { authUser } : {}),

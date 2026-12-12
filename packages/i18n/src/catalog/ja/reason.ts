@@ -19,6 +19,7 @@ export const reason = {
   "reason.cancel.already_granted": "アクセスが既に付与済み",
   "reason.cancel.grant_revoked": "アクセスが既に取り上げ済み",
   "reason.cancel.grant_revoked.action": "アクセスを再度申請してください",
+  "reason.cancel.bundle_closed": "アクセスパッケージの申請が終了",
 
   "reason.retire.retired": "アクセスの廃止",
   "reason.retire.retired.full":
@@ -319,6 +320,20 @@ export const reason = {
   "reason.auth.level_change_pending": "アクセスレベルの変更は既に承認待ちです",
   "reason.auth.level_unchanged": "別のアクセスレベルを選択してください",
   "reason.auth.extension_pending": "延長申請は既に承認待ちです",
+  "reason.auth.bundle_managed":
+    "アクセスパッケージで付与されています。パッケージを変更してください",
+  "reason.auth.bundle_component_busy": "このアクセスは変更中です。後でもう一度お試しください。",
+  "reason.auth.bundle_already_granted":
+    "このメンバーには既にこのアクセスパッケージが付与されています",
+  "reason.auth.bundle_grant_not_active": "このアクセスパッケージは有効ではなくなりました",
+  "reason.auth.bundle_has_history":
+    "削除できません：このアクセスパッケージには申請または付与があります。代わりに廃止してください。",
+  "reason.auth.bundle_level_conflict":
+    "レベルが同じパッケージ内の親グループのレベルを下回っています。",
+  "reason.auth.bundle_not_requestable": "このアクセスパッケージは申請できません",
+  "reason.auth.bundle_request_item": "アクセスパッケージの申請はまとめて取り消します",
+  "reason.auth.entitlement_in_bundle":
+    "削除できません：このアクセスはアクセスパッケージに含まれています。先にパッケージから外してください。",
   "reason.auth.not_retryable": "再試行できるのは、付与または取り上げに失敗したアクセスだけです",
   "reason.auth.not_failed": "クローズできるのは、付与に失敗したアクセスだけです",
   "reason.auth.not_offboarded": "このメンバーはオフボーディングされていません",
@@ -346,6 +361,8 @@ export const reason = {
     "この2人のメンバーは統合できません。示された理由を解消してから再試行してください。",
   "reason.auth.merge_same_system_account": "両方のメンバーが同じシステムにアカウントを持っています",
   "reason.auth.merge_open_grant_conflict": "両方のメンバーが同じアクセスを保持しています",
+  "reason.auth.merge_open_bundle_conflict":
+    "両方のメンバーが同じアクセスパッケージを保持しています",
   "reason.auth.merge_source_has_sign_in":
     "統合されるメンバーはサインインを持っています。代わりにそのメンバーを残してください",
   "reason.auth.merge_in_progress":

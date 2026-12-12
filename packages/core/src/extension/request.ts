@@ -8,6 +8,7 @@ import { AppError, type ValidationIssue } from "../errors";
 import { assertNoOpenGrantChange } from "../grants/change";
 import { assertKeepsGitLabGroupOwner } from "../grants/gitlab-owner";
 import { normalizeGrantId } from "../grants/service";
+import { assertDirectlyManaged } from "../grants/sources";
 import { callerOf, PERSON_COLUMNS, requireUser } from "../requests/common";
 import { notifyAwaitingApproval, type RequestNotifier } from "../requests/notifications";
 import { buildRequestDetail, stepsTotalOf } from "../requests/read";
@@ -59,6 +60,9 @@ export async function requestExtension(
         throw new AppError("forbidden", "Only the grant holder can request an extension", {
           reason: "holder_only",
         });
+      }
+      if (grant.status === "active") {
+        await assertDirectlyManaged(trx, grant.id);
       }
       // The entitlement row lock orders this against retirement of the access.
       const entitlement = await trx

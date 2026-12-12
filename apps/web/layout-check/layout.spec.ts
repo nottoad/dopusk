@@ -475,7 +475,13 @@ async function measureCatalogStabilityTargets(page: Page) {
   return page.evaluate(() => {
     const toRect = (el: Element): RectSnapshot => {
       const r = el.getBoundingClientRect();
-      return { left: r.left, right: r.right, width: r.width, top: r.top, height: r.height };
+      return {
+        left: r.left + window.scrollX,
+        right: r.right + window.scrollX,
+        width: r.width,
+        top: r.top + window.scrollY,
+        height: r.height,
+      };
     };
     const headers = [...document.querySelectorAll("main table.tbl thead th")].map(toRect);
     const headerButton = document.querySelector("main .page-head .ph-acts button");

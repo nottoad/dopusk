@@ -123,4 +123,13 @@ export const approvals = {
   "approvals.noApproverStep2": "Нужен второй администратор (шаг 2\u00a0из\u00a02)",
   "approvals.noApproverNoOwner": "Нет владельца или администратора, который может согласовать",
   "approvals.openUsers": "Пользователи и\u00a0роли",
+  "approvals.bundleTag": "Пакет: {name}",
+  "approvals.bundleDecideHint": "Вы решаете по: {items}",
+  "approvals.bundleApproveBtn": "Одобрить",
+  "approvals.bundleApproveTitle": "Одобрить пакет «{name}»?",
+  "approvals.bundleRejectTitle": "Отклонить пакет «{name}»?",
+  "approvals.bundleRejectDesc":
+    "{person} получит уведомление с\u00a0комментарием. Отказ закрывает всю заявку на\u00a0пакет №\u00a0{request}.",
+  "approvals.bundleToastApproved": "Одобрена ваша часть пакета «{name}» для {person}",
+  "approvals.bundleToastRejected": "Отклонён пакет «{name}» для {person}",
 } as const;

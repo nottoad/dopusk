@@ -14,6 +14,8 @@ export interface UndeliveredItemsContext {
   now: Date;
   record: (input: RecordAuditInput) => Promise<AuditReceipt>;
   comment?: string;
+  // Limits the cancellation to these items, those of released sources of a grant that goes on.
+  itemIds?: readonly string[];
 }
 
 const UNDELIVERED_ITEM_STATUSES = ["approved", "failed"] as const;
@@ -36,6 +38,13 @@ export async function cancelUndeliveredItems(
       join.on((eb) =>
         eb.or([
           eb("access_grant.request_item_id", "=", eb.ref("request_item.id")),
+          eb.exists(
+            eb
+              .selectFrom("access_grant_source")
+              .select("access_grant_source.id")
+              .whereRef("access_grant_source.grant_id", "=", "access_grant.id")
+              .whereRef("access_grant_source.request_item_id", "=", "request_item.id"),
+          ),
           eb.and([
             eb("request_item.grant_id", "=", eb.ref("access_grant.id")),
             eb("request_item.kind", "=", "level"),
@@ -53,6 +62,9 @@ export async function cancelUndeliveredItems(
     ])
     .where("access_grant.id", "in", grantIds)
     .where("request_item.status", "in", UNDELIVERED_ITEM_STATUSES)
+    .$if(context.itemIds !== undefined, (qb) =>
+      qb.where("request_item.id", "in", context.itemIds ?? []),
+    )
     .orderBy("request_item.id", "asc")
     .execute();
   if (candidates.length === 0) {

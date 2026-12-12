@@ -2,6 +2,7 @@ import { type SystemConfig, systemClock } from "@dopusk/config";
 import { KUBERNETES_CONNECTOR_TYPE } from "@dopusk/connector-kubernetes/schema";
 import type {
   GrantOrigin,
+  GrantSource,
   GrantStatus,
   GrantsMineQuery,
   GrantsMineResponse,
@@ -12,8 +13,8 @@ import type {
   RevokeReason,
 } from "@dopusk/contract";
 import { DEFAULT_LIST_LIMIT, isoDatetimeSchema, MAX_LIST_LIMIT } from "@dopusk/contract";
-import type { DopuskDatabase } from "@dopusk/db";
-import { sql } from "kysely";
+import type { DB, DopuskDatabase } from "@dopusk/db";
+import { sql, type Transaction } from "kysely";
 import type { Actor } from "../actor";
 import {
   bestCoverage,
@@ -113,6 +114,47 @@ function decodeCursor(raw: string, expectedHistory: boolean): GrantsMineCursor {
     throw invalidCursor();
   }
   return { mode: "active", expiresAt, id };
+}
+
+// Live sources of each grant: a direct one and one per access package that holds it.
+export async function liveGrantSources(
+  db: DopuskDatabase | Transaction<DB>,
+  grantIds: readonly string[],
+): Promise<Map<string, GrantSource[]>> {
+  const result = new Map<string, GrantSource[]>();
+  if (grantIds.length === 0) {
+    return result;
+  }
+  const rows = await db
+    .selectFrom("access_grant_source")
+    .leftJoin("bundle_grant", "bundle_grant.id", "access_grant_source.bundle_grant_id")
+    .leftJoin("access_bundle", "access_bundle.id", "bundle_grant.bundle_id")
+    .select([
+      "access_grant_source.grant_id",
+      "access_grant_source.bundle_grant_id",
+      "access_grant_source.level",
+      "access_grant_source.expires_at",
+      "access_bundle.id as bundle_id",
+      "access_bundle.name as bundle_name",
+    ])
+    .where("access_grant_source.grant_id", "in", [...grantIds])
+    .where("access_grant_source.released_at", "is", null)
+    .orderBy("access_grant_source.id")
+    .execute();
+  for (const row of rows) {
+    const list = result.get(row.grant_id) ?? [];
+    list.push({
+      kind: row.bundle_grant_id === null ? "direct" : "bundle",
+      ...(row.bundle_grant_id !== null ? { bundleGrantId: Number(row.bundle_grant_id) } : {}),
+      ...(row.bundle_id !== null && row.bundle_name !== null
+        ? { bundle: { id: Number(row.bundle_id), name: row.bundle_name } }
+        : {}),
+      ...(row.level !== null ? { level: row.level } : {}),
+      ...(row.expires_at !== null ? { expiresAt: row.expires_at.toISOString() } : {}),
+    });
+    result.set(row.grant_id, list);
+  }
+  return result;
 }
 
 export async function listMyGrants(
@@ -240,7 +282,7 @@ export async function listMyGrants(
       system_id: row.system_id,
     }));
 
-  const [settings, approvalRows, changeRows, coverageGraph] = await Promise.all([
+  const [settings, approvalRows, changeRows, coverageGraph, sourcesByGrant] = await Promise.all([
     getSettings(db),
     itemIds.length === 0
       ? Promise.resolve([])
@@ -273,6 +315,10 @@ export async function listMyGrants(
     activeTargets.length > 0
       ? loadCoverageGraph(db, [...new Set(activeTargets.map(({ system_id }) => system_id))])
       : undefined,
+    liveGrantSources(
+      db,
+      page.map((row) => row.id),
+    ),
   ]);
   const coverageByHolder = new Map<string, Awaited<ReturnType<typeof loadCoveringGrants>>>();
   if (coverageGraph) {
@@ -328,6 +374,8 @@ export async function listMyGrants(
           ...(row.holder_team !== null ? { team: row.holder_team } : {}),
         };
     const openChange = openChangeByGrant.get(row.id);
+    const sources = sourcesByGrant.get(row.id) ?? [];
+    const bundleManaged = sources.some((source) => source.kind === "bundle");
     const pendingExt = openChange?.kind === "extension" ? openChange : undefined;
     const pendingLevel = openChange?.kind === "level" ? openChange : undefined;
     const canChangeLevel =
@@ -336,6 +384,7 @@ export async function listMyGrants(
       row.retired_at === null &&
       (row.expires_at === null || row.expires_at > now) &&
       openChange === undefined &&
+      !bundleManaged &&
       (catalogAccessLevels(
         row.connector_type,
         row.external_ref,
@@ -351,6 +400,7 @@ export async function listMyGrants(
       row.status === "active" &&
       row.retired_at === null &&
       openChange === undefined &&
+      !bundleManaged &&
       withinWindow;
 
     const link = resolveLink(row, row.attrs);
@@ -397,6 +447,8 @@ export async function listMyGrants(
       origin: row.origin as GrantOrigin,
       ...(row.revoke_reason !== null ? { revokeReason: row.revoke_reason as RevokeReason } : {}),
       ...(row.revoked_at !== null ? { revokedAt: row.revoked_at.toISOString() } : {}),
+      sources,
+      bundleManaged,
       ...(pendingExt
         ? {
             pendingExtensionItemId: Number(pendingExt.id),

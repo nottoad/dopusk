@@ -57,6 +57,8 @@ export const AUDIT_ACTION_KEYS: Readonly<Record<AuditAction, TranslationKey>> = 
   [AUDIT_ACTION.GRANT_FAILED]: "audit.action.grantFailed",
   [AUDIT_ACTION.GRANT_RETRIED]: "audit.action.grantRetried",
   [AUDIT_ACTION.GRANT_REVOKED]: "audit.action.grantRevoked",
+  [AUDIT_ACTION.GRANT_SOURCE_ADDED]: "audit.action.grantSourceAdded",
+  [AUDIT_ACTION.GRANT_SOURCE_RELEASED]: "audit.action.grantSourceReleased",
   [AUDIT_ACTION.PERSON_ONBOARDED]: "audit.action.personOnboarded",
   [AUDIT_ACTION.PERSON_IMPORTED]: "audit.action.personImported",
   [AUDIT_ACTION.PERSON_OFFBOARDED]: "audit.action.personOffboarded",
@@ -104,6 +106,14 @@ export const AUDIT_ACTION_KEYS: Readonly<Record<AuditAction, TranslationKey>> = 
   [AUDIT_ACTION.APPLICATION_UPDATED]: "audit.action.applicationUpdated",
   [AUDIT_ACTION.APPLICATION_DELETED]: "audit.action.applicationDeleted",
   [AUDIT_ACTION.APPLICATION_ASSIGNED]: "audit.action.applicationAssigned",
+  [AUDIT_ACTION.BUNDLE_CREATED]: "audit.action.bundleCreated",
+  [AUDIT_ACTION.BUNDLE_CHANGED]: "audit.action.bundleChanged",
+  [AUDIT_ACTION.BUNDLE_RETIRED]: "audit.action.bundleRetired",
+  [AUDIT_ACTION.BUNDLE_RESTORED]: "audit.action.bundleRestored",
+  [AUDIT_ACTION.BUNDLE_DELETED]: "audit.action.bundleDeleted",
+  [AUDIT_ACTION.BUNDLE_GRANT_GRANTED]: "audit.action.bundleGrantGranted",
+  [AUDIT_ACTION.BUNDLE_GRANT_REVOKED]: "audit.action.bundleGrantRevoked",
+  [AUDIT_ACTION.BUNDLE_GRANT_EXTENDED]: "audit.action.bundleGrantExtended",
   [AUDIT_ACTION.PANEL_SYSTEM_CREATED]: "audit.action.panelSystemCreated",
   [AUDIT_ACTION.PANEL_SYSTEM_CHANGED]: "audit.action.panelSystemChanged",
   [AUDIT_ACTION.PANEL_SYSTEM_ENABLED]: "audit.action.panelSystemEnabled",
@@ -145,6 +155,8 @@ export const AUDIT_OBJECT_TYPE_KEYS: Readonly<Record<AuditObjectType, Translatio
   [AUDIT_OBJECT_TYPE.RECERTIFICATION_ITEM]: "audit.object.recertificationItem",
   [AUDIT_OBJECT_TYPE.AGENT_CREDENTIAL]: "audit.object.agentCredential",
   [AUDIT_OBJECT_TYPE.SERVICE_CREDENTIAL]: "audit.object.serviceCredential",
+  [AUDIT_OBJECT_TYPE.ACCESS_BUNDLE]: "audit.object.accessBundle",
+  [AUDIT_OBJECT_TYPE.BUNDLE_GRANT]: "audit.object.bundleGrant",
 };
 
 export const FILTERABLE_OBJECT_TYPES: readonly AuditObjectType[] = AUDIT_OBJECT_TYPES;
@@ -363,6 +375,16 @@ export function resolveAuditObjectLink(event: AuditEvent): string | null {
   if (objectType === AUDIT_OBJECT_TYPE.APPLICATION) {
     return "/catalog?tab=applications";
   }
+  if (objectType === AUDIT_OBJECT_TYPE.ACCESS_BUNDLE) {
+    return "/catalog?tab=bundles";
+  }
+  if (objectType === AUDIT_OBJECT_TYPE.BUNDLE_GRANT) {
+    const reqId = readPositiveInt(details.requestId);
+    if (reqId) return `/requests/${reqId}`;
+    const personId = readPositiveInt(details.personId);
+    if (personId) return `/people/${personId}`;
+    return null;
+  }
   if (objectType === AUDIT_OBJECT_TYPE.RECERTIFICATION_CAMPAIGN) {
     return "/admin/recertification";
   }
@@ -464,6 +486,17 @@ export function resolveAuditObjectDisplay(
       title: snapshotName(details.after) ?? snapshotName(details.before) ?? typeLabel,
     };
   }
+  if (objectType === AUDIT_OBJECT_TYPE.ACCESS_BUNDLE) {
+    return {
+      title: snapshotName(details.after) ?? snapshotName(details.before) ?? typeLabel,
+    };
+  }
+  if (objectType === AUDIT_OBJECT_TYPE.BUNDLE_GRANT) {
+    return {
+      title: readNonEmptyString(details.bundleName) ?? formatNumberedObject(typeLabel, objectId, t),
+      subtitle: personName ?? readNonEmptyString(details.bundleCode),
+    };
+  }
   if (objectType === AUDIT_OBJECT_TYPE.RECERTIFICATION_CAMPAIGN) {
     return {
       title: readNonEmptyString(details.title) ?? formatNumberedObject(typeLabel, objectId, t),
@@ -561,6 +594,7 @@ const FIELD_LABELS: Readonly<Record<string, TranslationKey>> = {
   fullName: "audit.field.fullName",
   title: "audit.field.title",
   team: "audit.field.team",
+  isRequestable: "bundles.form.requestable",
 };
 
 function detailRecord(value: unknown): Record<string, unknown> | undefined {
@@ -670,6 +704,16 @@ export function formatAuditFields(
   return lines;
 }
 
+export function formatChangeDetailValue(
+  value: unknown,
+  isExpiry: boolean,
+  locale: Locale,
+  t: AuditTranslate,
+): string {
+  if (isExpiry && value === null) return t("common.noExpiry");
+  return formatDetailValue(value, locale);
+}
+
 export function formatAuditRowBriefDetails(
   event: AuditEvent,
   locale: Locale,
@@ -684,27 +728,60 @@ export function formatAuditRowBriefDetails(
   }
 
   const isLevelChange = event.action === AUDIT_ACTION.GRANT_LEVEL_CHANGED;
+  const beforeIsExpiry = !isLevelChange && details.before === undefined;
+  const afterIsExpiry = !isLevelChange && details.after === undefined;
   const beforeVal = isLevelChange
     ? details.previousLevel
     : details.before !== undefined
       ? details.before
-      : details.previousExpiry;
+      : (details.previousExpiresAt ?? details.previousExpiry);
   const afterVal = isLevelChange
     ? details.level
     : details.after !== undefined
       ? details.after
-      : details.newExpiry;
+      : (details.expiresAt ?? details.newExpiry);
   if (beforeVal !== undefined && afterVal !== undefined) {
     if (detailRecord(beforeVal) || detailRecord(afterVal)) {
       parts.push(...formatAuditFields(beforeVal, afterVal, locale, t));
     } else {
       parts.push(
         t("audit.detail.changeInline", {
-          before: formatDetailValue(beforeVal, locale),
-          after: formatDetailValue(afterVal, locale),
+          before: formatChangeDetailValue(beforeVal, beforeIsExpiry, locale, t),
+          after: formatChangeDetailValue(afterVal, afterIsExpiry, locale, t),
         }),
       );
     }
+  } else if (afterVal !== undefined && event.action === AUDIT_ACTION.BUNDLE_GRANT_GRANTED) {
+    parts.push(
+      t("bundles.audit.newExpiresAt", {
+        date: formatChangeDetailValue(afterVal, afterIsExpiry, locale, t),
+      }),
+    );
+  }
+
+  if (
+    event.action === AUDIT_ACTION.GRANT_SOURCE_ADDED ||
+    event.action === AUDIT_ACTION.GRANT_SOURCE_RELEASED
+  ) {
+    const sourceKind = readNonEmptyString(details.sourceKind);
+    const bundleName = readNonEmptyString(details.bundleName);
+    const bundleGrantId = readPositiveInt(details.bundleGrantId);
+    if (sourceKind === "bundle") {
+      const label =
+        bundleName ??
+        (bundleGrantId ? t("bundles.audit.bundleGrantObject", { id: bundleGrantId }) : "");
+      if (label) parts.push(t("bundles.audit.viaBundle", { bundle: label }));
+    } else if (sourceKind === "direct") {
+      parts.push(t("bundles.audit.sourceKindDirect"));
+    }
+  }
+
+  if (Array.isArray(details.components)) {
+    parts.push(t("bundles.audit.componentsCount", { count: details.components.length }));
+  }
+
+  if (typeof details.cancelledItems === "number" && details.cancelledItems > 0) {
+    parts.push(t("bundles.audit.cancelledRequests", { count: details.cancelledItems }));
   }
 
   const comment = readNonEmptyString(details.comment);
@@ -718,6 +795,8 @@ export function formatAuditRowBriefDetails(
 export function isExtensionAuditEvent(event: AuditEvent): boolean {
   return (
     event.action === AUDIT_ACTION.GRANT_EXTENDED ||
-    (event.details.previousExpiry !== undefined && event.details.newExpiry !== undefined)
+    event.action === AUDIT_ACTION.BUNDLE_GRANT_EXTENDED ||
+    (event.details.previousExpiry !== undefined && event.details.newExpiry !== undefined) ||
+    (event.details.previousExpiresAt !== undefined && event.details.expiresAt !== undefined)
   );
 }

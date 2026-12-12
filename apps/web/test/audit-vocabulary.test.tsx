@@ -43,6 +43,8 @@ const BACKEND_AUDIT_ACTIONS = [
   "grant.failed",
   "grant.retried",
   "grant.revoked",
+  "grant.source_added",
+  "grant.source_released",
   "person.onboarded",
   "person.imported",
   "person.offboarded",
@@ -90,6 +92,14 @@ const BACKEND_AUDIT_ACTIONS = [
   "application.updated",
   "application.deleted",
   "application.assigned",
+  "bundle.created",
+  "bundle.changed",
+  "bundle.retired",
+  "bundle.restored",
+  "bundle.deleted",
+  "bundle_grant.granted",
+  "bundle_grant.revoked",
+  "bundle_grant.extended",
   "panel_system.created",
   "panel_system.changed",
   "panel_system.enabled",
@@ -127,6 +137,8 @@ const BACKEND_OBJECT_TYPES = [
   "recertification_item",
   "agent_credential",
   "service_credential",
+  "access_bundle",
+  "bundle_grant",
 ] as const;
 
 beforeAll(() => {

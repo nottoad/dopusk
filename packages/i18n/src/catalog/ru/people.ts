@@ -236,4 +236,18 @@ export const people = {
   "people.serviceIdentities.emptyTitle": "Служебных идентичностей нет",
   "people.serviceIdentities.emptyBody": "У\u00a0этого человека нет служебных идентичностей.",
   "people.serviceIdentities.manageLink": "Управлять",
+  "people.bundles.title": "Пакеты доступа",
+  "people.bundles.empty": "Активных пакетов нет.",
+  "people.bundles.colOrigin": "Происхождение",
+  "people.bundles.originDirect": "Прямой",
+  "people.bundles.originImported": "Импорт",
+  "people.bundles.originVia": "Пакет: {name}",
+  "people.bundles.revokeAction": "Отозвать пакет",
+  "people.bundles.revokeTitle": "Отозвать пакет «{name}» у\u00a0{person}?",
+  "people.bundles.revokeDesc":
+    "Права, которые держит только этот пакет, будут сняты сразу. Права от\u00a0прямых выдач или других пакетов останутся.",
+  "people.bundles.revokeToast": "Пакет отзывается\u00a0· {name}",
+  "people.bundles.retryAction": "Повторить",
+  "people.bundles.retryToast": "Повторяем выдачу: {resource}",
+  "people.bundles.managedChangeLevelNote": "Уровень задаётся пакетом доступа",
 } as const;

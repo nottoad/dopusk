@@ -173,6 +173,18 @@ export const ROUTES = {
     access: "authenticated",
     caller: "all",
   },
+  "catalogBundles.list": {
+    method: "GET",
+    path: "/api/catalog/bundles",
+    access: "authenticated",
+    caller: "all",
+  },
+  "catalogBundles.get": {
+    method: "GET",
+    path: "/api/catalog/bundles/:id",
+    access: "authenticated",
+    caller: "all",
+  },
   "catalog.get": {
     method: "GET",
     path: "/api/catalog/:id",
@@ -299,6 +311,48 @@ export const ROUTES = {
     access: "admin",
     caller: "admin",
   },
+  "adminBundles.list": {
+    method: "GET",
+    path: "/api/admin/bundles",
+    access: "admin",
+    caller: "admin",
+  },
+  "adminBundles.get": {
+    method: "GET",
+    path: "/api/admin/bundles/:id",
+    access: "admin",
+    caller: "admin",
+  },
+  "adminBundles.create": {
+    method: "POST",
+    path: "/api/admin/bundles",
+    access: "admin",
+    caller: "admin",
+  },
+  "adminBundles.update": {
+    method: "PATCH",
+    path: "/api/admin/bundles/:id",
+    access: "admin",
+    caller: "admin",
+  },
+  "adminBundles.retire": {
+    method: "POST",
+    path: "/api/admin/bundles/:id/retire",
+    access: "admin",
+    caller: "admin",
+  },
+  "adminBundles.restore": {
+    method: "POST",
+    path: "/api/admin/bundles/:id/restore",
+    access: "admin",
+    caller: "admin",
+  },
+  "adminBundles.delete": {
+    method: "DELETE",
+    path: "/api/admin/bundles/:id",
+    access: "admin",
+    caller: "admin",
+  },
   "adminSystems.setOwners": {
     method: "PUT",
     path: "/api/admin/systems/:code/owners",
@@ -327,6 +381,12 @@ export const ROUTES = {
   "requests.create": {
     method: "POST",
     path: "/api/requests",
+    access: "authenticated",
+    caller: "all; for others per setting",
+  },
+  "bundleRequests.create": {
+    method: "POST",
+    path: "/api/bundle-requests",
     access: "authenticated",
     caller: "all; for others per setting",
   },
@@ -450,6 +510,30 @@ export const ROUTES = {
     path: "/api/grants/:id/close",
     access: "admin",
     caller: "admin",
+  },
+  "bundleGrants.mine": {
+    method: "GET",
+    path: "/api/bundle-grants/mine",
+    access: "authenticated",
+    caller: "all",
+  },
+  "bundleGrants.get": {
+    method: "GET",
+    path: "/api/bundle-grants/:id",
+    access: "holder_or_admin",
+    caller: "holder, admin; others per access visibility",
+  },
+  "bundleGrants.revoke": {
+    method: "POST",
+    path: "/api/bundle-grants/:id/revoke",
+    access: "holder_or_admin",
+    caller: "holder, admin",
+  },
+  "bundleGrants.extend": {
+    method: "POST",
+    path: "/api/bundle-grants/:id/extend",
+    access: "holder",
+    caller: "holder",
   },
   "vpn.sendProfile": {
     method: "POST",

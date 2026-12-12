@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 import {
   formatAuditFields,
   formatAuditRowBriefDetails,
+  isExtensionAuditEvent,
   resolveAuditObjectDisplay,
+  resolveAuditObjectLink,
 } from "../../src/features/audit/auditFormat";
 
 describe("audit details", () => {
@@ -94,5 +96,48 @@ describe("audit details", () => {
     );
     expect(en).toContain("Full name: Ivanova Anna → Anna Ivanova");
     expect(en).not.toContain("fullName");
+  });
+
+  it("formats access package and grant source audit events", () => {
+    const bundleCreated = createAuditEvent({
+      action: "bundle.created",
+      objectType: "access_bundle",
+      objectId: 1,
+      details: {
+        after: { code: "dev-onboard", name: "Developer onboarding" },
+      },
+    });
+    expect(resolveAuditObjectLink(bundleCreated)).toBe("/catalog?tab=bundles");
+    expect(
+      resolveAuditObjectDisplay(bundleCreated, (key, params) => translate("en", key, params)).title,
+    ).toBe("Developer onboarding");
+
+    const bundleExtended = createAuditEvent({
+      action: "bundle_grant.extended",
+      objectType: "bundle_grant",
+      objectId: 40,
+      details: {
+        bundleName: "Developer onboarding",
+        personName: "Elena Sokolova",
+        requestId: 214,
+        previousExpiresAt: "2026-12-01T00:00:00Z",
+        expiresAt: "2027-02-01T23:59:59Z",
+      },
+    });
+    expect(isExtensionAuditEvent(bundleExtended)).toBe(true);
+    expect(resolveAuditObjectLink(bundleExtended)).toBe("/requests/214");
+
+    const sourceAdded = createAuditEvent({
+      action: "grant.source_added",
+      objectType: "access_grant",
+      objectId: 101,
+      details: {
+        sourceKind: "bundle",
+        bundleGrantId: 40,
+      },
+    });
+    expect(
+      formatAuditRowBriefDetails(sourceAdded, "en", (key, params) => translate("en", key, params)),
+    ).toContain("package grant #40");
   });
 });

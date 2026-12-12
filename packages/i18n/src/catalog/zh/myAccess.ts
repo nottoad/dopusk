@@ -137,4 +137,23 @@ export const myAccess = {
   "myAccess.vpn.orderError": "无法准备 VPN 配置文件。再次尝试。",
   "myAccess.vpn.pickupError": "无法打开 VPN 配置文件。重新准备配置文件。",
   "myAccess.vpn.qrError": "无法显示二维码。下载 .conf 文件。",
+  "myAccess.bundles.title": "访问包",
+  "myAccess.bundles.extend": "续期",
+  "myAccess.bundles.giveUp": "放弃",
+  "myAccess.bundles.emptyHistory": "暂无已撤销的访问包",
+  "myAccess.bundles.viaPackage": "通过访问包“{name}”",
+  "myAccess.bundles.directSource": "另有直接授权",
+  "myAccess.bundles.managedHint": "由访问包管理 — 请改为对访问包执行续期或放弃。",
+  "myAccess.bundles.extendTitle": "续期访问包“{name}”",
+  "myAccess.bundles.extendDesc": "将为此访问包中的所有权限创建续期申请。",
+  "myAccess.bundles.extendConfirm": "提交续期",
+  "myAccess.bundles.extendToast": "已发送访问包续期申请",
+  "myAccess.bundles.giveUpTitle": "放弃访问包“{name}”？",
+  "myAccess.bundles.giveUpDesc":
+    "仅由该访问包持有的权限将被移除。直接授权或其他访问包持有的权限将继续保留。",
+  "myAccess.bundles.giveUpConfirm": "放弃访问包",
+  "myAccess.bundles.giveUpToast": "正在撤销访问包 · {name}",
+  "myAccess.giveUp.bundleManagedNote":
+    "此权限也由访问包持有。放弃仅移除直接授权；只要访问包仍生效，权限将继续保留。",
+  "myAccess.giveUp.toastHeldBy": "已移除直接授权；权限仍由以下访问包持有：{bundles}",
 } as const;

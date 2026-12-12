@@ -100,6 +100,7 @@ export function createGrantHandlers(
           await ensureBossReady();
           return notifier.notify(trx, event);
         },
+        systems: deps.config.systems,
       });
     },
   };

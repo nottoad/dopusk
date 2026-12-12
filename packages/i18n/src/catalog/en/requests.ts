@@ -226,4 +226,11 @@ export const requests = {
   "requests.toastRejected": "Rejected: {resource}",
   "requests.toastRetried": "Granted: {resource}",
   "requests.toastClosed": "Item closed: {resource}",
+  "requests.bundleTag": "Access package: {name}",
+  "requests.aboutBundle": "Access package",
+  "requests.stageAwaitingBundle": "Waiting for the rest of the access package",
+  "requests.nowAwaitingBundle": "Approved — waiting for the rest of the access package",
+  "requests.summaryAwaitingBundle": "Waiting for package",
+  "requests.bundleNoItemCancelNote":
+    "This request is for an access package. Individual items cannot be cancelled separately — cancel the whole request.",
 } as const;

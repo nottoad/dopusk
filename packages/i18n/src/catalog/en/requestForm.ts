@@ -65,4 +65,6 @@ export const requestForm = {
     "The server did not accept some items. Other items, durations and the justification are kept.",
   "requestForm.forMyServiceIdentity": "For my service identity",
   "requestForm.chooseServiceIdentity": "Choose a service identity",
+  "requestForm.bundleNoExpiry": "This access package has no expiry.",
+  "requestForm.bundleRecipientLabel": "Request package for",
 } as const;

@@ -1555,7 +1555,7 @@ systems:
     expect(requestRow.status).toBe("cancelled");
   });
 
-  it("revokes only the newest failed grant of an access on offboarding, and an older one is never granted by a retry", async () => {
+  it("revokes only the newest failed grant of an access on offboarding and closes an older one, which a retry never grants", async () => {
     const target = await createPersonWithUser({
       login: "failed.twice.offboard",
       fullName: "Failed Twice Offboard",
@@ -1648,13 +1648,19 @@ systems:
       status: "cancelled",
       cancel_reason: "offboarding",
     });
-    expect(await grantRow(older.grantId)).toEqual({ status: "failed", revoke_reason: null });
-    expect(await itemRow(older.itemId)).toEqual({ status: "failed", cancel_reason: null });
-    expect(await requestStatus(older.requestId)).toBe("failed");
+    expect(await grantRow(older.grantId)).toEqual({
+      status: "revoked",
+      revoke_reason: "offboarding",
+    });
+    expect(await itemRow(older.itemId)).toEqual({
+      status: "cancelled",
+      cancel_reason: "offboarding",
+    });
+    expect(await requestStatus(older.requestId)).toBe("cancelled");
 
     await expect(
       retryGrant(db, adminActor, Number(older.grantId), { clock, outbox }),
-    ).rejects.toMatchObject({ code: "conflict", details: { reason: "open_grant_exists" } });
+    ).rejects.toMatchObject({ code: "conflict", details: { reason: "not_retryable" } });
 
     let grantCalls = 0;
     class CountingConnector extends FakeConnector {
@@ -1710,20 +1716,7 @@ systems:
       status: "revoked",
       revoke_reason: "offboarding",
     });
-
-    await retryGrant(db, adminActor, Number(older.grantId), { clock, outbox });
-    await drainSyncGrant(older.grantId);
-
     expect(grantCalls).toBe(0);
-    expect(await grantRow(older.grantId)).toEqual({
-      status: "revoked",
-      revoke_reason: "offboarding",
-    });
-    expect(await itemRow(older.itemId)).toEqual({
-      status: "cancelled",
-      cancel_reason: "offboarding",
-    });
-    expect(await requestStatus(older.requestId)).toBe("cancelled");
   });
 
   it("keeps offboarding failed and allows retry when an already-disabled account has remaining memberships", async () => {
