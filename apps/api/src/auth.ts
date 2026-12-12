@@ -49,6 +49,12 @@ const SAFE_IP_ADDRESS_RE = /^[0-9a-fA-F:.]{2,45}$/;
 
 type GithubProvider = Extract<AppConfig["auth"]["providers"][number], { type: "github" }>;
 
+const SESSION_DENIED_MESSAGES = {
+  sign_in_blocked: "Sign-in is blocked",
+  person_disabled: "Account is disabled",
+  service_identity: "A service identity cannot sign in",
+} as const;
+
 const GITHUB_API_VERSION = "2026-03-10";
 const GITHUB_HTTP_TIMEOUT_MS = 10_000;
 const GITHUB_CLOUD_API_URL = "https://api.github.com";
@@ -962,8 +968,7 @@ export function createApiAuth(options: CreateApiAuthOptions) {
             if (!check.ok) {
               throw new APIError("FORBIDDEN", {
                 code: check.reason,
-                message:
-                  check.reason === "sign_in_blocked" ? "Sign-in is blocked" : "Account is disabled",
+                message: SESSION_DENIED_MESSAGES[check.reason],
               });
             }
 

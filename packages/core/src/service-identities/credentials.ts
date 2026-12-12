@@ -152,6 +152,19 @@ export async function requestServiceCredential(
 
   return db.transaction().execute(async (trx) => {
     const notFound = () => new AppError("not_found", "Service credential grant not found");
+    // Refuse a caller who is not the owner before any row lock, so a stranger cannot make this
+    // transaction wait on (or hold up) the holder and grant rows; the owner is checked again below
+    // under the locks, because ownership may change in between.
+    const preview = await trx
+      .selectFrom("access_grant")
+      .innerJoin("person", "person.id", "access_grant.person_id")
+      .select(["person.kind", "person.owner_id"])
+      .where("access_grant.id", "=", id)
+      .executeTakeFirst();
+    if (preview?.kind !== "service" || preview.owner_id !== callerPersonId) {
+      throw notFound();
+    }
+
     const locked = await lockGrantAndHolder(trx, id);
     if (!locked) {
       throw notFound();

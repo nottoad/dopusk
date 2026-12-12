@@ -113,11 +113,15 @@ export function mayKnowRecipientState(
   );
 }
 
+// The refusal names the field the caller submitted: each item of a request, or the package.
+export type ServiceAccountScope = "items" | "bundle";
+
 export async function assertServiceIdentityAccounts(
   trx: Transaction<DB>,
   beneficiaryId: string,
   entitlementIds: readonly (number | string)[],
   systems: readonly AppConfig["systems"][number][] | undefined,
+  scope: ServiceAccountScope,
 ): Promise<void> {
   const uniqueEntitlementIds = [...new Set(entitlementIds.map((id) => String(id)))];
   if (uniqueEntitlementIds.length === 0) {
@@ -168,10 +172,13 @@ export async function assertServiceIdentityAccounts(
   if (missing.length > 0) {
     throw new AppError("conflict", "The service identity has no linked account in this system", {
       reason: "service_account_missing",
-      issues: missing.map((entry) => ({
-        path: `items.${entry.index}.entitlementId`,
-        message: "service_account_missing",
-      })),
+      issues:
+        scope === "bundle"
+          ? [{ path: "bundleId", message: "service_account_missing" }]
+          : missing.map((entry) => ({
+              path: `items.${entry.index}.entitlementId`,
+              message: "service_account_missing",
+            })),
       items: missing,
     });
   }
@@ -207,9 +214,10 @@ export async function lockRequestBeneficiary(
     beneficiaryId: string;
     entitlementIds: readonly (number | string)[];
     systems: readonly AppConfig["systems"][number][] | undefined;
+    scope: ServiceAccountScope;
   },
 ) {
-  const { principal, caller, settings, beneficiaryId, entitlementIds, systems } = params;
+  const { principal, caller, settings, beneficiaryId, entitlementIds, systems, scope } = params;
   const isOther = beneficiaryId !== String(principal.personId);
   const beneficiaryPreview = isOther
     ? await trx
@@ -230,7 +238,7 @@ export async function lockRequestBeneficiary(
     beneficiaryPreview.owner_id !== null
   ) {
     // Reject missing service accounts and derived-account systems before acquiring row locks.
-    await assertServiceIdentityAccounts(trx, beneficiaryId, entitlementIds, systems);
+    await assertServiceIdentityAccounts(trx, beneficiaryId, entitlementIds, systems, scope);
   }
   // The recipient row lock serializes request creation for one recipient, so two
   // concurrent submissions cannot both pass the pending-item check below.
@@ -256,7 +264,7 @@ export async function lockRequestBeneficiary(
     await assertRequestForOthersAllowed(trx, settings, principal, caller);
   }
   if (beneficiary.kind === "service" && beneficiary.owner_id !== null) {
-    await assertServiceIdentityAccounts(trx, beneficiaryId, entitlementIds, systems);
+    await assertServiceIdentityAccounts(trx, beneficiaryId, entitlementIds, systems, scope);
   }
   return beneficiary;
 }
@@ -356,6 +364,7 @@ export async function createRequest(
         beneficiaryId,
         entitlementIds: input.items.map((item) => item.entitlementId),
         systems: options.config?.systems,
+        scope: "items",
       });
 
       // Entitlement rows are locked in id order: a concurrent retirement either completes

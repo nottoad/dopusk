@@ -26,7 +26,7 @@ import type { DB, DopuskDatabase, JsonValue } from "@dopusk/db";
 import { type ExpressionBuilder, type RawBuilder, sql, type Transaction } from "kysely";
 import type { Actor } from "../actor";
 import { isUserBanned, requireAuth } from "../auth";
-import { loadBundleGrants } from "../bundles/read";
+import { isServiceIdentityOwner, loadBundleGrants } from "../bundles/read";
 import { isResourceOwner, ownersByEntitlement } from "../catalog/owners";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
@@ -975,7 +975,7 @@ export async function getPersonCard(
   }
 
   const isSelf = caller.personId !== null && caller.personId === Number(person.id);
-  const isServiceOwner = caller.personId !== null && person.owner_id === String(caller.personId);
+  const isServiceOwner = isServiceIdentityOwner(person.owner_id, caller);
   const isAdmin = caller.isAdmin;
   const seesFullAccess = isSelf || isServiceOwner || isAdmin;
   const settings = await getSettings(db);
