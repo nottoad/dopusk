@@ -152,6 +152,8 @@ export const REJECTION_REASONS = [
   "service_identity",
   "credential_inactive",
   "service_credential_exists",
+  "yandex_mdb_iam_subject_missing",
+  "yandex_mdb_iam_subject_conflict",
 ] as const;
 
 export type RejectionReason = (typeof REJECTION_REASONS)[number];

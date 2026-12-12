@@ -196,6 +196,8 @@ Owners and admins can revoke or lower access directly. An owner who revokes or l
 
 For a GitLab top-level group, `/level` returns `409 last_group_owner` when the requested level would remove its only owner in the latest snapshot. `/revoke` and `/extend` return the same conflict for that owner. The check runs before creating a request, audit event, notification, or task; a missing group or holder membership in the snapshot leaves the operation to the worker.
 
+For a `yandex_mdb` system without `federationId`, `POST /api/grants/:id/extend` and `POST /api/bundle-grants/:id/extend` return `409 yandex_mdb_iam_subject_missing` or `yandex_mdb_iam_subject_conflict` before creating a request, audit event, notification, or task when the holder lacks a usable IAM subject ID or the linked account is named differently.
+
 The level must be allowed by the catalog and differ from the current level (`level_not_allowed`, `level_unchanged`). The existing justification rule applies. A grant can have one open extension, level change, or peer revocation at a time. A conflicting request returns `extension_pending`, `level_change_pending`, or `already_requested` with the pending item ID. A level change keeps the grant's current level until the connector confirms the update. The history's `provisioned` step includes `previousLevel?` and `level` for a completed level change.
 
 ## Recertification

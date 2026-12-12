@@ -81,6 +81,7 @@ export function createBundleHandlers(
       clock: deps.clock,
       correlationId: getAuditCorrelationId(),
       secretValues: deps.secretValues,
+      identitySystemCode: deps.config.auth.identitySystem,
       outbox,
       notify: (trx, event) => notifier.notify(trx, event),
     };

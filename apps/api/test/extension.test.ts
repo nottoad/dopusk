@@ -61,8 +61,36 @@ systems:
     connection:
       baseUrl: https://idp.example.com
       realm: main
+      personAttributes:
+        yandexIamSubjectId: iamSubjectId
+        federationNameId: yandexFederationNameId
     secrets:
       clientSecret: KC_EXTENSION_TEST_SECRET
+    reconcileCeiling: enforce
+  - code: pg-mdb
+    name: Yandex MDB PG
+    type: postgres
+    connection:
+      roles: [app_ro]
+      auth:
+        provider: yandex_mdb
+        clusterId: c9q1234567890abcdef0
+    secrets:
+      urlEnv: PG_MDB_URL
+      yandexSaKeyJsonEnv: PG_MDB_SA_KEY_JSON
+    reconcileCeiling: enforce
+  - code: pg-mdb-fed
+    name: Yandex MDB Fed PG
+    type: postgres
+    connection:
+      roles: [app_ro]
+      auth:
+        provider: yandex_mdb
+        clusterId: c9q1234567890abcdef1
+        federationId: dpgfedcba09876543210
+    secrets:
+      urlEnv: PG_MDB_FED_URL
+      yandexSaKeyJsonEnv: PG_MDB_FED_SA_KEY_JSON
     reconcileCeiling: enforce
 lifecycle:
   expiryEvery: 5m
@@ -357,6 +385,245 @@ describe("Extension HTTP API (/api/grants/:id/extend, decision on an extension i
     queueAvailable = true;
     expect(
       (await call("POST", `/api/grants/${subgroup.id}/extend`, "holder", extendBody(30))).status,
+    ).toBe(201);
+  });
+
+  it("refuses extending yandex_mdb grants without a matching IAM subject ID before writing anything", async () => {
+    const [kcSystem, mdbSystem, fedSystem] = await Promise.all([
+      db
+        .selectFrom("target_system")
+        .select("id")
+        .where("code", "=", "keycloak")
+        .executeTakeFirstOrThrow(),
+      db
+        .selectFrom("target_system")
+        .select("id")
+        .where("code", "=", "pg-mdb")
+        .executeTakeFirstOrThrow(),
+      db
+        .selectFrom("target_system")
+        .select("id")
+        .where("code", "=", "pg-mdb-fed")
+        .executeTakeFirstOrThrow(),
+    ]);
+    const holderId = String(actors.holder?.personId ?? 0);
+    const otherId = String(actors.other?.personId ?? 0);
+
+    await db
+      .insertInto("external_account")
+      .values([
+        { system_id: kcSystem.id, external_id: "kc-holder", person_id: holderId },
+        { system_id: kcSystem.id, external_id: "kc-other", person_id: otherId },
+        { system_id: mdbSystem.id, external_id: "old.holder", person_id: holderId },
+        { system_id: fedSystem.id, external_id: "fed-other", person_id: otherId },
+      ])
+      .execute();
+    await db
+      .insertInto("external_object")
+      .values([
+        {
+          system_id: kcSystem.id,
+          kind: "account",
+          external_id: "kc-holder",
+          attrs: JSON.stringify({ enabled: true }),
+        },
+        {
+          system_id: kcSystem.id,
+          kind: "account",
+          external_id: "kc-other",
+          attrs: JSON.stringify({ enabled: true }),
+        },
+      ])
+      .execute();
+
+    const [mdbEnt, fedEnt] = await Promise.all([
+      db
+        .insertInto("entitlement")
+        .values({
+          system_id: mdbSystem.id,
+          code: "app_ro",
+          name: "App RO",
+          external_ref: JSON.stringify({ object: "app_ro" }),
+          term_policy: "fixed",
+          default_term_days: 30,
+          max_term_days: 90,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow(),
+      db
+        .insertInto("entitlement")
+        .values({
+          system_id: fedSystem.id,
+          code: "app_ro",
+          name: "Fed App RO",
+          external_ref: JSON.stringify({ object: "app_ro" }),
+          term_policy: "fixed",
+          default_term_days: 30,
+          max_term_days: 90,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow(),
+    ]);
+
+    const [mdbGrant, fedGrant] = await Promise.all([
+      db
+        .insertInto("access_grant")
+        .values({
+          entitlement_id: mdbEnt.id,
+          person_id: holderId,
+          origin: "import",
+          status: "active",
+          valid_from: clock.now(),
+          expires_at: plusDays(7),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow(),
+      db
+        .insertInto("access_grant")
+        .values({
+          entitlement_id: fedEnt.id,
+          person_id: otherId,
+          origin: "import",
+          status: "active",
+          valid_from: clock.now(),
+          expires_at: plusDays(7),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow(),
+    ]);
+
+    const bundle = await db
+      .insertInto("access_bundle")
+      .values({ code: "ymdb-bundle", name: "Yandex Bundle" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("access_bundle_item")
+      .values({ bundle_id: bundle.id, entitlement_id: mdbEnt.id })
+      .execute();
+    const bundleRequest = await db
+      .insertInto("request")
+      .values({
+        kind: "access",
+        author_id: holderId,
+        beneficiary_id: holderId,
+        bundle_id: bundle.id,
+        justification: "Seed bundle grant",
+        status: "completed",
+        created_at: clock.now(),
+        closed_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const bundleGrant = await db
+      .insertInto("bundle_grant")
+      .values({
+        bundle_id: bundle.id,
+        person_id: holderId,
+        request_id: bundleRequest.id,
+        status: "active",
+        valid_from: clock.now(),
+        expires_at: plusDays(7),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("access_grant_source")
+      .values({
+        grant_id: mdbGrant.id,
+        bundle_grant_id: bundleGrant.id,
+        expires_at: plusDays(7),
+      })
+      .execute();
+
+    const counts = async () => ({
+      request: (await db.selectFrom("request").select("id").execute()).length,
+      item: (await db.selectFrom("request_item").select("id").execute()).length,
+      audit: (await db.selectFrom("audit_event").select("id").execute()).length,
+      notification: (await db.selectFrom("notification").select("id").execute()).length,
+      task: (await db.selectFrom("outbox_task").select("id").execute()).length,
+      jobs: (
+        await sql<{ count: string }>`SELECT count(*)::text AS count FROM pgboss.job`.execute(
+          testDb.ownerDb,
+        )
+      ).rows[0]?.count,
+    });
+
+    // Missing IAM subject ID in attribute mode refuses bundle extension before writing anything.
+    const beforeBundle = await counts();
+    const deniedBundle = await call(
+      "POST",
+      `/api/bundle-grants/${bundleGrant.id}/extend`,
+      "holder",
+      extendBody(30),
+    );
+    expect(deniedBundle.status).toBe(409);
+    expect(errorEnvelopeSchema.parse(deniedBundle.body).details).toMatchObject({
+      reason: "yandex_mdb_iam_subject_missing",
+    });
+    expect(await counts()).toEqual(beforeBundle);
+
+    // Release bundle hold so direct grant extension is reachable.
+    await db
+      .updateTable("access_grant_source")
+      .set({ released_at: clock.now(), release_reason: "manual" })
+      .where("bundle_grant_id", "=", bundleGrant.id)
+      .execute();
+    await db
+      .insertInto("access_grant_source")
+      .values({ grant_id: mdbGrant.id, expires_at: plusDays(7) })
+      .execute();
+
+    queueAvailable = false;
+    const checksBefore = queueChecks;
+    const beforeMissing = await counts();
+    const deniedMissing = await call(
+      "POST",
+      `/api/grants/${mdbGrant.id}/extend`,
+      "holder",
+      extendBody(30),
+    );
+    expect(deniedMissing.status).toBe(409);
+    expect(errorEnvelopeSchema.parse(deniedMissing.body).details).toMatchObject({
+      reason: "yandex_mdb_iam_subject_missing",
+    });
+    expect(queueChecks).toBe(checksBefore);
+    expect(await counts()).toEqual(beforeMissing);
+
+    // Account stored under old login conflicts once IAM subject ID is set.
+    await db
+      .updateTable("external_object")
+      .set({ attrs: JSON.stringify({ enabled: true, yandexIamSubjectId: "Aj3ValidSubject1" }) })
+      .where("system_id", "=", kcSystem.id)
+      .where("external_id", "=", "kc-holder")
+      .execute();
+    const beforeConflict = await counts();
+    const deniedConflict = await call(
+      "POST",
+      `/api/grants/${mdbGrant.id}/extend`,
+      "holder",
+      extendBody(30),
+    );
+    expect(deniedConflict.status).toBe(409);
+    expect(errorEnvelopeSchema.parse(deniedConflict.body).details).toMatchObject({
+      reason: "yandex_mdb_iam_subject_conflict",
+    });
+    expect(queueChecks).toBe(checksBefore);
+    expect(await counts()).toEqual(beforeConflict);
+
+    // Matching IAM subject ID and federation mode succeed.
+    queueAvailable = true;
+    await db
+      .updateTable("external_account")
+      .set({ external_id: "Aj3ValidSubject1" })
+      .where("system_id", "=", mdbSystem.id)
+      .where("person_id", "=", holderId)
+      .execute();
+    expect(
+      (await call("POST", `/api/grants/${mdbGrant.id}/extend`, "holder", extendBody(30))).status,
+    ).toBe(201);
+    expect(
+      (await call("POST", `/api/grants/${fedGrant.id}/extend`, "other", extendBody(30))).status,
     ).toBe(201);
   });
 
