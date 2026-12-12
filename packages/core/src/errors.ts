@@ -98,6 +98,7 @@ export const REJECTION_REASONS = [
   "bundle_has_history",
   "bundle_level_conflict",
   "bundle_not_requestable",
+  "bundle_request_item",
   "entitlement_in_bundle",
   "level_unchanged",
   "not_retryable",

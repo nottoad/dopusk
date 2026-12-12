@@ -85,19 +85,29 @@ import {
   adminBundleSchema,
   adminBundlesQuerySchema,
   adminBundlesResponseSchema,
+  type BundleGrant,
   type BundleGrantSummary,
+  type BundleGrantsMineQuery,
+  type BundleGrantsMineResponse,
+  bundleGrantSchema,
   bundleGrantSummarySchema,
+  bundleGrantsMineQuerySchema,
+  bundleGrantsMineResponseSchema,
   bundleParamsSchema,
   type CatalogBundleDetail,
   type CatalogBundlesQuery,
   type CatalogBundlesResponse,
   type CreateBundleBody,
+  type CreateBundleRequestBody,
   catalogBundleDetailSchema,
   catalogBundlesQuerySchema,
   catalogBundlesResponseSchema,
   createBundleBodySchema,
+  createBundleRequestBodySchema,
   type DeleteBundleResponse,
   deleteBundleResponseSchema,
+  type ExtendBundleGrantBody,
+  extendBundleGrantBodySchema,
   type RetireBundleResponse,
   type RevokeBundleGrantBody,
   retireBundleResponseSchema,
@@ -599,6 +609,10 @@ export interface ContractHandlers {
   "systems.sshCa": RouteHandler<HandlerBaseContext & { params: { code: string } }, SshCaResponse>;
 
   "requests.create": RouteHandler<HandlerBaseContext & { body: CreateRequestBody }, RequestDetail>;
+  "bundleRequests.create": RouteHandler<
+    HandlerBaseContext & { body: CreateBundleRequestBody },
+    RequestDetail
+  >;
   "requests.list": RouteHandler<
     HandlerBaseContext & { query: RequestsListQuery },
     RequestsListResponse
@@ -668,6 +682,15 @@ export interface ContractHandlers {
   >;
   "grants.retry": RouteHandler<HandlerBaseContext & { params: { id: number } }, TaskAccepted>;
   "grants.close": RouteHandler<HandlerBaseContext & { params: { id: number } }, TaskAccepted>;
+  "bundleGrants.mine": RouteHandler<
+    HandlerBaseContext & { query: BundleGrantsMineQuery },
+    BundleGrantsMineResponse
+  >;
+  "bundleGrants.get": RouteHandler<HandlerBaseContext & { params: { id: number } }, BundleGrant>;
+  "bundleGrants.extend": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: ExtendBundleGrantBody },
+    RequestDetail
+  >;
   "bundleGrants.revoke": RouteHandler<
     HandlerBaseContext & { params: { id: number }; body: RevokeBundleGrantBody },
     BundleGrantSummary
@@ -1396,6 +1419,15 @@ function registerRoutes(
         response: withErrors(201, requestDetailSchema),
       },
     )
+    .post(
+      "/bundle-requests",
+      async ({ request, headers, body, status }) =>
+        status(201, await getHandler("bundleRequests.create")({ request, headers, body })),
+      {
+        body: createBundleRequestBodySchema,
+        response: withErrors(201, requestDetailSchema),
+      },
+    )
     .get(
       "/requests",
       ({ request, headers, query }) => getHandler("requests.list")({ request, headers, query }),
@@ -1542,6 +1574,30 @@ function registerRoutes(
         params: grantIdParamsSchema,
         body: revokeGrantBodySchema,
         response: withErrors(200, revokeGrantResponseSchema),
+      },
+    )
+    .get(
+      "/bundle-grants/mine",
+      ({ request, headers, query }) => getHandler("bundleGrants.mine")({ request, headers, query }),
+      {
+        query: bundleGrantsMineQuerySchema,
+        response: withErrors(200, bundleGrantsMineResponseSchema),
+      },
+    )
+    .get(
+      "/bundle-grants/:id",
+      ({ request, headers, params }) =>
+        getHandler("bundleGrants.get")({ request, headers, params }),
+      { params: bundleParamsSchema, response: withErrors(200, bundleGrantSchema) },
+    )
+    .post(
+      "/bundle-grants/:id/extend",
+      async ({ request, headers, params, body, status }) =>
+        status(201, await getHandler("bundleGrants.extend")({ request, headers, params, body })),
+      {
+        params: bundleParamsSchema,
+        body: extendBundleGrantBodySchema,
+        response: withErrors(201, requestDetailSchema),
       },
     )
     .post(

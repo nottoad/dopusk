@@ -186,6 +186,7 @@ Source: `request_item.cancel_reason` (exposed on `GET /api/requests/:id` `timeli
 | `term_passed` | requested expiry date has passed | Send a request with a new expiry date | Request progress, approver reply, audit |
 | `already_granted` | access already granted | — | Request progress, cart, approver reply, audit |
 | `grant_revoked` | access already revoked | Request access again | Request progress (grant revoked before sync or extension), audit, requester notification (extension) |
+| `bundle_closed` | access package request closed | — | Request progress (the other items of an access package request after one is rejected or its access retired), audit |
 
 ### 4.2. Access Retirement
 
@@ -448,6 +449,7 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `bundle_has_history` | Cannot delete: the access package has requests or grants. Retire it instead. | Access packages admin (delete) |
 | `bundle_level_conflict` | The level is below the level of a parent group in the same package. | Access packages admin (item level) |
 | `bundle_not_requestable` | This access package cannot be requested | Request step 3 (access package) |
+| `bundle_request_item` | An access package request is cancelled as a whole | Request progress (cancel item) |
 | `entitlement_in_bundle` | Cannot delete: the access is part of an access package. Remove it from the package first. | Catalog admin (delete) |
 | `not_retryable` | Only access that failed to be granted or revoked can be retried | Request progress (retry) |
 | `not_failed` | Only access that failed to be granted can be closed | Request progress (close item) |

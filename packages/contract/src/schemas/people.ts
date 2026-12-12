@@ -31,6 +31,8 @@ import {
   systemSummaryRefSchema,
   userRoleSchema,
 } from "../common";
+import { bundleGrantSchema } from "./bundles";
+import { grantSourceSchema } from "./grants";
 import {
   createRequestItemInputSchema,
   offboardingAccountResultShape,
@@ -153,6 +155,8 @@ const personGrantSchema = z.object({
   validFrom: isoDatetimeSchema,
   expiresAt: isoDatetimeSchema.optional(),
   approvedBy: z.array(personSummarySchema),
+  sources: z.array(grantSourceSchema),
+  bundleManaged: z.boolean(),
 });
 export type PersonGrant = z.infer<typeof personGrantSchema>;
 
@@ -318,6 +322,7 @@ export const personCardSchema = z.object({
   ownedSystems: z.array(systemSummaryRefSchema).optional(),
   accessVisible: z.boolean(),
   grants: z.array(personGrantSchema),
+  bundleGrants: z.array(bundleGrantSchema),
   historyVisible: z.boolean(),
   history: z.array(personHistoryEntrySchema),
   authUser: z

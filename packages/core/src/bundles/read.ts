@@ -1,14 +1,19 @@
+import { systemClock } from "@dopusk/config";
 import type {
   AdminBundle,
   AdminBundlesQuery,
   AdminBundlesResponse,
   AdminSettings,
   BundleComponent,
+  BundleGrant,
+  BundleGrantsMineQuery,
+  BundleGrantsMineResponse,
   CatalogBundle,
   CatalogBundleDetail,
   CatalogBundlesQuery,
   CatalogBundlesResponse,
 } from "@dopusk/contract";
+import { grantStatusSchema } from "@dopusk/contract";
 import type { DB, DopuskDatabase } from "@dopusk/db";
 import { type RawBuilder, type Selectable, sql, type Transaction } from "kysely";
 import type { Actor } from "../actor";
@@ -16,9 +21,13 @@ import { requireAdmin, requireAuth } from "../auth";
 import { seesOthersAccess } from "../catalog/coverage";
 import { ownersByEntitlement } from "../catalog/owners";
 import { toTerm } from "../catalog/service";
+import type { Clock } from "../clock";
 import { AppError } from "../errors";
 import { canReadRequest } from "../requests/read";
 import { getSettings } from "../settings";
+import { inExtensionWindow } from "./extend";
+import { toSummary } from "./grants";
+import { bundleGrantState, componentState } from "./state";
 import { bundleTerm, isBundleRequestable } from "./term";
 
 type BundleDb = DopuskDatabase | Transaction<DB>;
@@ -430,4 +439,206 @@ export async function getCatalogBundle(
     throw bundleNotFound();
   }
   return { ...item, ...(row.details !== null ? { details: row.details } : {}) };
+}
+
+type BundleGrantRow = Selectable<DB["bundle_grant"]>;
+
+// Package grants as their holder, an admin or a viewer who sees others' access reads them. A viewer
+// who is neither holder nor admin sees only the components whose access they may see.
+async function toBundleGrants(
+  db: BundleDb,
+  caller: Caller,
+  rows: readonly BundleGrantRow[],
+  settings: AdminSettings,
+  now: Date,
+): Promise<BundleGrant[]> {
+  if (rows.length === 0) {
+    return [];
+  }
+  const ids = rows.map((row) => row.id);
+  const [bundles, sources] = await Promise.all([
+    db
+      .selectFrom("access_bundle")
+      .select(["id", "code", "name", "retired_at"])
+      .where("id", "in", [...new Set(rows.map((row) => row.bundle_id))])
+      .execute(),
+    db
+      .selectFrom("access_grant_source")
+      .innerJoin("access_grant", "access_grant.id", "access_grant_source.grant_id")
+      .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
+      .innerJoin("target_system", "target_system.id", "entitlement.system_id")
+      .select([
+        "access_grant_source.id as source_id",
+        "access_grant_source.bundle_grant_id",
+        "access_grant_source.released_at",
+        "access_grant_source.level",
+        "access_grant.id as grant_id",
+        "access_grant.status as grant_status",
+        "entitlement.id as entitlement_id",
+        "entitlement.code",
+        "entitlement.name",
+        "entitlement.system_id",
+        "target_system.code as system_code",
+        "target_system.name as system_name",
+        "target_system.mark as system_mark",
+        "target_system.icon_at as system_icon_at",
+      ])
+      .where("access_grant_source.bundle_grant_id", "in", ids)
+      .orderBy("entitlement.id")
+      .orderBy("access_grant_source.id")
+      .execute(),
+  ]);
+  const liveGrantIds = [
+    ...new Set(sources.filter((row) => row.released_at === null).map((row) => row.grant_id)),
+  ];
+  const [openChanges, owners] = await Promise.all([
+    liveGrantIds.length === 0
+      ? []
+      : db
+          .selectFrom("request_item")
+          .innerJoin("request", "request.id", "request_item.request_id")
+          .select(["request_item.grant_id", "request_item.kind", "request.id as request_id"])
+          .select("request.bundle_id")
+          .where("request_item.grant_id", "in", liveGrantIds)
+          .where("request_item.status", "in", ["pending", "approved"])
+          .execute(),
+    rows.every((row) => row.person_id === String(caller.personId)) || caller.isAdmin
+      ? undefined
+      : ownersByEntitlement(
+          db,
+          sources.map((row) => ({ id: row.entitlement_id, system_id: row.system_id })),
+        ),
+  ]);
+  const bundleById = new Map(bundles.map((bundle) => [bundle.id, bundle]));
+
+  return rows.flatMap((row) => {
+    const bundle = bundleById.get(row.bundle_id);
+    if (!bundle) {
+      return [];
+    }
+    const holder = row.person_id === String(caller.personId);
+    // One component per access item: the live hold, or else the latest released one.
+    const byEntitlement = new Map<string, (typeof sources)[number]>();
+    for (const source of sources) {
+      if (source.bundle_grant_id !== row.id) continue;
+      const known = byEntitlement.get(source.entitlement_id);
+      if (!known || known.released_at !== null) {
+        byEntitlement.set(source.entitlement_id, source);
+      }
+    }
+    const all = [...byEntitlement.values()];
+    const live = all.filter((source) => source.released_at === null);
+    const visible =
+      holder || caller.isAdmin
+        ? all
+        : all.filter((source) =>
+            seesOthersAccess(settings, caller, owners?.get(source.entitlement_id) ?? []),
+          );
+    const components = visible.map((source) => ({
+      entitlement: {
+        id: Number(source.entitlement_id),
+        code: source.code,
+        name: source.name,
+        system: {
+          code: source.system_code,
+          name: source.system_name,
+          mark: source.system_mark,
+          ...(source.system_icon_at !== null
+            ? { iconAt: source.system_icon_at.toISOString() }
+            : {}),
+        },
+      },
+      grantId: Number(source.grant_id),
+      grantStatus: grantStatusSchema.parse(source.grant_status),
+      ...(source.level !== null ? { level: source.level } : {}),
+      state: componentState({ released: source.released_at !== null }, source.grant_status),
+    }));
+    const liveIds = new Set(live.map((source) => source.grant_id));
+    const changes = openChanges.filter(
+      (change) => change.grant_id !== null && liveIds.has(change.grant_id),
+    );
+    const extension = changes.find(
+      (change) => change.kind === "extension" && change.bundle_id === row.bundle_id,
+    );
+    return [
+      {
+        ...toSummary(row, bundle),
+        state: bundleGrantState(
+          row.status,
+          all.map((source) =>
+            componentState({ released: source.released_at !== null }, source.grant_status),
+          ),
+        ),
+        components,
+        canExtend:
+          holder &&
+          bundle.retired_at === null &&
+          live.length > 0 &&
+          changes.length === 0 &&
+          inExtensionWindow(row, now, settings.extensionWindowDays),
+        ...(holder && extension !== undefined
+          ? { pendingExtensionRequestId: Number(extension.request_id) }
+          : {}),
+      },
+    ];
+  });
+}
+
+export async function loadBundleGrants(
+  db: BundleDb,
+  caller: Caller,
+  rows: readonly BundleGrantRow[],
+  now: Date,
+): Promise<BundleGrant[]> {
+  return toBundleGrants(db, caller, rows, await getSettings(db), now);
+}
+
+export async function listMyBundleGrants(
+  db: DopuskDatabase,
+  actor: Actor | null,
+  query: BundleGrantsMineQuery,
+  options: { clock?: Clock } = {},
+): Promise<BundleGrantsMineResponse> {
+  const caller = callerOf(actor);
+  if (caller.personId === null) {
+    return { items: [] };
+  }
+  let builder = db
+    .selectFrom("bundle_grant")
+    .selectAll()
+    .where("person_id", "=", String(caller.personId));
+  if (query.history !== true) {
+    builder = builder.where("status", "=", "active");
+  }
+  const rows = await builder.orderBy("valid_from", "desc").orderBy("id", "desc").execute();
+  const now = (options.clock ?? systemClock).now();
+  return { items: await loadBundleGrants(db, caller, rows, now) };
+}
+
+export async function getBundleGrant(
+  db: DopuskDatabase,
+  actor: Actor | null,
+  id: number,
+  options: { clock?: Clock } = {},
+): Promise<BundleGrant> {
+  const caller = callerOf(actor);
+  const row = Number.isSafeInteger(id)
+    ? await db
+        .selectFrom("bundle_grant")
+        .selectAll()
+        .where("id", "=", String(id))
+        .executeTakeFirst()
+    : undefined;
+  if (!row) {
+    throw new AppError("not_found", "Access package grant not found");
+  }
+  const now = (options.clock ?? systemClock).now();
+  const [grant] = await loadBundleGrants(db, caller, [row], now);
+  const holder = row.person_id === String(caller.personId);
+  if (!grant || (!holder && !caller.isAdmin && grant.components.length === 0)) {
+    throw new AppError("forbidden", "Access is hidden by the access visibility setting", {
+      reason: "visibility",
+    });
+  }
+  return grant;
 }

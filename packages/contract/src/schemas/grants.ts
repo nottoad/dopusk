@@ -25,6 +25,15 @@ export const grantsMineQuerySchema = createListQuerySchema({
 });
 export type GrantsMineQuery = z.infer<typeof grantsMineQuerySchema>;
 
+export const grantSourceSchema = z.object({
+  kind: z.enum(["direct", "bundle"]),
+  bundleGrantId: positiveIdSchema.optional(),
+  bundle: z.object({ id: positiveIdSchema, name: z.string() }).optional(),
+  level: accessLevelSchema.optional(),
+  expiresAt: isoDatetimeSchema.optional(),
+});
+export type GrantSource = z.infer<typeof grantSourceSchema>;
+
 const myGrantSchema = z.object({
   id: positiveIdSchema,
   entitlement: z.object({
@@ -47,6 +56,8 @@ const myGrantSchema = z.object({
   revokeReason: revokeReasonSchema.optional(),
   lastRevokeError: connectorErrorReasonSchema.optional(),
   revokedAt: isoDatetimeSchema.optional(),
+  sources: z.array(grantSourceSchema),
+  bundleManaged: z.boolean(),
   pendingExtensionItemId: positiveIdSchema.optional(),
   pendingExtensionRequestId: positiveIdSchema.optional(),
   canExtend: z.boolean(),

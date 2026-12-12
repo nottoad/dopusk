@@ -20,6 +20,7 @@ export const reason = {
   "reason.cancel.already_granted": "access already granted",
   "reason.cancel.grant_revoked": "access already revoked",
   "reason.cancel.grant_revoked.action": "Request access again",
+  "reason.cancel.bundle_closed": "access package request closed",
 
   "reason.retire.retired": "access retired",
   "reason.retire.retired.full":
@@ -309,6 +310,7 @@ export const reason = {
   "reason.auth.bundle_level_conflict":
     "The level is below the level of a parent group in the same package.",
   "reason.auth.bundle_not_requestable": "This access package cannot be requested",
+  "reason.auth.bundle_request_item": "An access package request is cancelled as a whole",
   "reason.auth.entitlement_in_bundle":
     "Cannot delete: the access is part of an access package. Remove it from the package first.",
   "reason.auth.not_retryable": "Only access that failed to be granted or revoked can be retried",

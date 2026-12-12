@@ -113,6 +113,7 @@ export const AUDIT_ACTION_KEYS: Readonly<Record<AuditAction, TranslationKey>> = 
   [AUDIT_ACTION.BUNDLE_DELETED]: "audit.action.bundleDeleted",
   [AUDIT_ACTION.BUNDLE_GRANT_GRANTED]: "audit.action.bundleGrantGranted",
   [AUDIT_ACTION.BUNDLE_GRANT_REVOKED]: "audit.action.bundleGrantRevoked",
+  [AUDIT_ACTION.BUNDLE_GRANT_EXTENDED]: "audit.action.bundleGrantExtended",
   [AUDIT_ACTION.PANEL_SYSTEM_CREATED]: "audit.action.panelSystemCreated",
   [AUDIT_ACTION.PANEL_SYSTEM_CHANGED]: "audit.action.panelSystemChanged",
   [AUDIT_ACTION.PANEL_SYSTEM_ENABLED]: "audit.action.panelSystemEnabled",

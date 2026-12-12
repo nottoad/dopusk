@@ -170,6 +170,7 @@ export const audit = {
   "audit.action.bundleDeleted": "Access package deleted",
   "audit.action.bundleGrantGranted": "Access package granted",
   "audit.action.bundleGrantRevoked": "Access package revoked",
+  "audit.action.bundleGrantExtended": "Access package extended",
   "audit.action.panelSystemCreated": "System connected from the panel",
   "audit.action.panelSystemChanged": "Panel system changed",
   "audit.action.panelSystemEnabled": "Panel system enabled",

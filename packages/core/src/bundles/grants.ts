@@ -44,7 +44,7 @@ export interface ActivatedComponent {
 
 const MAX_EXTENSION_BUSY_ATTEMPTS = 3;
 
-function toSummary(
+export function toSummary(
   row: BundleGrantRow,
   bundle: { id: string; code: string; name: string },
 ): BundleGrantSummary {

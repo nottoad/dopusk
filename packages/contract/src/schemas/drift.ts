@@ -19,6 +19,7 @@ import {
   systemSummaryRefSchema,
 } from "../common";
 import { managedBySchema } from "./catalog";
+import { grantBundleHolderSchema } from "./grants";
 
 export const driftListQuerySchema = createListQuerySchema({
   filters: {
@@ -65,6 +66,7 @@ const driftItemSchema = z.object({
     .optional(),
   person: personSummarySchema.optional(),
   grantId: positiveIdSchema.optional(),
+  heldBy: z.array(grantBundleHolderSchema).optional(),
   actualLevel: accessLevelSchema.optional(),
   level: z
     .object({

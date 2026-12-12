@@ -6,13 +6,18 @@ import {
   type BundleCatalogOptions,
   type Clock,
   createBundle,
+  createBundleRequest,
   createOutbox,
   deleteBundle,
   getAdminBundle,
+  getBundleGrant,
   getCatalogBundle,
   listAdminBundles,
   listCatalogBundles,
+  listMyBundleGrants,
   type OutboxService,
+  type RequestOptions,
+  requestBundleExtension,
   restoreBundle,
   retireBundle,
   revokeBundleGrant,
@@ -41,7 +46,11 @@ export type BundleHandlerKeys =
   | "adminBundles.restore"
   | "adminBundles.retire"
   | "adminBundles.update"
+  | "bundleGrants.extend"
+  | "bundleGrants.get"
+  | "bundleGrants.mine"
   | "bundleGrants.revoke"
+  | "bundleRequests.create"
   | "catalogBundles.get"
   | "catalogBundles.list";
 
@@ -64,6 +73,17 @@ export function createBundleHandlers(
       await ensureBossReady();
       return rawOutbox.enqueue(trx, task);
     },
+  };
+  const requestOptions = async (): Promise<RequestOptions> => {
+    await ensureBossReady();
+    return {
+      config: deps.config,
+      clock: deps.clock,
+      correlationId: getAuditCorrelationId(),
+      secretValues: deps.secretValues,
+      outbox,
+      notify: (trx, event) => notifier.notify(trx, event),
+    };
   };
   const catalogOptions = (): BundleCatalogOptions => ({
     clock: deps.clock,
@@ -109,6 +129,29 @@ export function createBundleHandlers(
       ),
     "adminBundles.delete": async ({ request, params }) =>
       deleteBundle(deps.db, await deps.resolveRequestActor(request), params.id, catalogOptions()),
+    "bundleRequests.create": async ({ request, body }) =>
+      createBundleRequest(
+        deps.db,
+        await deps.resolveRequestActor(request),
+        body,
+        await requestOptions(),
+      ),
+    "bundleGrants.mine": async ({ request, query }) =>
+      listMyBundleGrants(deps.db, await deps.resolveRequestActor(request), query, {
+        clock: deps.clock,
+      }),
+    "bundleGrants.get": async ({ request, params }) =>
+      getBundleGrant(deps.db, await deps.resolveRequestActor(request), params.id, {
+        clock: deps.clock,
+      }),
+    "bundleGrants.extend": async ({ request, params, body }) =>
+      requestBundleExtension(
+        deps.db,
+        await deps.resolveRequestActor(request),
+        params.id,
+        body,
+        await requestOptions(),
+      ),
     "bundleGrants.revoke": async ({ request, params, body }) =>
       revokeBundleGrant(deps.db, await deps.resolveRequestActor(request), params.id, body, {
         clock: deps.clock,

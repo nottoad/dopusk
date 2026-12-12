@@ -2,6 +2,7 @@ import { type HttpHandler, HttpResponse, http } from "msw";
 import type {
   AdminBundle,
   BundleComponent,
+  BundleGrant,
   CatalogBundle,
   CurrentApprovers,
   HierarchyResponse,
@@ -91,6 +92,7 @@ import {
   createUpdateAdminSettingsResponse,
   createUserSession,
   MOCK_APPLICATION_ID,
+  MOCK_EXPIRES_AT,
   MOCK_NOW,
 } from "./factories";
 
@@ -234,6 +236,31 @@ function mockAdminBundle(id = MOCK_BUNDLE_ID): AdminBundle {
     createdAt: MOCK_NOW,
     activeGrantsCount: 3,
     pendingRequestsCount: 1,
+  };
+}
+
+const MOCK_BUNDLE_REF = {
+  id: MOCK_BUNDLE_ID,
+  code: "developer-onboarding",
+  name: "Developer onboarding",
+};
+
+function mockBundleGrant(id = 40): BundleGrant {
+  return {
+    id,
+    bundle: MOCK_BUNDLE_REF,
+    personId: 1,
+    status: "active",
+    validFrom: MOCK_NOW,
+    expiresAt: MOCK_EXPIRES_AT,
+    state: "active",
+    components: mockBundleComponents().map((component, index) => ({
+      ...component,
+      grantId: 101 + index,
+      grantStatus: "active" as const,
+      state: "applied" as const,
+    })),
+    canExtend: true,
   };
 }
 
@@ -980,6 +1007,19 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       return HttpResponse.json(createRequestDetail({ justification }), { status: 201 });
     }),
 
+    "bundleRequests.create": http.post(url("bundleRequests.create"), async ({ request }) => {
+      const err = maybeScenarioError("bundleRequests.create");
+      if (err) return err;
+      const body = await readJsonRecord(request);
+      return HttpResponse.json(
+        createRequestDetail({
+          bundle: MOCK_BUNDLE_REF,
+          ...(typeof body.justification === "string" ? { justification: body.justification } : {}),
+        }),
+        { status: 201 },
+      );
+    }),
+
     "requests.list": http.get(url("requests.list"), () => {
       const err = maybeScenarioError("requests.list");
       if (err) return err;
@@ -1310,6 +1350,31 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       const body = await readJsonRecord(request);
       const revokeReason = body.giveUp === true ? "given_up" : "manual";
       return HttpResponse.json(createRevokeGrantResponse({ id, revokeReason }));
+    }),
+
+    "bundleGrants.mine": http.get(url("bundleGrants.mine"), () => {
+      const err = maybeScenarioError("bundleGrants.mine");
+      if (err) return err;
+      return HttpResponse.json({ items: getScenario() === "empty" ? [] : [mockBundleGrant()] });
+    }),
+
+    "bundleGrants.get": http.get(url("bundleGrants.get"), ({ params }) => {
+      const err = maybeScenarioError("bundleGrants.get");
+      if (err) return err;
+      return HttpResponse.json(mockBundleGrant(parsePositiveParam(params.id, 40)));
+    }),
+
+    "bundleGrants.extend": http.post(url("bundleGrants.extend"), () => {
+      const err = maybeScenarioError("bundleGrants.extend");
+      if (err) return err;
+      return HttpResponse.json(
+        createRequestDetail({
+          id: 216,
+          bundle: MOCK_BUNDLE_REF,
+          items: [createRequestItemDetail({ kind: "extension", grantId: 101 })],
+        }),
+        { status: 201 },
+      );
     }),
 
     "bundleGrants.revoke": http.post(url("bundleGrants.revoke"), async ({ params, request }) => {

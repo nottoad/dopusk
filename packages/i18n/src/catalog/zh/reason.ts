@@ -17,6 +17,7 @@ export const reason = {
   "reason.cancel.already_granted": "权限已授予",
   "reason.cancel.grant_revoked": "权限已回收",
   "reason.cancel.grant_revoked.action": "重新申请权限",
+  "reason.cancel.bundle_closed": "访问包申请已关闭",
 
   "reason.retire.retired": "权限已停用",
   "reason.retire.retired.full": "申请项已撤回：“{resource}”已于 {date} 停用，无法再申请。",
@@ -275,6 +276,7 @@ export const reason = {
   "reason.auth.bundle_has_history": "无法删除：该访问包有关联的申请或授权。改为停用。",
   "reason.auth.bundle_level_conflict": "该级别低于同一访问包中上级群组的级别。",
   "reason.auth.bundle_not_requestable": "无法申请此访问包",
+  "reason.auth.bundle_request_item": "访问包申请只能整体取消",
   "reason.auth.entitlement_in_bundle": "无法删除：该权限属于某个访问包。请先将其从访问包中移除。",
   "reason.auth.not_retryable": "只有授予或回收失败的权限可以重试",
   "reason.auth.not_failed": "只有授予失败的权限可以关闭",
