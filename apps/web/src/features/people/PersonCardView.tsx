@@ -124,6 +124,22 @@ function useIsCompactViewport(): boolean {
   );
 }
 
+function getGrantBundleOriginLabels(
+  grant: PersonGrant,
+  t: ReturnType<typeof useI18n>["t"],
+): string[] {
+  const labels: string[] = [];
+  for (const source of grant.sources) {
+    if (source.kind === "bundle" && source.bundle) {
+      labels.push(t("people.bundles.originVia", { name: source.bundle.name }));
+    }
+  }
+  if (labels.length > 0 && grant.sources.some((source) => source.kind === "direct")) {
+    labels.push(t("people.bundles.originDirect"));
+  }
+  return labels;
+}
+
 export type PersonTab = "access" | "history" | "owns" | "accounts" | "sign-in" | "offboarding";
 
 export interface PersonCardViewProps {
@@ -336,7 +352,10 @@ function GrantsTable({
                   </span>
                 </div>
                 <span className="tbl-meta tbl-meta-low tbl-meta-med">
-                  {t(getGrantOriginLabelKey(grant.origin))}
+                  {[
+                    t(getGrantOriginLabelKey(grant.origin)),
+                    ...getGrantBundleOriginLabels(grant, t),
+                  ].join(" · ")}
                 </span>
               </div>
             </div>
@@ -394,17 +413,11 @@ function GrantsTable({
                   <ApprovedBy people={grant.approvedBy} viewer={viewer} />
                 </span>
               ) : null}
-              {grant.sources
-                .filter((source) => source.kind === "bundle" && source.bundle)
-                .map((source) => (
-                  <span key={source.bundleGrantId} className="sm mu">
-                    {t("people.bundles.originVia", { name: source.bundle?.name ?? "" })}
-                  </span>
-                ))}
-              {grant.sources.some((source) => source.kind === "direct") &&
-              grant.sources.some((source) => source.kind === "bundle") ? (
-                <span className="sm mu">{t("people.bundles.originDirect")}</span>
-              ) : null}
+              {getGrantBundleOriginLabels(grant, t).map((label) => (
+                <span key={label} className="sm mu">
+                  {label}
+                </span>
+              ))}
             </div>
           );
         },
