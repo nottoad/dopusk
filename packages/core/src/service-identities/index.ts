@@ -131,9 +131,24 @@ function toServiceIdentity(row: ServiceIdentityRow): ServiceIdentity {
   };
 }
 
+// `createdAt` is the database timestamp with its microseconds: a JS Date would cut it to
+// milliseconds, and a page boundary inside one millisecond would skip or repeat rows.
 interface ServiceIdentityCursor {
-  createdAt: Date;
+  createdAt: string;
   id: string;
+}
+
+const CURSOR_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
+
+function isCursorTimestamp(value: string): boolean {
+  if (!CURSOR_TIMESTAMP_RE.test(value)) {
+    return false;
+  }
+  const wholeMs = new Date(`${value.slice(0, 23)}Z`);
+  // The round trip rejects dates that Date would roll over, such as 30 February.
+  return (
+    !Number.isNaN(wholeMs.getTime()) && wholeMs.toISOString().slice(0, 19) === value.slice(0, 19)
+  );
 }
 
 function invalidCursor(): AppError {
@@ -144,7 +159,7 @@ function invalidCursor(): AppError {
 
 function encodeCursor(cursor: ServiceIdentityCursor): string {
   return Buffer.from(
-    JSON.stringify({ createdAt: cursor.createdAt.toISOString(), id: cursor.id }),
+    JSON.stringify({ createdAt: cursor.createdAt, id: cursor.id }),
     "utf8",
   ).toString("base64url");
 }
@@ -163,15 +178,12 @@ function decodeCursor(raw: string): ServiceIdentityCursor {
     !("id" in parsed) ||
     typeof parsed.createdAt !== "string" ||
     typeof parsed.id !== "string" ||
-    !ID_RE.test(parsed.id)
+    !ID_RE.test(parsed.id) ||
+    !isCursorTimestamp(parsed.createdAt)
   ) {
     throw invalidCursor();
   }
-  const createdAt = new Date(parsed.createdAt);
-  if (Number.isNaN(createdAt.getTime())) {
-    throw invalidCursor();
-  }
-  return { createdAt, id: parsed.id };
+  return { createdAt: parsed.createdAt, id: parsed.id };
 }
 
 export async function createServiceIdentity(
@@ -352,6 +364,9 @@ export async function listAdminServiceIdentities(
       "s.status",
       "s.purpose",
       "s.created_at",
+      sql<string>`to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`.as(
+        "created_at_us",
+      ),
       "s.disabled_at",
       "owner.id as owner_id",
       "owner.login as owner_login",
@@ -373,7 +388,7 @@ export async function listAdminServiceIdentities(
   }
   if (cursor) {
     builder = builder.where(
-      sql<boolean>`(s.created_at, s.id) < (${cursor.createdAt.toISOString()}::timestamptz, ${cursor.id}::bigint)`,
+      sql<boolean>`(s.created_at, s.id) < (${cursor.createdAt}::timestamptz, ${cursor.id}::bigint)`,
     );
   }
 
@@ -389,7 +404,8 @@ export async function listAdminServiceIdentities(
 
   return {
     items: page.map(toServiceIdentity),
-    nextCursor: hasMore && last ? encodeCursor({ createdAt: last.created_at, id: last.id }) : null,
+    nextCursor:
+      hasMore && last ? encodeCursor({ createdAt: last.created_at_us, id: last.id }) : null,
   };
 }
 
