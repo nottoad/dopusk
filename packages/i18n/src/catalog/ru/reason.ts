@@ -19,6 +19,7 @@ export const reason = {
   "reason.cancel.already_granted": "доступ уже выдан",
   "reason.cancel.grant_revoked": "доступ уже отозван",
   "reason.cancel.grant_revoked.action": "Запросите доступ заново",
+  "reason.cancel.bundle_closed": "заявка на\u00a0пакет закрыта",
 
   "reason.retire.retired": "доступ выведен из\u00a0оборота",
   "reason.retire.retired.full":
@@ -327,6 +328,7 @@ export const reason = {
   "reason.auth.bundle_level_conflict":
     "Уровень ниже уровня родительской группы в\u00a0этом пакете.",
   "reason.auth.bundle_not_requestable": "Этот пакет доступа нельзя запросить",
+  "reason.auth.bundle_request_item": "Заявку на\u00a0пакет отменяют целиком",
   "reason.auth.entitlement_in_bundle":
     "Удалить нельзя: доступ входит в\u00a0пакет доступа. Сначала уберите его из\u00a0пакета.",
   "reason.auth.not_retryable":

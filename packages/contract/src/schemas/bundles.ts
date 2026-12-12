@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   accessLevelSchema,
+  grantStatusSchema,
   isoDatetimeSchema,
   optionalQueryBoolean,
   optionalQueryPositiveId,
@@ -13,6 +14,13 @@ import {
 import { catalogTermSchema, descriptionInputSchema, detailsInputSchema } from "./catalog";
 
 export const bundleParamsSchema = z.object({ id: paramIdSchema });
+
+export const bundleRefSchema = z.object({
+  id: positiveIdSchema,
+  code: z.string().min(1),
+  name: z.string().min(1),
+});
+export type BundleRef = z.infer<typeof bundleRefSchema>;
 
 export const bundleComponentSchema = z.object({
   entitlement: z.object({
@@ -129,7 +137,7 @@ export type RevokeBundleGrantBody = z.infer<typeof revokeBundleGrantBodySchema>;
 
 export const bundleGrantSummarySchema = z.object({
   id: positiveIdSchema,
-  bundle: z.object({ id: positiveIdSchema, code: z.string().min(1), name: z.string().min(1) }),
+  bundle: bundleRefSchema,
   personId: positiveIdSchema,
   status: bundleGrantStatusSchema,
   validFrom: isoDatetimeSchema,
@@ -138,3 +146,59 @@ export const bundleGrantSummarySchema = z.object({
   revokeReason: revokeReasonSchema.optional(),
 });
 export type BundleGrantSummary = z.infer<typeof bundleGrantSummarySchema>;
+
+export const createBundleRequestBodySchema = z.object({
+  bundleId: positiveIdSchema,
+  beneficiaryId: positiveIdSchema.optional(),
+  justification: z.string().optional(),
+  requestedUntil: isoDatetimeSchema.optional(),
+  perpetual: z.boolean().optional(),
+});
+export type CreateBundleRequestBody = z.infer<typeof createBundleRequestBodySchema>;
+
+export const extendBundleGrantBodySchema = z.object({
+  requestedUntil: isoDatetimeSchema.optional(),
+  perpetual: z.boolean().optional(),
+  justification: z.string().optional(),
+});
+export type ExtendBundleGrantBody = z.infer<typeof extendBundleGrantBodySchema>;
+
+export const bundleComponentStateSchema = z.enum(["pending", "applied", "failed", "removed"]);
+export type BundleComponentState = z.infer<typeof bundleComponentStateSchema>;
+
+export const bundleGrantStateSchema = z.enum([
+  "revoked",
+  "failed",
+  "partial_failed",
+  "provisioning",
+  "active",
+]);
+export type BundleGrantState = z.infer<typeof bundleGrantStateSchema>;
+
+export const bundleGrantComponentSchema = z.object({
+  entitlement: z.object({
+    id: positiveIdSchema,
+    code: z.string().min(1),
+    name: z.string().min(1),
+    system: systemSummaryRefSchema,
+  }),
+  grantId: positiveIdSchema,
+  grantStatus: grantStatusSchema,
+  level: accessLevelSchema.optional(),
+  state: bundleComponentStateSchema,
+});
+export type BundleGrantComponent = z.infer<typeof bundleGrantComponentSchema>;
+
+export const bundleGrantSchema = bundleGrantSummarySchema.extend({
+  state: bundleGrantStateSchema,
+  components: z.array(bundleGrantComponentSchema),
+  canExtend: z.boolean(),
+  pendingExtensionRequestId: positiveIdSchema.optional(),
+});
+export type BundleGrant = z.infer<typeof bundleGrantSchema>;
+
+export const bundleGrantsMineQuerySchema = z.object({ history: optionalQueryBoolean });
+export type BundleGrantsMineQuery = z.infer<typeof bundleGrantsMineQuerySchema>;
+
+export const bundleGrantsMineResponseSchema = z.object({ items: z.array(bundleGrantSchema) });
+export type BundleGrantsMineResponse = z.infer<typeof bundleGrantsMineResponseSchema>;

@@ -8,6 +8,7 @@ export const WRITING_REASON_CODES = {
     "term_passed",
     "already_granted",
     "grant_revoked",
+    "bundle_closed",
   ],
   retire: ["retired"],
   hierarchy: [
@@ -235,6 +236,7 @@ export const WRITING_REASON_CODES = {
     "bundle_has_history",
     "bundle_level_conflict",
     "bundle_not_requestable",
+    "bundle_request_item",
     "entitlement_in_bundle",
     "level_unchanged",
     "not_retryable",

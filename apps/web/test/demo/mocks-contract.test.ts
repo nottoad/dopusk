@@ -16,6 +16,8 @@ import {
   approvalsListResponseSchema,
   auditListResponseSchema,
   authProvidersResponseSchema,
+  bundleGrantSchema,
+  bundleGrantsMineResponseSchema,
   catalogApplicationsResponseSchema,
   catalogBundleDetailSchema,
   catalogBundlesResponseSchema,
@@ -130,6 +132,8 @@ const GET_SCHEMAS: Record<GetRouteKey, z.ZodType | null> = {
   "approvals.list": approvalsListResponseSchema,
   "approvals.decided": approvalsDecidedResponseSchema,
   "grants.mine": grantsMineResponseSchema,
+  "bundleGrants.mine": bundleGrantsMineResponseSchema,
+  "bundleGrants.get": bundleGrantSchema,
   "governance.list": governanceListSchema,
   "vpn.grantDevices": vpnGrantDevicesResponseSchema,
   "vpn.personDevices": vpnDevicesResponseSchema,
@@ -207,6 +211,7 @@ async function routePaths(): Promise<Record<GetRouteKey, string>> {
   const userId = (await first("/api/admin/users", adminUsersListResponseSchema)).id;
   const systemCode = (await first("/api/admin/systems", adminSystemsListResponseSchema)).code;
   const bundleId = (await first("/api/catalog/bundles", catalogBundlesResponseSchema)).id;
+  const bundleGrantId = (await first("/api/bundle-grants/mine", bundleGrantsMineResponseSchema)).id;
   // Only an administrator may list the directory; the detail route refuses the others first.
   const directory = await call("/api/admin/applications");
   const applicationId =
@@ -226,6 +231,7 @@ async function routePaths(): Promise<Record<GetRouteKey, string>> {
     "catalog.get": catalogId,
     "catalogBundles.get": bundleId,
     "adminBundles.get": bundleId,
+    "bundleGrants.get": bundleGrantId,
     "entitlements.holders": catalogId,
     "adminEntitlements.get": entitlementId,
     "systems.icon": systemCode,

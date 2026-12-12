@@ -366,6 +366,12 @@ export const ROUTES = {
     access: "authenticated",
     caller: "all; for others per setting",
   },
+  "bundleRequests.create": {
+    method: "POST",
+    path: "/api/bundle-requests",
+    access: "authenticated",
+    caller: "all; for others per setting",
+  },
   "requests.list": {
     method: "GET",
     path: "/api/requests",
@@ -487,11 +493,29 @@ export const ROUTES = {
     access: "admin",
     caller: "admin",
   },
+  "bundleGrants.mine": {
+    method: "GET",
+    path: "/api/bundle-grants/mine",
+    access: "authenticated",
+    caller: "all",
+  },
+  "bundleGrants.get": {
+    method: "GET",
+    path: "/api/bundle-grants/:id",
+    access: "holder_or_admin",
+    caller: "holder, admin; others per access visibility",
+  },
   "bundleGrants.revoke": {
     method: "POST",
     path: "/api/bundle-grants/:id/revoke",
     access: "holder_or_admin",
     caller: "holder, admin",
+  },
+  "bundleGrants.extend": {
+    method: "POST",
+    path: "/api/bundle-grants/:id/extend",
+    access: "holder",
+    caller: "holder",
   },
   "vpn.sendProfile": {
     method: "POST",

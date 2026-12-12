@@ -385,6 +385,14 @@ export async function retireBundle(
       .where("id", "=", current.id)
       .returningAll()
       .executeTakeFirstOrThrow();
+    // Requests before their items, the order a decision takes them in.
+    await trx
+      .selectFrom("request")
+      .select("id")
+      .where("bundle_id", "=", current.id)
+      .orderBy("id")
+      .forUpdate()
+      .execute();
     const cancelled = await trx
       .updateTable("request_item")
       .set({ status: "cancelled", cancel_reason: "retired" })

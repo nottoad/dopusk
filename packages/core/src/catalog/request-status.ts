@@ -4,6 +4,17 @@ import { sql, type Transaction } from "kysely";
 
 const CLOSED_STATUSES: ReadonlySet<RequestStatus> = new Set(["completed", "rejected", "cancelled"]);
 
+// Items an access package closed follow the item that closed it: they count only when nothing
+// else is left, so a rejected item leaves the request rejected, not cancelled.
+export function countedItemStatuses(
+  items: readonly { status: string; cancel_reason: string | null }[],
+): string[] {
+  const counted = items.filter(
+    (item) => !(item.status === "cancelled" && item.cancel_reason === "bundle_closed"),
+  );
+  return (counted.length > 0 ? counted : items).map((item) => item.status);
+}
+
 // State machine of docs/ARCHITECTURE.md section 3 for requests with items (access, onboarding).
 export function deriveRequestStatus(itemStatuses: readonly string[]): RequestStatus | undefined {
   if (itemStatuses.length === 0) {
@@ -87,10 +98,10 @@ export async function recalculateRequestStatuses(
     }
     const items = await trx
       .selectFrom("request_item")
-      .select("status")
+      .select(["status", "cancel_reason"])
       .where("request_id", "=", requestId)
       .execute();
-    let next = deriveRequestStatus(items.map((item) => item.status));
+    let next = deriveRequestStatus(countedItemStatuses(items));
     if (next !== undefined && request.kind === "onboarding") {
       next = await adjustOnboardingRequestStatus(trx, request.id, request.beneficiary_id, next);
     }

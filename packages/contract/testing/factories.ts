@@ -547,6 +547,8 @@ export function createMyGrant(overrides: Partial<MyGrant> = {}): MyGrant {
     expiresAt: MOCK_EXPIRES_AT,
     approvedBy: [createSecondPersonSummary()],
     origin: "request",
+    sources: [{ kind: "direct", expiresAt: MOCK_EXPIRES_AT }],
+    bundleManaged: false,
     canExtend: true,
     canChangeLevel: false,
     ...overrides,
@@ -603,6 +605,8 @@ export function createPersonGrant(overrides: Partial<PersonGrant> = {}): PersonG
     validFrom: "2026-11-01T10:00:00Z",
     expiresAt: MOCK_EXPIRES_AT,
     approvedBy: [createSecondPersonSummary()],
+    sources: [{ kind: "direct", expiresAt: MOCK_EXPIRES_AT }],
+    bundleManaged: false,
     ...overrides,
   };
 }
@@ -673,6 +677,7 @@ export function createPersonCard(overrides: Partial<PersonCard> = {}): PersonCar
     ],
     accessVisible: true,
     grants: [createPersonGrant()],
+    bundleGrants: [],
     historyVisible: true,
     history: [createPersonHistoryEntry()],
     authUser: {

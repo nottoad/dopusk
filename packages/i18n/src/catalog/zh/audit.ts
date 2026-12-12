@@ -170,6 +170,7 @@ export const audit = {
   "audit.action.bundleDeleted": "访问包已删除",
   "audit.action.bundleGrantGranted": "已授予访问包",
   "audit.action.bundleGrantRevoked": "访问包已回收",
+  "audit.action.bundleGrantExtended": "访问包已延期",
   "audit.action.panelSystemCreated": "已从面板连接系统",
   "audit.action.panelSystemChanged": "面板系统已更改",
   "audit.action.panelSystemEnabled": "面板系统已启用",

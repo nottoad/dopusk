@@ -170,6 +170,7 @@ export const audit = {
   "audit.action.bundleDeleted": "Пакет доступа удалён",
   "audit.action.bundleGrantGranted": "Пакет доступа выдан",
   "audit.action.bundleGrantRevoked": "Пакет доступа отозван",
+  "audit.action.bundleGrantExtended": "Пакет доступа продлён",
   "audit.action.panelSystemCreated": "Система подключена из\u00a0панели",
   "audit.action.panelSystemChanged": "Система панели изменена",
   "audit.action.panelSystemEnabled": "Система панели включена",

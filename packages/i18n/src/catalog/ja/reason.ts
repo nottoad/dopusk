@@ -19,6 +19,7 @@ export const reason = {
   "reason.cancel.already_granted": "アクセスが既に付与済み",
   "reason.cancel.grant_revoked": "アクセスが既に取り上げ済み",
   "reason.cancel.grant_revoked.action": "アクセスを再度申請してください",
+  "reason.cancel.bundle_closed": "アクセスパッケージの申請が終了",
 
   "reason.retire.retired": "アクセスの廃止",
   "reason.retire.retired.full":
@@ -325,6 +326,7 @@ export const reason = {
   "reason.auth.bundle_level_conflict":
     "レベルが同じパッケージ内の親グループのレベルを下回っています。",
   "reason.auth.bundle_not_requestable": "このアクセスパッケージは申請できません",
+  "reason.auth.bundle_request_item": "アクセスパッケージの申請はまとめて取り消します",
   "reason.auth.entitlement_in_bundle":
     "削除できません：このアクセスはアクセスパッケージに含まれています。先にパッケージから外してください。",
   "reason.auth.not_retryable": "再試行できるのは、付与または取り上げに失敗したアクセスだけです",

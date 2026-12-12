@@ -99,6 +99,7 @@ const BACKEND_AUDIT_ACTIONS = [
   "bundle.deleted",
   "bundle_grant.granted",
   "bundle_grant.revoked",
+  "bundle_grant.extended",
   "panel_system.created",
   "panel_system.changed",
   "panel_system.enabled",

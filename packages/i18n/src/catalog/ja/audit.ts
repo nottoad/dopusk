@@ -170,6 +170,7 @@ export const audit = {
   "audit.action.bundleDeleted": "アクセスパッケージを削除",
   "audit.action.bundleGrantGranted": "アクセスパッケージを付与",
   "audit.action.bundleGrantRevoked": "アクセスパッケージを取り上げ",
+  "audit.action.bundleGrantExtended": "アクセスパッケージを延長",
   "audit.action.panelSystemCreated": "パネルからシステムを接続",
   "audit.action.panelSystemChanged": "パネルシステムを変更",
   "audit.action.panelSystemEnabled": "パネルシステムを有効化",
