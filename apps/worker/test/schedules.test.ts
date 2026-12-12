@@ -124,6 +124,7 @@ describe("worker stale schedule cleanup", () => {
           RECERTIFICATION_SCHEDULE,
           REMINDERS_SCHEDULE,
           SECRET_EXPIRY_SCHEDULE,
+          "service_credentials.pickup_cleanup",
           "vpn.pickup_cleanup",
         ].sort(),
       );

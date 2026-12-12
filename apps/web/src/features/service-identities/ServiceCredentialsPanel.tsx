@@ -2,7 +2,7 @@ import type { PersonGrant, ServiceCredential } from "@dopusk/contract";
 import { formatDate, formatDateTime } from "@dopusk/i18n";
 import { Button, Panel, PanelBody, PanelHeader, StatusBadge } from "@dopusk/ui";
 import { useQueries } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { grantServiceCredentialsQueryOptions } from "../../services/serviceIdentities";
@@ -30,6 +30,9 @@ export function ServiceCredentialsPanel({
 }: ServiceCredentialsPanelProps) {
   const { t, locale } = useI18n();
   const [issueTarget, setIssueTarget] = useState<IssueServiceCredentialTarget | null>(null);
+  const handleDialogOpenChange = useCallback((next: boolean) => {
+    if (!next) setIssueTarget(null);
+  }, []);
 
   const queries = useQueries({
     queries: grants.map((grant) => grantServiceCredentialsQueryOptions(grant.id)),
@@ -173,9 +176,7 @@ export function ServiceCredentialsPanel({
           open
           target={issueTarget}
           ownerPersonId={ownerPersonId}
-          onOpenChange={(next) => {
-            if (!next) setIssueTarget(null);
-          }}
+          onOpenChange={handleDialogOpenChange}
         />
       ) : null}
     </Panel>

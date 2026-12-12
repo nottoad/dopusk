@@ -47,6 +47,8 @@ export function IssueServiceCredentialDialog({
   const queryClient = useQueryClient();
   const issueMutation = useMutation(issueServiceCredentialMutationOptions());
   const orderRef = useRef<CredentialOrder | null>(null);
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
 
   const [capable, setCapable] = useState(false);
   const [pending, setPending] = useState(false);
@@ -73,8 +75,14 @@ export function IssueServiceCredentialDialog({
 
   const close = useCallback(() => {
     resetDialogState();
-    onOpenChange(false);
-  }, [onOpenChange, resetDialogState]);
+    onOpenChangeRef.current(false);
+  }, [resetDialogState]);
+
+  useEffect(() => {
+    if (!open) {
+      resetDialogState();
+    }
+  }, [open, resetDialogState]);
 
   useEffect(() => {
     let active = true;
