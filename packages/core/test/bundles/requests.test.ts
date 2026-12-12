@@ -260,11 +260,11 @@ describe("access package requests", () => {
       expect(byAdmin.decidedItemIds).toEqual([itemP]);
       const byOwnerC = await decide(ownerC, itemT, { decision: "approved" });
       expect(byOwnerC.decidedItemIds).toEqual([itemT]);
-      // A two-step item needs two people, and whoever decided an item of the package decides no other.
-      const twice = await refusalOf(() => decide(ownerC, itemT, { decision: "approved" }));
-      expect(twice.details?.reason).toBe("previous_step_approver");
+      // Whoever decided an item of the package decides no other, and a two-step item needs two people.
       const adminAgain = await refusalOf(() => decide(admin, itemT, { decision: "approved" }));
       expect(adminAgain.details?.reason).toBe("previous_step_approver");
+      const twice = await refusalOf(() => decide(ownerC, itemT, { decision: "approved" }));
+      expect(twice.details?.reason).toBe("previous_step_approver");
       const adminQueue = await listPendingApprovals(tdb.appDb, admin, {}, { clock });
       expect(adminQueue.items.map((item) => item.itemId)).not.toContain(itemT);
       const admin2Queue = await listPendingApprovals(tdb.appDb, admin2, {}, { clock });
@@ -323,6 +323,51 @@ describe("access package requests", () => {
         .execute();
       expect(jobs).toHaveLength(4);
       await assertSourceInvariants(tdb.ownerDb, LADDER);
+    });
+
+    it("keeps four eyes when the author, the recipient and a step 1 owner also sit in the pools", async () => {
+      const recipient = await createUser("owner-recipient");
+      const ownerAdmin = await createUser("owner-admin", "admin");
+      const entF = await createEntitlement({ owner: ownerB });
+      await tdb.ownerDb
+        .insertInto("entitlement_owner")
+        .values(
+          [requester, recipient].map((person) => ({
+            entitlement_id: entF,
+            person_id: String(person.personId),
+          })),
+        )
+        .execute();
+      const entT = await createEntitlement({ owner: ownerAdmin, steps: 2 });
+      const detail = await request(requester, await newBundle([entF, entT]), recipient);
+      const itemF = itemOf(detail, entF);
+      const itemT = itemOf(detail, entT);
+
+      for (const actor of [requester, recipient]) {
+        const refusal = await refusalOf(() => decide(actor, itemF, { decision: "approved" }));
+        expect(refusal.details?.reason).toBe("own_request");
+      }
+      expect((await decide(ownerAdmin, itemT, { decision: "approved" })).decidedItemIds).toEqual([
+        itemT,
+      ]);
+      const secondStep = await refusalOf(() => decide(ownerAdmin, itemT, { decision: "approved" }));
+      expect(secondStep.details?.reason).toBe("previous_step_approver");
+
+      await decide(ownerB, itemF, { decision: "approved" });
+      await decide(admin2, itemT, { decision: "approved" });
+      expect(await bundleGrantsOf(recipient)).toHaveLength(1);
+      const approvals = await tdb.ownerDb
+        .selectFrom("approval")
+        .select(["request_item_id", "approver_id"])
+        .where("request_item_id", "in", [String(itemF), String(itemT)])
+        .orderBy("request_item_id")
+        .orderBy("step")
+        .execute();
+      expect(approvals.map((row) => [Number(row.request_item_id), row.approver_id])).toEqual([
+        [itemF, String(ownerB.personId)],
+        [itemT, String(ownerAdmin.personId)],
+        [itemT, String(admin2.personId)],
+      ]);
     });
 
     it("closes the package on one rejection and grants nothing", async () => {
