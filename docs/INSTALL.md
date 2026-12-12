@@ -211,7 +211,7 @@ Register `{app.baseUrl}/api/auth/callback/gitlab` with GitLab, request `openid`,
         anyOf: [dopusk.member]
   ```
 
-**GitHub sign-in.** A provider with `type: github` signs in through GitHub OAuth, for teams that live in GitHub. It requires `id`, `name`, `clientId` and `clientSecretEnv`. Register the exact redirect URI `{app.baseUrl}/api/auth/callback/{id}` on a GitHub App or OAuth app of your own, separate from the App the GitHub connector uses (that App's private key belongs to `worker`). Allow API egress to `api.github.com`.
+**GitHub sign-in.** A provider with `type: github` signs in through GitHub OAuth, for teams that live in GitHub. It requires `id`, `name`, `clientId` and `clientSecretEnv`. Register the exact redirect URI `{app.baseUrl}/api/auth/callback/{id}` on a GitHub App or OAuth app of your own, separate from the App the GitHub connector uses (that App's private key belongs to `worker`). Allow API egress to `github.com` (for OAuth code exchange at `/login/oauth/access_token`) and `api.github.com` (or the GitHub Enterprise Server host from `baseUrl`).
 
 ```yaml
     - id: github
@@ -544,7 +544,7 @@ Use `networkPolicy.api.ingress.from` to allow the ingress controller or Gateway 
 ### 6. Image
 
 - The chart runs `ghcr.io/nottoad/dopusk` at its `appVersion` when `image.tag` is empty. OCI releases ship the chart and the image at the same version. The `appVersion` in the checkout's `Chart.yaml` is not updated at release and can name an older image. When deploying changes from `main`, set `image.tag` to an image built from that revision and set `image.repository` if needed.
-- Versions are CalVer `YYYY.M.MICRO` without `v`, for example `2026.12.1`, listed in GitHub Releases. Check that the image and the chart were built by this repository: `gh attestation verify oci://ghcr.io/nottoad/dopusk:<version> --repo Nottoad/dopusk --signer-workflow Nottoad/dopusk/.github/workflows/image.yml` and `gh attestation verify oci://ghcr.io/nottoad/charts/dopusk:<version> --repo Nottoad/dopusk --signer-workflow Nottoad/dopusk/.github/workflows/release.yml`.
+- Versions are CalVer `YYYY.M.MICRO` without `v`, for example `2026.12.1`, listed in GitHub Releases. Check that the image and the chart were built by this repository: `gh attestation verify oci://ghcr.io/nottoad/dopusk:<version> --repo Nottoad/dopusk --signer-workflow Nottoad/dopusk/.github/workflows/image.yml --source-ref refs/heads/main` and `gh attestation verify oci://ghcr.io/nottoad/charts/dopusk:<version> --repo Nottoad/dopusk --signer-workflow Nottoad/dopusk/.github/workflows/release.yml --source-ref refs/heads/main` (replace `refs/heads/main` with `refs/heads/release/YYYY.M` for a patch release from a release branch).
 - Through a registry pull-through cache: set `image.repository` to the path of the image in the cache.
 - When the cache or another private mirror needs a login to pull, create a Secret of type `kubernetes.io/dockerconfigjson` in the release namespace and name it in `imagePullSecrets`.
 
@@ -756,7 +756,7 @@ Create the federation before the Keycloak SAML client: the client is registered 
      --subject serviceAccount:<service-account-id>
    ```
 
-   Yandex Cloud does not offer this role on a single federation. It applies to the whole organization and also lets the holder of the key remove federated users, delete the MFA factors of federated and local users, and end their sessions.
+   Yandex Cloud does not offer this role on a single federation. It applies to the whole organization and also lets the holder of the key remove federated users, delete the MFA factors of federated and local users, and end their sessions. Live execution of `suspendUserAccounts` and `reactivateUserAccounts` under `organization-manager.federations.userAdmin` has not yet been verified against Yandex Cloud; because every federation-mode grant calls reactivation, verify a test grant, IAM sign-in, and suspension before enabling federation in production.
 
 **Keycloak**
 
@@ -791,7 +791,7 @@ systems:
         # organizationEndpoint: https://organization-manager.api.cloud.yandex.net
 ```
 
-A `yandex_mdb` system with `federationId` while the sign-in system has no `federationNameId` is a configuration error at startup. A person without an enabled Keycloak account fails with `yandex_mdb_iam_subject_missing`; an ID that already names another person's account fails with `yandex_mdb_iam_subject_conflict`. To move an installation that already uses the attribute, see the [administrator procedure](./ADMIN.md#yandex-managed-postgresql-moving-to-the-identity-federation).
+A `yandex_mdb` system with `federationId` while the sign-in system has no `federationNameId` is a configuration error at startup. In federation mode, grant sync skips checking the `yandexIamSubjectId` attribute. A person without an enabled Keycloak account fails with `yandex_mdb_iam_subject_missing`; an ID that already names another person's account fails with `yandex_mdb_iam_subject_conflict`. To move an installation that already uses the attribute, see the [administrator procedure](./ADMIN.md#yandex-managed-postgresql-moving-to-the-identity-federation).
 
 **People**
 
@@ -989,7 +989,7 @@ Create a **Custom Internal Integration** of the organization (**Settings → Dev
 - `connection.baseUrl` is the root of the instance over HTTPS; an HTTP loopback address is allowed for a local check. The connector does not follow redirects. For Sentry SaaS, set the regional host (`https://us.sentry.io` or `https://de.sentry.io`). `connection.caCert` holds the PEM bundle of a private certificate authority.
 - A catalog item names the organization role (`object: "orgRole"`) or one team (`object: "team:<slug>"`). `orgRole` takes a default `level` and an optional `maxLevel`, from `member` through `admin` and `manager` to `owner`; without a role it grants `member`. Keep one catalog item per object, as for a GitLab group.
 - A team membership needs the base organization role. A grant of a team to a person outside the organization first adds them as `member`: with `connection.createAccounts: true` by invitation (`connection.sendInvite: false` creates the invitation without an email), otherwise the grant fails with `account_missing`. dopusk links people and members by their lowercased email. An invitation that is still pending is linked by its email too and is never invited again.
-- **Release and offboarding**: revoking an `orgRole` grant demotes the member to `member` while they keep a team, and removes them from the organization otherwise. Revoking the last team leaves the base role in place; the `orgRole` item removes it under `enforce` or after **Enforce** on the reported extra access. Offboarding removes the member from the organization together with every team, including teams without a catalog item; `offboardingUnmanagedAccess: keep` does not keep them.
+- **Release and offboarding**: revoking an `orgRole` grant demotes the member to `member` while they keep a team, and removes them from the organization otherwise. Revoking the last team leaves the base role in place; the `orgRole` item removes it under `enforce` or after **Enforce** on the reported extra access. If `orgRole` is not added to the catalog, that residual `member` role is neither visible nor tracked by reconciliation. Offboarding removes the member from the organization together with every team, including teams without a catalog item; `offboardingUnmanagedAccess: keep` does not keep them.
 - **Protected accounts**: active dopusk administrators and `connection.protectedAccounts` (emails or member IDs) cannot be disabled through dopusk, and for `connection.protectedAccounts` the connector also refuses every change or removal of the organization role with `protected_account`; their team memberships stay grantable. Reconciliation does not skip these accounts. List in `connection.import.excludeAccounts` every account whose role is managed outside dopusk, such as the service account of a user token or an administrator without a grant: otherwise the `orgRole` item reports the account as extra access, and `enforce` on that item demotes or removes every reported account except those in `connection.protectedAccounts`, whose item stays open with `protected_account`. The connector never demotes or removes the last owner who accepted the invitation under an active user, in every reconciliation mode; such a change ends with `protected_account`.
 - `connection.import.excludeGroups` takes objects such as `team:backend-core`; `excludeAccounts`, `serviceAccounts`, `legacyAccounts` and `externalAccounts` work as for GitLab.
 - Internal integration tokens do not expire by themselves. Put the rotation date into `secretExpiresAt`.

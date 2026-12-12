@@ -228,9 +228,13 @@ Anyone can check that an image, VPN agent asset or chart was built by this repos
 
 ```sh
 gh attestation verify oci://ghcr.io/nottoad/dopusk:2026.12.1 --repo Nottoad/dopusk \
-  --signer-workflow Nottoad/dopusk/.github/workflows/image.yml
+  --signer-workflow Nottoad/dopusk/.github/workflows/image.yml \
+  --source-ref refs/heads/main
 gh attestation verify oci://ghcr.io/nottoad/charts/dopusk:2026.12.1 --repo Nottoad/dopusk \
-  --signer-workflow Nottoad/dopusk/.github/workflows/release.yml
+  --signer-workflow Nottoad/dopusk/.github/workflows/release.yml \
+  --source-ref refs/heads/main
 ```
+
+For a patch release cut from a release branch, replace `refs/heads/main` with `refs/heads/release/YYYY.M`.
 
 To check the published chart anonymously, run `HELM_REGISTRY_CONFIG=/dev/null helm show chart oci://ghcr.io/nottoad/charts/dopusk --version 2026.12.1` with the version you want to verify.

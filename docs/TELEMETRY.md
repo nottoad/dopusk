@@ -41,3 +41,8 @@ The environment, configuration file, and Helm opt-outs take precedence over the
 panel setting. Stands (`DOPUSK_ENV=stand`) skip reporting. Turning off usage
 statistics deletes the locally stored installation ID. Enabling it again starts
 with a new ID and a new 24-hour wait.
+
+## Network egress and receiver
+
+- **Kubernetes egress (`networkPolicy.enabled: true`):** Outbound traffic from `worker` to Cloudflare Anycast addresses is blocked by default. To deliver reports, either route traffic through an egress proxy by setting `HTTPS_PROXY` in `worker.extraEnv` and allowing egress to the proxy in `networkPolicy.worker.egress` (recommended), or add Cloudflare IP ranges (`ipBlock`) to `networkPolicy.worker.egress`.
+- **Receiver storage and access:** The receiver (`apps/telemetry/README.md`) retains raw reports in D1 for 90 days and keeps daily aggregates indefinitely. There is no public statistics page: statistics endpoints require Cloudflare Access with JWT verification in the Worker and return `404` when unauthenticated or unconfigured.

@@ -93,7 +93,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-lo
 |---|---|---|
 | **Invite only**（`closed`，默认） | 仅限已通过入职配置、目录导入或人员导入提前在 `dopusk` 中创建的人员 | 严格控制能够进入面板的人员 |
 | **Invited people and email domains**（`domain`） | 额外允许拥有 **Email domains** 中已验证邮箱的任意人员；`dopusk` 会为其创建无初始权限的在职员工记录 | 拥有统一企业邮箱域名的组织 |
-| **Everyone the sign-in service lets in**（`open`） | 身份提供方放行的任何人，包括未验证邮箱（未验证时创建不含邮箱的人员记录） | 测试环境 |
+| **Everyone the sign-in service lets in**（`open`） | 身份提供方放行的任何人，包括未验证邮箱（未验证时创建不含邮箱的人员记录，但 `auth_user.email` 仍会写入规范化后的传入邮箱地址） | 测试环境 |
 
 **Email domains** 可填写 1 到 50 个域名（例如 `example.com`）。域名采用精确匹配：`example.com` 不涵盖 `sub.example.com`，子域名必须单独列出。不支持通配符、`@`、空格或末尾点号，保存时统一转为小写。切换至其他模式时该列表仍会保留，但仅 **Invited people and email domains** 模式依赖它：若列表为空则无法保存该模式。
 
@@ -109,7 +109,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-lo
 
 提供方的 `require` 条件（OIDC 提供方为 `claim` 与 `anyOf`，GitHub 提供方为 `org` 与 `teams`）仅是一道登录门禁，而非权限授予机制：身份提供方的群组或声明永远不会在 `dopusk` 中授予 `admin` 或其他角色，也不能替代首次登录时的注册模式。`dopusk` 会在每次登录（首次和后续登录）时从已验签的 ID 令牌评估 `require`，因此即使存在已关联的 `auth_account`，将某人从所需群组中移除也会阻止其下一次通过该提供方登录；同一用户关联的其他提供方则适用各自独立的 `require` 条件。已打开的会话在 `auth.sessionLifetime`（默认 12 小时）到期前仍保持有效；如需立即跨所有提供方终止访问，请执行离职回收或点击 **Block sign-in**。
 
-GitHub 提供方（`type: github`）仅按数字形式的 GitHub 用户 ID 匹配人员：其登录名与邮箱地址从不用于匹配、注册或关联，且 `emailTrust` 始终为 `never`。若提供方的 `system` 中没有该 ID 对应的受信任 `external_account`，则通过 GitHub 的首次登录需要使用注册模式 **Everyone the sign-in service lets in**。
+GitHub 提供方（`type: github`）仅按数字形式的 GitHub 用户 ID 匹配人员：其登录名与邮箱地址从不用于匹配、注册或关联，且 `emailTrust` 始终为 `never`。若提供方的 `system` 中没有该 ID 对应的受信任 `external_account`，则通过 GitHub 的首次登录需要使用注册模式 **Everyone the sign-in service lets in**。在 `open` 模式下使用 `emailTrust: never` 时，`person.email` 保持为 `null`，但来自 GitHub 的未验证主邮箱或备用邮箱仍会写入 `auth_user.email`（`email_verified: false`），这可能会因 `auth_user_email_key` 唯一约束而阻止拥有相同邮箱的同事首次通过 OIDC 登录（`account_not_linked`）。
 
 ### 在登录提供方之间迁移
 
@@ -125,11 +125,11 @@ GitHub 提供方（`type: github`）仅按数字形式的 GitHub 用户 ID 匹�
 
 - **Connect：** 该人员尚未持有的每个已配置提供方都会提供 **Connect**。浏览器会跳转到提供方，由本人在那里确认账号，之后 `dopusk` 返回面板。该关联绑定到发起它的会话：有效期十分钟、只能使用一次，并随该会话结束而失效。提供方账号的邮箱地址既不被信任，也不参与比对。添加 GitHub 账号或其他 `emailTrust: never` 的提供方只能通过这种方式；登录时按受信任邮箱关联的方式保持不变（见[注册模式](#注册模式)）。
 - **拒绝情形：** 提供方的 `require` 条件会在关联时以及此后每次登录时检查（`membership_required`），OIDC 提供方的托管域（`hostedDomain`）同理（`domain_not_allowed`）。被封禁的用户（`sign_in_blocked`）与已禁用的人员（`person_disabled`）无法关联。已关联到其他用户的 GitHub 账号会以 `sign_in_method_in_use` 拒绝，且不会在用户之间转移任何内容。若本人已持有该提供方的登录方式，也会以同样方式拒绝：每个提供方只能有一种登录方式。
-- **取消关联：** 本人在确认后取消关联登录方式。最后一种登录方式无法取消关联（`last_sign_in_method`）：没有登录方式，该人员将再也无法登录。并行发出的两次针对不同登录方式的取消关联会保留其中一种。
-- **管理员：** 人员的 **Sign-in** 标签页以及 **Users and roles** 中用户的会话面板会列出该人员的登录方式。管理员取消关联时适用同样的“最后一种方式”规则；只有本人可以关联新的登录方式。
+- **取消关联：** 本人在确认后取消关联登录方式。已配置提供方（`auth.providers[]`）的最后一种登录方式无法取消关联（`last_sign_in_method`）：没有可用方式，该人员将再也无法登录；即使当前被 `require` 或 `hostedDomain` 拒绝登录，已配置提供方的登录方式仍计为可用方式。当不再保留任何可用方式时，已移除提供方的登录方式也无法取消关联。并行发出的两次取消关联至少会保留一种可用方式。
+- **管理员：** 人员的 **Sign-in** 标签页以及 **Users and roles** 中用户的会话面板会列出该人员的登录方式。管理员取消关联时适用同样的“最后一种可用方式”规则；只有本人可以关联新的登录方式。
 - **审计：** `auth_account.linked` 与 `auth_account.unlinked` 记录用户、提供方及外部账号 ID；取消关联还会记录是本人还是管理员执行的。
 
-从配置中移除某个提供方后，其登录方式仍会列出（不显示提供方类型），并且可以取消关联。
+从配置中移除某个提供方后，其登录方式仍会列出（不显示提供方类型），且只要仍保留至少一种已配置提供方的登录方式，就可以取消关联。
 
 ## 管理员设置
 
@@ -138,7 +138,7 @@ GitHub 提供方（`type: github`）仅按数字形式的 GitHub 用户 ID 匹�
 | 分类 | 设置项 | 默认值 | 选项 / 说明 |
 |---|---|---|---|
 | **Visibility** | 他人权限可见性 | `All employees` | `All employees`、`Owners and admins` 或 `Admins only`（控制人员详情页的有效授权及目录中的持有人列表） |
-| **Visibility** | 申请可见性 | `All employees` | `All employees` 或 `Request participants and admins`（控制申请进度、申请理由、审批决定与历史；用户始终可见自己的申请） |
+| **Visibility** | 申请可见性 | `All employees` | `All employees` 或 `Request participants and admins`（控制申请进度、申请理由、审批决定与历史；用户始终可见自己的申请；设为 `Request participants and admins` 时，非管理员无法代他人提交申请，会返回 `request_for_others_closed`） |
 | **Approval and justification** | 标准权限审批 | `1` 次审批（`Owner or admin`） | 审批主体：`Owner or admin`、`Owner only` 或 `Owner, then admin`（两步） |
 | **Approval and justification** | 高权限审批 | `1` 次审批 | 管理员审批次数：`1` 或 `2 different people` |
 | **Approval and justification** | 负责人申请自动审批 | `Off` | 当主要负责人（权限项专属负责人，或在权限项未设置专属负责人时的系统负责人）为他人提交标准权限新申请时，自动计为第一步批准 |
@@ -146,11 +146,11 @@ GitHub 提供方（`type: github`）仅按数字形式的 GitHub 用户 ID 匹�
 | **Durations by class** | 标准类别（Standard） | `No expiry` | 默认有效期（或 `No expiry`）、最长有效期、提醒天数（默认 `14, 7, 1`） |
 | **Durations by class** | 高权限类别（Privileged） | `30` 天（最长 `90` 天） | 默认有效期、最长有效期、提醒天数（默认 `14, 7, 1`） |
 | **Durations by class** | 延期窗口 | `14` 天 | `1` 到 `365` 天。权限到期前多久允许发起延期：仅在窗口内显示 **Extend** 且允许提交延期申请。从下一条申请起生效，无需重启 |
-| **Requests and auto-cancel** | 允许代他人申请的范围 | `All employees` | `All employees`、`Owners and admins` 或 `Admins only` |
+| **Requests and auto-cancel** | 允许代他人申请的范围 | `All employees` | `All employees`、`Owners and admins` 或 `Admins only`（当申请可见性为 `Request participants and admins` 时，非管理员代他人申请会统一被拒绝并返回 `request_for_others_closed`） |
 | **Requests and auto-cancel** | 未决定申请自动撤回 | `14` 天 | 无人作出决定的待审批项在多少天后自动撤回（设为 `0` 禁用） |
 | **Catalog** | 由团队负责人管理的权限 | `Off` | 允许管理员在目录项上选择 **Leads manage**。若希望所有权限均通过 `dopusk` 管理，请保持关闭 |
 | **Service identities** | 允许创建服务身份（`serviceIdentitiesEnabled`） | `Off` | 有登录用户且处于启用状态的员工和访客可通过 `POST /api/me/service-identities` 创建服务身份 |
-| **Recertification** | 定期复核权限 | `Off` | 启用定期和手动复核（`recertificationEnabled`、`recertificationPeriodDays` 默认 90 天、`recertificationDueDays` 默认 14 天） |
+| **Recertification** | 定期复核权限 | `Off` | 启用定期和手动复核（`recertificationEnabled`、`recertificationPeriodDays` 默认 90 天、`recertificationDueDays` 默认 14 天）；关闭后仅停止创建新的定期和手动复核活动，已打开的活动保持开放直至手动完成或取消 |
 | **Sign-in** | 允许首次登录的人员 | `Invite only` | `Invite only`、`Invited people and email domains` 或 `Everyone the sign-in service lets in`（见[注册模式](#注册模式)） |
 | **Sign-in** | 邮箱域名列表 | 无 | 最多 50 个域名；配合 `Invited people and email domains` 模式使用 |
 | **People import** | 自动导入人员 | `Off` | 启用 `peopleImportAuto` 后，每次刷新登录系统（`auth.identitySystem`）的快照都会将新的员工和访客账号导入为启用状态的人员，初始没有邮箱和权限。疑似重复项、服务账号和历史账号留待人工复核 |
@@ -184,11 +184,11 @@ GitHub 提供方（`type: github`）仅按数字形式的 GitHub 用户 ID 匹�
 
 功能关闭时，`POST /api/me/service-identities` 会在写入前返回 `403 service_identities_disabled`。仍可查看、停用服务身份以及由管理员更改所有者。在 **People**（`/people`）中按 **Service account** 类型筛选，可查看服务身份及其 **Owner** 列。人员卡片也会显示该人员拥有的服务身份。在服务身份卡片上，管理员可以更改所有者，给无所有者且无登录用户的记录指定所有者，或停用身份并撤销其有效授权。对应的接口为 `GET /api/admin/service-identities`、`PUT /api/admin/service-identities/:id/owner` 和 `POST /api/admin/service-identities/:id/retire`。创建、更改所有者和停用会在同一事务中记录 `service_identity.created`、`service_identity.owner_changed` 和 `service_identity.retired`。离职回收时，可逐个或批量将有效服务身份移交给符合条件的员工或访客。没有接任者的服务身份随原所有者一起停用。合并两名人员时，服务身份移交给保留的人员。禁止合并已有所有者的服务身份（`merge_service_identity`）。服务身份的权限通知发送给其所有者。
 
-签发 GitLab 项目或群组访问令牌时，请在 GitLab 系统中配置 `connection.serviceCredentials`：`enabled: true`、`scopes`（每个令牌都会获得的确切权限范围，默认 `["read_api"]`）、`maxLevel`（`guest` 至 `owner`，默认 `developer`）和 `maxDays`（`1` 至 `365`，默认 `365`）。超出 `connection.scope` 的目标和高于 `maxLevel` 的级别在向 GitLab 发出请求前即被拒绝。令牌的到期时间取授权到期时间和 `maxDays` 两者规定的较早日期。`service_credential` 仅保存令牌元数据。每个服务身份在单个 GitLab 系统中最多持有一个有效的令牌机器人。需要第二个资源时，可授予父群组权限或另建服务身份。撤销或到期之后的新授权会创建新的令牌与机器人。
+签发 GitLab 项目或群组访问令牌时，请在 GitLab 系统中配置 `connection.serviceCredentials`：`enabled: true`、`scopes`（每个令牌都会获得的确切权限范围，默认 `["read_api"]`）、`maxLevel`（`guest` 至 `owner`，默认 `developer`）和 `maxDays`（`1` 至 `365`，默认 `365`）。超出 `connection.scope` 的目标和高于 `maxLevel` 的级别在向 GitLab 发出请求前即被拒绝。令牌的到期时间取授权到期时间和 `maxDays` 两者规定的较早日期。`service_credential` 仅保存令牌元数据。每个服务身份在单个 GitLab 系统中最多持有一个有效的令牌机器人。需要第二个资源时，可授予父群组权限或另建服务身份。撤销或到期之后的新授权会创建新的令牌与机器人。当 `maxDays` 短于授权期限且令牌早于授权到期时，`listMembers` 会隐藏该机器人且对账会上报 `missing` 漂移；此外，`listMembers` 会隐藏任何用户名匹配 `^(?:project|group)_\d+_bot_[a-z0-9]+$` 且在该资源上没有有效令牌的成员，而不检查 `bot: true`。
 
 ## 权限复核
 
-权限复核默认关闭。请在 **Settings → Recertification**（`/admin/settings`）中启用，设置复核周期（1 至 3650 天，默认 90 天）和复核期限（1 至 365 天，默认 14 天）。
+权限复核默认关闭。请在 **Settings → Recertification**（`/admin/settings`）中启用，设置复核周期（1 至 3650 天，默认 90 天）和复核期限（1 至 365 天，默认 14 天）。关闭后仅停止发起新的定期和手动复核活动，已处于开放状态的复核活动会保持开放，直至手动完成或取消。
 
 - **定期复核。** 每日运行的 `recertification.check` 会在达到设定间隔时发起一次全量权限复核，前提是没有处于开放状态的全量复核。
 - **手动发起。** 在 **Administration → Recertification**（`/admin/recertification`）中点击 **Create campaign**，填写标题，选择全部权限、单个系统或单个权限项。可设定未来的截止日期，默认取创建时间加上复核期限。范围内没有有效授权时，复核立即结束。
@@ -225,7 +225,7 @@ GitHub 提供方（`type: github`）仅按数字形式的 GitHub 用户 ID 匹�
 
 应用（Application）在权限目录中将多个权限项归集到同一个名称下。它不参与审批，也没有负责人。打开 **Catalog** 的 **Applications** 标签页（`/catalog?tab=applications`）管理该目录：
 
-- **Add application：** 唯一的 **Slug**（小写字母、数字与连字符）、**Name**、可选的内置 **Mark** 以及 **Description**。权限项数量会打开按该应用筛选的管理标签页。
+- **Add application：** 唯一的 **Slug**（小写字母、数字与连字符）、**Name**、可选的内置 **Mark**（12 个内置标记 `0`–`11` 之一，或根据名称自动生成；不支持上传自定义 PNG 或 ICO 文件）以及 **Description**。权限项数量会打开按该应用筛选的管理标签页。
 - **Edit application** 修改同样的字段；权限项保留其关联。
 - **Delete application** 会要求确认，并指明有多少权限项将失去该应用。权限项本身会保留。
 
@@ -246,7 +246,7 @@ GitHub 提供方（`type: github`）仅按数字形式的 GitHub 用户 ID 匹�
 
 ### 群组、角色与目标对象
 
-- **Keycloak：** 指定 **Group path**（例如 `/dev-team/backend`），并从最近一次系统快照中选择 **Realm roles** 与 **Client roles**（若快照缺失或过期可点击 **Refresh**）。在连接器内置或自定义的 `forbiddenRoles` 禁用列表中的角色会被禁用不可选。
+- **Keycloak：** 指定 **Group path**（例如 `/dev-team/backend`），并从最近一次系统快照中选择 **Realm roles** 与 **Client roles**（若快照缺失或过期可点击 **Refresh**）。在连接器内置或自定义的 `forbiddenRoles` 禁用列表中的角色会被禁用不可选。Keycloak 目录项始终面向群组；无法通过权限目录直接申请或授予独立的 Realm 或 Client 角色，只能通过群组授予。
   - 若目标群组在 Keycloak 中尚不存在，保存后会创建一条 `apply_entitlement` 任务（`Applying` -> `Applied`）以创建群组并分配所选角色。
   - 一旦资源拥有有效授权，其群组路径将被锁定，但仍可编辑角色。从拥有有效成员的群组中移除角色需要二次确认，并会提示受影响人数。
   - 如需提供自动应用链接，请在 Keycloak Realm 中打开 **Clients**，选择该群组所分配角色对应的客户端，并在 **Settings** 下设置其 **Home URL**（填写完整的 HTTP(S) URL 如 `https://tools.example.com/dashboard`，或搭配完整 **Root URL** 填写以 `/` 开头的路径）。`dopusk` 会在下一次刷新快照时采集变更。若群组本身未直接关联客户端角色，则沿用最近的上级群组；若群组及上级均无客户端角色，或最佳候选指向了多个不同地址，请手动配置链接。
@@ -257,7 +257,7 @@ GitHub 提供方（`type: github`）仅按数字形式的 GitHub 用户 ID 匹�
 
 ### Yandex Managed PostgreSQL：将旧账号迁移到 IAM 主体 ID
 
-在切换到 IAM 主体 ID 之前，dopusk 使用小写登录名创建 `yandex_mdb` 用户。这些用户无法使用 IAM 令牌登录。迁移前，属性没有有效值时，新授权和重新启用会返回 `yandex_mdb_iam_subject_missing`；有效 ID 与已保存的名称不同时，则返回 `yandex_mdb_iam_subject_conflict`。已有权限继续有效，撤销和禁用仍按已保存的名称执行。dopusk 不会自动迁移账号。对每名人员执行以下步骤：
+在切换到 IAM 主体 ID 之前，dopusk 使用小写登录名创建 `yandex_mdb` 用户。这些用户无法使用 IAM 令牌登录。迁移前，属性没有有效值时，新授权和重新启用会返回 `yandex_mdb_iam_subject_missing`；有效 ID 与已保存的名称不同时，则返回 `yandex_mdb_iam_subject_conflict`；延长现有授权也会在提交时即拒绝。已有权限继续有效，撤销和禁用仍按已保存的名称执行。dopusk 不会自动迁移账号。对每名人员执行以下步骤：
 
 1. 在人员卡片的 **Accounts** 标签页定位按登录名命名的集群账号。
 2. 按[安装指南](./INSTALL.md#用户的-yandex-iam-主体-id)填写登录系统中的属性并刷新其快照。
@@ -295,7 +295,7 @@ GitLab 群组授权会自动以继承级别覆盖子群组与项目；对于配�
 
 打开 **Settings → Role levels → Edit** 可维护共享角色层级字典：每行一个级别，从最低级别开始，同一行内用逗号分隔等效角色名。点击 **Check impact** 可在保存前预览每个受影响系统的链路变化。两个编辑器在修改内容或重新加载新修订版本后均需重新执行预览才能保存。
 
-[管理员权限项 API](../API.md#catalog) 会列出每个权限项所包含的其他项、被哪些项包含以及管理员手动移除的推导链路。对于未内置权限级别阶梯的同系统权限项，管理员可手动替换基于名称的链路或添加手动链路；GitLab 的继承链路为只读。系统允许申请已被其他授权覆盖的权限项；若存在在所申请全部期限内均满足所需级别的可见覆盖授权，则提交单独申请必须填写申请理由（GitLab 申请还需至少达到继承级别）。他人覆盖提示的可见性取决于对覆盖方权限项持有人列表的查看权限设置。
+[管理员权限项 API](../API.md#catalog) 会列出每个权限项所包含的其他项、被哪些项包含以及管理员手动移除的推导链路。对于未内置权限级别阶梯的同系统权限项，管理员可手动替换基于名称的链路或添加手动链路；GitLab 的继承链路为只读。系统允许申请已被其他授权覆盖的权限项；若存在在所申请全部期限内均满足所需级别的可见覆盖授权，则提交单独申请必须填写申请理由（GitLab 申请还需至少达到继承级别）。他人覆盖提示的可见性取决于对覆盖方权限项持有人列表的查看权限设置。已保存的基于命名模式的链路与手动链路仅影响目录/卡片的覆盖提示以及申请理由要求，不会改变对账逻辑（目标系统中未由授权覆盖的成员关系仍会上报 `extra` 漂移）。
 
 ### 生命周期：应用、停用、恢复与删除
 
@@ -483,7 +483,7 @@ VPN 快照不包含账号对象，也没有邮箱，因此导入会把每个成�
   - **Grant again（重新授予）：** 入队 `sync_grant` 任务恢复成员关系（或在 GitLab 中恢复至授权记录上的级别——可能会将偏低级别提升或将人工调高级别降回）。
   - **Accept（接受当前级别）：** 仅当该行显示级别差异时（例如 `level Owner, expected Maintainer`），在行操作菜单 `⋯` 中提供。它保留该人员在目标系统中的现有级别：`dopusk` 将有效授权的级别设为该级别，把该漂移项标记为已接受并关闭，并写入一条包含两个级别的审计事件。必须由另一位管理员操作：处理自己的账号会返回 `403 own_account`。若成员关系或授权级别在漂移项检测之后发生了变化（请重新加载列表），`dopusk` 以 `409 level_changed` 拒绝；若该级别超出目录项的允许范围，以 `409 level_not_allowed` 拒绝；若授权已不再有效，以 `409 grant_not_active` 拒绝。没有级别差异的漂移项（缺少成员关系、账号或群组）不提供 **Accept**（`409 missing_not_acceptable`）。**Reconciliation** 中不提供 **Revoke**：若不再需要该权限，请在人员页面或权限页面执行回收。
 - **组设置（`object`）：** 群组在目标系统中不存在，或其直接角色与权限目录配置不一致。对账会为每个目录项记录一条漂移并在后续快照恢复一致时关闭，新漂移项计入漂移通知。点击 **Enforce** 可在支持的系统上应用目录设置：在 Keycloak 中可重建缺失群组并增删直接角色分配；若目录中引用了缺失或被禁止的角色，会显示为应用错误。
-- **直接角色（`direct_role`）：** 在 Keycloak 中（除非 `connection.directRoles.mode` 为 `ignore`），对账会为每个持有直接分配目录角色的账号记录一条漂移——包括嵌套在直接分配复合角色内的目录角色——但排除 `default-roles-<realm>`、`connection.directRoles.keep`、在职 `dopusk` 管理员以及受保护/排除/令牌/机器人账号。直接角色漂移无法被纳管（`409 direct_role_not_acceptable`）。执行 **Enforce**（生效 `enforce` 下自动执行、受 `DOPUSK_RECONCILE_CEILING=observe` 暂停，且在 `observe` 模式下可手动触发）仅移除这些命中目录的直接角色，保留不相关的非目录角色、`default-roles-<realm>` 及 `connection.directRoles.keep` 原样不动。批量操作 **Remove all access (N)**（`POST /api/drift/accounts/:id/enforce`）会将未决 `direct_role` 行与 `extra` 行一并包含在内，而针对已禁用未关联 Keycloak 账号的 **Remove all access**（`POST /api/drift/accounts/:id/remove-all-access`）也会移除直接角色并关闭对应的未决 `direct_role` 漂移。当任一有效目录角色与 `default-roles-<realm>` 相同或嵌套于其中时，**Reconciliation** 会在 **Mode by system** 上方显示警告横幅。
+- **直接角色（`direct_role`）：** 在 Keycloak 中（除非 `connection.directRoles.mode` 为 `ignore`），对账会为每个持有直接分配目录角色的账号记录一条漂移——包括嵌套在直接分配复合角色内的目录角色——但排除 `default-roles-<realm>`、`connection.directRoles.keep`、在职 `dopusk` 管理员以及受保护/排除/令牌/机器人账号。直接角色漂移无法被纳管（`409 direct_role_not_acceptable`）。执行 **Enforce**（生效 `enforce` 下自动执行、受 `DOPUSK_RECONCILE_CEILING=observe` 暂停，且在 `observe` 模式下可手动触发）仅移除这些命中目录的直接角色，保留不相关的非目录角色、`default-roles-<realm>` 及 `connection.directRoles.keep` 原样不动。新增的 `direct_role` 漂移不会计入 `drift.detected` 通知，因此仅发现直接角色漂移（包括 `enforce` 下自动移除）的轮次不会发送 `drift.detected` 通知。批量操作 **Remove all access (N)**（`POST /api/drift/accounts/:id/enforce`）会将未决 `direct_role` 行与 `extra` 行一并包含在内，而针对已禁用未关联 Keycloak 账号的 **Remove all access**（`POST /api/drift/accounts/:id/remove-all-access`）也会移除直接角色并关闭对应的未决 `direct_role` 漂移。当任一有效目录角色与 `default-roles-<realm>` 相同或嵌套于其中时，**Reconciliation** 会在 **Mode by system** 上方显示警告横幅。
 - **未授予成功（`lastError`）：** 当重新授予永久失败（或耗尽重试次数）时，授权保持 `active`，漂移项保持未决并显示具体原因（如 `Not granted: group not found in the system` 或 `Not granted: no account in the system`）以及 **Retry** 按钮，自动重试会在快照更新前暂停。若提示群组缺失，请在 **Catalog management** 修复资源后点击 **Retry**；若为非身份系统中已删除的外部账号（人员卡片 **Accounts** 标签页及漂移行上标记为 **Not in system**），请在人员卡片点击 **Unlink account**，随后通过 **Grant again** / **Retry** 重新创建账号（在支持建号的系统中）或等待下次快照自动关联重建的账号——若不再需要该权限，请直接回收授权或离职回收该人员。登录系统（`auth.identitySystem`）中的账号无法通过该按钮解绑，需先恢复登录/身份提供方账号再重试。登录系统之外的系统永久拒绝创建账号时，待授予项以目标系统提供的原因失败，请求时间线和 `grant.failed` 通知均会显示相同原因。若已有有效授权且存在开放的漂移项，原因会显示在该漂移项上，通知为 `drift.regrant_failed`。点击 **Retry**，或漂移项所用快照发生变化后，才会开始新的账号创建尝试。暂时失败时，等待中的申请仍处于授权中并会自动重试。
 - **本人账号：** 您无法处理涉及自己账号的漂移项（`another admin decides`）。
 - **受保护账号：** 在职 `dopusk` 管理员及 `systems[].connection.protectedAccounts` 所列账号免于账号禁用与密码邮件操作，但其普通群组成员关系仍参与对账和调整。GitLab `root` 与连接器自身服务账号则完全免于成员关系变更。列在 `systems[].connection.import.excludeAccounts` 中的账号（每条仅按登录名和外部 ID 忽略大小写比对，规则与成员导入完全一致，从不比对快照邮箱；纯数字条目亦匹配该外部 ID）会被成员导入与对账同时跳过：不会产生多余或缺失漂移，此前未决的漂移行会在下一次运行时以 `disappeared` 关闭，`enforce` 不会入队移除任务，手动 **Enforce** 也会以 `409 protected_account` 拒绝。Keycloak 服务客户端权限同样会保护持有高权限角色的用户和配置账号，并拒绝修改高权限群组成员关系——变更角色、群组或管理员后请重新运行 `keycloak-setup`。请谨慎审视登录 `dopusk` 所依赖群组的对账模式。
@@ -938,4 +938,4 @@ dopusk audit verify
 
 校验会读取审计日志及已保存链头的一致性快照。哈希链完整时退出码为 `0`；若链条断裂，会向 stderr 打印一条 `audit_event` ID 并以退出码 `1` 退出；若存在单个缺失事件，则会报告缺失的事件 ID。请将报告的 ID 与结构化审计日志及备份进行比对。能够同时篡改日志表与已保存链头的攻击者可以替换整条哈希链，因此务必另行留存外部日志与备份。
 
-[//]: # (dopusk-en-source: f75dfd9c393d00e9b9a2410c8c95dd7eb41f1cb6af3bbc139f5d2b5381e0a400)
+[//]: # (dopusk-en-source: f8b5278aa24d02e0ae3678a87e0b1cba4d5c75af1147e05982ebf8d3a1f1232c)
