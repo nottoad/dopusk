@@ -33,6 +33,7 @@ import { recertification } from "./ru/recertification";
 import { requestForm } from "./ru/requestForm";
 import { requests } from "./ru/requests";
 import { resourceCard } from "./ru/resourceCard";
+import { serviceIdentities } from "./ru/serviceIdentities";
 import { settings } from "./ru/settings";
 import { setup } from "./ru/setup";
 import { shell } from "./ru/shell";
@@ -78,6 +79,7 @@ export const ru = {
   ...requestForm,
   ...requests,
   ...resourceCard,
+  ...serviceIdentities,
   ...settings,
   ...setup,
   ...shell,

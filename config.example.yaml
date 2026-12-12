@@ -76,6 +76,12 @@ systems:
       protectedAccounts:
         - dopusk-admin
         - ci-bot
+      # Optional: issue GitLab project/group access tokens for service identities.
+      # serviceCredentials:
+      #   enabled: true
+      #   scopes: [read_api]    # Exact set of GitLab resource access token scopes granted to every token, not an allowlist (default: [read_api]).
+      #   maxLevel: developer   # Maximum access level for service tokens (default: developer).
+      #   maxDays: 365          # Maximum token lifetime in days, 1-365 (default: 365).
     secrets:
       tokenEnv: GITLAB_ADMIN_TOKEN
     secretExpiresAt: "2027-06-01"

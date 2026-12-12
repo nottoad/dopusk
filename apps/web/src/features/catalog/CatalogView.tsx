@@ -32,6 +32,7 @@ import {
   catalogTagsQueryOptions,
   effectiveSettingsQueryOptions,
   meQueryOptions,
+  myServiceIdentitiesQueryOptions,
   personDetailQueryOptions,
   systemsQueryOptions,
 } from "../../services";
@@ -149,6 +150,24 @@ export function CatalogView({
   const userId = me?.person.id;
   const effectiveSettings = settingsQuery.data;
   const requestForOthers = canRequestForOthers(effectiveSettings, me);
+  const myServiceIdentitiesQuery = useQuery({
+    ...myServiceIdentitiesQueryOptions(),
+    enabled: Boolean(me) && !picker,
+  });
+  const myActiveServiceIdentities = useMemo(
+    () => (myServiceIdentitiesQuery.data?.items ?? []).filter((item) => item.status === "active"),
+    [myServiceIdentitiesQuery.data],
+  );
+  const ownServiceIdentityIds = useMemo(
+    () => new Set(myActiveServiceIdentities.map((item) => item.id)),
+    [myActiveServiceIdentities],
+  );
+  const hasOwnServiceIdentities = myActiveServiceIdentities.length > 0;
+  const canRequestForTarget = useCallback(
+    (targetId: number | undefined) =>
+      requestForOthers || (targetId !== undefined && ownServiceIdentityIds.has(targetId)),
+    [ownServiceIdentityIds, requestForOthers],
+  );
   const systems = systemsQuery.data?.items ?? [];
   const applications = useQuery(catalogApplicationsQueryOptions()).data?.items ?? [];
   const tagsQuery = useQuery(catalogTagsQueryOptions({ system: search.system }));
@@ -199,15 +218,19 @@ export function CatalogView({
 
   const urlForPersonQuery = useQuery({
     ...personDetailQueryOptions(search.for ?? 1),
-    enabled: Boolean(!picker && search.for && requestForOthers),
+    enabled: Boolean(!picker && search.for && canRequestForTarget(search.for)),
   });
   const lastSyncedForRef = useRef<number | undefined>(undefined);
 
   // Sync ?for=<id> entry from a person's page into draft when permitted.
   useEffect(() => {
     if (picker || !me || draftUserId !== me.person.id || !effectiveSettings) return;
+    if (!requestForOthers && myServiceIdentitiesQuery.isLoading) return;
 
-    if (!requestForOthers) {
+    const canKeepCurrentRecipient =
+      draft.recipient !== null && canRequestForTarget(draft.recipient.id);
+
+    if (!requestForOthers && !hasOwnServiceIdentities) {
       if (draft.recipientMode === "other" || draft.recipient !== null) {
         setRecipientResetNotice(true);
         updateDraft((prev) => ({
@@ -219,6 +242,26 @@ export function CatalogView({
       if (search.for !== undefined) {
         onUpdateSearch((prev) => ({ ...prev, for: undefined }), { replace: true });
       }
+      lastSyncedForRef.current = undefined;
+      return;
+    }
+
+    if (
+      !requestForOthers &&
+      draft.recipientMode === "other" &&
+      draft.recipient &&
+      !canKeepCurrentRecipient
+    ) {
+      setRecipientResetNotice(true);
+      updateDraft((prev) => ({
+        ...prev,
+        recipientMode: "me",
+        recipient: null,
+      }));
+    }
+
+    if (search.for !== undefined && !canRequestForTarget(search.for)) {
+      onUpdateSearch((prev) => ({ ...prev, for: undefined }), { replace: true });
       lastSyncedForRef.current = undefined;
       return;
     }
@@ -262,6 +305,9 @@ export function CatalogView({
     me,
     effectiveSettings,
     requestForOthers,
+    hasOwnServiceIdentities,
+    myServiceIdentitiesQuery.isLoading,
+    canRequestForTarget,
     search.for,
     urlForPersonQuery.data,
     draftUserId,
@@ -272,7 +318,12 @@ export function CatalogView({
   ]);
 
   const activeRecipient =
-    !picker && requestForOthers && draft.recipientMode === "other" ? draft.recipient : null;
+    !picker &&
+    draft.recipientMode === "other" &&
+    draft.recipient &&
+    canRequestForTarget(draft.recipient.id)
+      ? draft.recipient
+      : null;
   const activeRecipientId = activeRecipient?.id;
   const activeRecipientName = activeRecipient?.fullName ?? me?.person.fullName;
 
@@ -312,7 +363,8 @@ export function CatalogView({
     userId !== undefined &&
     draftUserId === userId &&
     settingsQuery.isSuccess &&
-    (!requestForOthers ||
+    (requestForOthers || !myServiceIdentitiesQuery.isLoading) &&
+    (!(requestForOthers || hasOwnServiceIdentities) ||
       (draftRecipientId !== undefined &&
         (search.for === undefined || search.for === draftRecipientId)));
   const canReconcile =
@@ -359,7 +411,7 @@ export function CatalogView({
     Boolean(requestAgainKey) && handledRequestAgainRef.current !== requestAgainKey;
   const requestAgainRecipientQuery = !settingsQuery.isSuccess
     ? settingsQuery
-    : requestForOthers && search.for !== undefined
+    : search.for !== undefined && canRequestForTarget(search.for)
       ? urlForPersonQuery
       : undefined;
   const requestAgainRecipientError =
@@ -724,10 +776,7 @@ export function CatalogView({
         (effectiveSettings.accessVisibility === "admins" && me.role === "admin")),
   );
   const showLabelsBar = Boolean(
-    requestForOthers &&
-      draft.recipientMode === "other" &&
-      draft.recipient &&
-      canSeeOtherAccessLabels,
+    activeRecipient && (ownServiceIdentityIds.has(activeRecipient.id) || canSeeOtherAccessLabels),
   );
 
   const isForbidden = catalogQuery.error instanceof ApiError && catalogQuery.error.is("forbidden");
@@ -1240,6 +1289,7 @@ export function CatalogView({
           isAdmin={me.role === "admin"}
           requestForOthersAllowed={requestForOthers}
           requestForOthersClosed={effectiveSettings?.requestForOthers === true && !requestForOthers}
+          ownServiceIdentities={myActiveServiceIdentities}
           recipientResetNotice={recipientResetNotice}
           draft={draft}
           requestAgainPending={requestAgainPending}

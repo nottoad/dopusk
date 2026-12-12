@@ -61,7 +61,7 @@ export function createDefaultConnectorRegistry(
     [GITHUB_CONNECTOR_TYPE]: (context: ConnectorContext) =>
       createGitHubConnector(context, { ...forClock, ...forRequest }),
     [GITLAB_CONNECTOR_TYPE]: (context: ConnectorContext) =>
-      createGitLabConnector(context, request ? { fetch: request } : undefined),
+      createGitLabConnector(context, { ...forClock, ...forRequest }),
     [GOOGLE_WORKSPACE_CONNECTOR_TYPE]: (context: ConnectorContext) =>
       createGoogleWorkspaceConnector(context, { ...forClock, ...forRequest }),
     [KUBERNETES_CONNECTOR_TYPE]: createKubernetesConnector,

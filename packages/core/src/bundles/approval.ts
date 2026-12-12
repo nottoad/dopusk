@@ -118,8 +118,18 @@ export async function decideBundleRequest(
     }
     throw new AppError("conflict", "Item is no longer pending", { reason: "item_not_pending" });
   }
+  const beneficiaryRow = await trx
+    .selectFrom("person")
+    .select("owner_id")
+    .where("id", "=", request.beneficiary_id)
+    .executeTakeFirst();
+  const beneficiaryOwnerId = beneficiaryRow?.owner_id ?? null;
   const actorId = String(principal.personId);
-  if (request.author_id === actorId || request.beneficiary_id === actorId) {
+  if (
+    request.author_id === actorId ||
+    request.beneficiary_id === actorId ||
+    beneficiaryOwnerId === actorId
+  ) {
     throw new AppError("forbidden", "Cannot decide your own request", { reason: "own_request" });
   }
   if (approvals.some((row) => row.approver_id === actorId)) {
@@ -179,6 +189,7 @@ export async function decideBundleRequest(
       settings,
       authorId: request.author_id,
       beneficiaryId: request.beneficiary_id,
+      beneficiaryOwnerId,
       priorApprovals: approvalsOf(item),
       owners: owners.get(entitlement.id)?.owners ?? [],
       systemOwners: owners.get(entitlement.id)?.systemOwners ?? [],

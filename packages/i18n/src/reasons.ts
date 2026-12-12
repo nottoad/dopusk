@@ -114,6 +114,9 @@ export const WRITING_REASON_CODES = {
     "ssh_grant_inactive",
     "ssh_key_unsupported",
     "ssh_ca_algorithm_unavailable",
+    "credential_inactive",
+    "service_credential_exists",
+    "owner_changed",
     "unknown",
   ],
   drift: [
@@ -271,6 +274,7 @@ export const WRITING_REASON_CODES = {
     "merge_owner_request_conflict",
     "merge_identity_link_untrusted",
     "merge_person_disabled",
+    "merge_service_identity",
     "person_merged",
     "sign_in_method_in_use",
     "last_sign_in_method",
@@ -283,5 +287,10 @@ export const WRITING_REASON_CODES = {
     "recertification_peer_approval_required",
     "agents_disabled",
     "scope_beyond_role",
+    "service_identities_disabled",
+    "service_identity_has_sign_in",
+    "owner_not_eligible",
+    "service_account_missing",
+    "service_identity",
   ],
 } as const;

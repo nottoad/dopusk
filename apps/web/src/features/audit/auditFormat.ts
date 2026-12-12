@@ -126,6 +126,11 @@ export const AUDIT_ACTION_KEYS: Readonly<Record<AuditAction, TranslationKey>> = 
   [AUDIT_ACTION.RECERTIFICATION_ITEM_DECIDED]: "audit.action.recertificationItemDecided",
   [AUDIT_ACTION.AGENT_CREDENTIAL_ISSUED]: "audit.action.agentCredentialIssued",
   [AUDIT_ACTION.AGENT_CREDENTIAL_REVOKED]: "audit.action.agentCredentialRevoked",
+  [AUDIT_ACTION.SERVICE_IDENTITY_CREATED]: "audit.action.serviceIdentityCreated",
+  [AUDIT_ACTION.SERVICE_IDENTITY_OWNER_CHANGED]: "audit.action.serviceIdentityOwnerChanged",
+  [AUDIT_ACTION.SERVICE_IDENTITY_RETIRED]: "audit.action.serviceIdentityRetired",
+  [AUDIT_ACTION.SERVICE_CREDENTIAL_ISSUED]: "audit.action.serviceCredentialIssued",
+  [AUDIT_ACTION.SERVICE_CREDENTIAL_DELIVERED]: "audit.action.serviceCredentialDelivered",
 };
 
 export const FILTERABLE_AUDIT_ACTIONS: readonly AuditAction[] = AUDIT_ACTIONS;
@@ -149,6 +154,7 @@ export const AUDIT_OBJECT_TYPE_KEYS: Readonly<Record<AuditObjectType, Translatio
   [AUDIT_OBJECT_TYPE.RECERTIFICATION_CAMPAIGN]: "audit.object.recertificationCampaign",
   [AUDIT_OBJECT_TYPE.RECERTIFICATION_ITEM]: "audit.object.recertificationItem",
   [AUDIT_OBJECT_TYPE.AGENT_CREDENTIAL]: "audit.object.agentCredential",
+  [AUDIT_OBJECT_TYPE.SERVICE_CREDENTIAL]: "audit.object.serviceCredential",
   [AUDIT_OBJECT_TYPE.ACCESS_BUNDLE]: "audit.object.accessBundle",
   [AUDIT_OBJECT_TYPE.BUNDLE_GRANT]: "audit.object.bundleGrant",
 };
@@ -567,6 +573,7 @@ const FIELD_LABELS: Readonly<Record<string, TranslationKey>> = {
   justification: "settings.justification.label",
   requestForOthers: "settings.requestForOthers.label",
   leadsManagementEnabled: "settings.leadsManagement.label",
+  serviceIdentitiesEnabled: "settings.serviceIdentities.label",
   recertificationEnabled: "settings.recertification.label",
   recertificationPeriodDays: "settings.recertification.period.label",
   recertificationDueDays: "settings.recertification.due.label",

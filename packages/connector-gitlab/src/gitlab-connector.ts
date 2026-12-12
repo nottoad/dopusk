@@ -10,20 +10,29 @@ import type {
   ConnectorErrorReason,
   ConnectorPerson,
   ConnectorSchema,
+  CreateServiceAccountOptions,
   ExternalMember,
   ExternalObject,
   GrantOptions,
   MutationResult,
+  RotateCredentialOptions,
+  RotatedCredentialResult,
+  ServiceAccountResult,
 } from "@dopusk/connector-kit";
-import { ConnectorError, ConnectorSecretRejectedError } from "@dopusk/connector-kit";
+import {
+  ConnectorCredentialInactiveError,
+  ConnectorError,
+  ConnectorSecretRejectedError,
+} from "@dopusk/connector-kit";
 import { z } from "zod";
 import {
+  createGitLabConnectorSchema,
   formatGitLabAccessLevel,
-  GITLAB_CONNECTOR_SCHEMA,
   type GitLabAllowedScope,
   type GitLabConnectionConfig,
   type GitLabExternalRef,
   type GitLabObjectKind,
+  type GitLabServiceCredentialsConfig,
   gitlabAccessLevelToNumber,
   gitlabConnectionSchema,
   gitlabExternalRefSchema,
@@ -36,6 +45,8 @@ import {
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 const DEFAULT_PER_PAGE = 100;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const RESOURCE_TOKEN_BOT_USERNAME_RE = /^(?:project|group)_\d+_bot_[a-z0-9]+$/i;
 
 export class GitLabRetryableError extends ConnectorError {
   constructor(reason: ConnectorErrorReason, technical: string, retryAfterMs?: number) {
@@ -112,9 +123,50 @@ const gitlabMemberSchema = z.object({
   expires_at: z.string().nullable().optional(),
 });
 
+const gitlabResourceAccessTokenSchema = z.object({
+  id: z.number().int(),
+  user_id: z.number().int(),
+  name: z.string(),
+  scopes: z.array(z.string()).default([]),
+  access_level: z.number().int().optional(),
+  expires_at: z.string().nullable().optional(),
+  active: z.boolean().optional(),
+  revoked: z.boolean().optional(),
+  state: z.string().optional(),
+});
+
+const gitlabCreatedAccessTokenSchema = gitlabResourceAccessTokenSchema.extend({
+  token: z.string().min(1).optional(),
+});
+
 type GitLabUser = z.output<typeof gitlabUserSchema>;
 type GitLabGroup = z.output<typeof gitlabGroupSchema>;
 type GitLabProject = z.output<typeof gitlabProjectSchema>;
+type GitLabResourceAccessToken = z.output<typeof gitlabResourceAccessTokenSchema>;
+
+function isResourceTokenBotUsername(username?: string | null): boolean {
+  return typeof username === "string" && RESOURCE_TOKEN_BOT_USERNAME_RE.test(username.trim());
+}
+
+function isActiveAccessToken(token: GitLabResourceAccessToken): boolean {
+  return (
+    token.revoked !== true &&
+    token.active !== false &&
+    (token.state === undefined || token.state === "active")
+  );
+}
+
+function extractResponseTokenSecret(bodyText: string): string[] {
+  try {
+    const parsed = JSON.parse(bodyText) as Record<string, unknown>;
+    if (typeof parsed.token === "string" && parsed.token.length > 0) {
+      return [parsed.token];
+    }
+  } catch {
+    // Ignore non-JSON bodies; callers still validate JSON separately.
+  }
+  return [];
+}
 
 function sanitizeText(text: string, token: string, extraSecrets: readonly string[] = []): string {
   const candidates = [token, ...extraSecrets];
@@ -334,7 +386,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
   }
 
   describe(): ConnectorSchema<GitLabExternalRef> {
-    return GITLAB_CONNECTOR_SCHEMA;
+    return createGitLabConnectorSchema(this.connection);
   }
 
   async check(): Promise<ConnectionCheck> {
@@ -537,7 +589,22 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
       { notFoundReason: "group_missing", objectLabel: parsed.canonical },
     );
 
-    return members.map((member) => ({
+    let visibleMembers = members;
+    if (members.some((member) => isResourceTokenBotUsername(member.username))) {
+      const tokens = await this.fetchAllPages(
+        `/${resource}/${encodedPath}/access_tokens`,
+        gitlabResourceAccessTokenSchema,
+        { notFoundReason: "group_missing", objectLabel: parsed.canonical },
+      );
+      const activeBotUserIds = new Set(
+        tokens.filter(isActiveAccessToken).map((token) => token.user_id),
+      );
+      visibleMembers = members.filter(
+        (member) => !isResourceTokenBotUsername(member.username) || activeBotUserIds.has(member.id),
+      );
+    }
+
+    return visibleMembers.map((member) => ({
       account: {
         externalId: String(member.id),
         login: member.username,
@@ -575,7 +642,8 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
       throw new ConnectorError("permanent", "unknown", "Invalid GitLab grant level");
     }
     const level = selected.data;
-    const targetBot = await this.assertAccountNotProtected(account);
+    const target = await this.assertAccountNotProtected(account);
+    const targetBot = target.bot;
 
     const resource = resourceCollection(parsedObj.kind);
     const encodedPath = encodeURIComponent(parsedObj.path);
@@ -690,20 +758,266 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
 
     this.assertScopeAllowed(parsedObj.canonical);
     assertNumericUserId(account.externalId);
-    const targetBot = await this.assertAccountNotProtected(account);
+    const target = await this.assertAccountNotProtected(account);
 
     const resource = resourceCollection(parsedObj.kind);
     const encodedPath = encodeURIComponent(parsedObj.path);
+    const resolvedUsername = target.username ?? account.login;
+    const tokenBotByName = isResourceTokenBotUsername(resolvedUsername);
+
+    if (
+      target.bot === true &&
+      (tokenBotByName || this.connection.serviceCredentials?.enabled === true)
+    ) {
+      const tokens = await this.fetchResourceAccessTokensOrEmpty(resource, encodedPath);
+      if (tokens === null) {
+        return { result: "already" };
+      }
+      const botUserId = Number(account.externalId);
+      const botTokens = tokens.filter((token) => token.user_id === botUserId);
+      if (botTokens.length > 0 || tokenBotByName) {
+        const activeTokens = botTokens.filter(isActiveAccessToken);
+        if (activeTokens.length === 0) {
+          return { result: "already" };
+        }
+        let revokedAny = false;
+        for (const token of activeTokens) {
+          const deleteResp = await this.rawRequest(
+            "DELETE",
+            `/${resource}/${encodedPath}/access_tokens/${token.id}`,
+            { allowStatuses: [404] },
+          );
+          if (deleteResp.status !== 404) {
+            revokedAny = true;
+          }
+        }
+        return { result: revokedAny ? "changed" : "already" };
+      }
+    }
+
     const resp = await this.rawRequest(
       "DELETE",
       `/${resource}/${encodedPath}/members/${account.externalId}`,
-      { allowStatuses: [404], diagnoseOwner: { targetBot } },
+      { allowStatuses: [404], diagnoseOwner: { targetBot: target.bot } },
     );
 
     if (resp.status === 404) {
       return { result: "already" };
     }
     return { result: "changed" };
+  }
+
+  async createServiceAccount(
+    ref: GitLabExternalRef,
+    options: CreateServiceAccountOptions,
+  ): Promise<ServiceAccountResult> {
+    const serviceCredentials = this.requireServiceCredentialsConfig();
+    const parsedRef = this.parseRef(ref);
+    const parsedObj = parseGitLabObject(parsedRef.object);
+    if (!parsedObj) {
+      throw new ConnectorError(
+        "permanent",
+        "group_missing",
+        `Invalid GitLab object identifier "${parsedRef.object}"`,
+      );
+    }
+
+    // All policy checks run before any network call so rejected targets cause zero requests.
+    this.assertScopeAllowed(parsedObj.canonical);
+
+    const name = options.name.trim();
+    if (name.length === 0 || name.length > 255) {
+      throw new ConnectorError(
+        "permanent",
+        "unknown",
+        "GitLab service token name must be between 1 and 255 characters",
+      );
+    }
+
+    const selected = gitlabExternalRefSchema.shape.level.safeParse(
+      options.level ?? parsedRef.level,
+    );
+    if (!selected.success) {
+      throw new ConnectorError("permanent", "unknown", "Invalid GitLab service token level");
+    }
+    const level = selected.data;
+    if (gitlabAccessLevelToNumber(level) > gitlabAccessLevelToNumber(serviceCredentials.maxLevel)) {
+      throw new ConnectorError(
+        "permanent",
+        "level_not_allowed",
+        `GitLab service token level "${level}" exceeds configured maxLevel "${serviceCredentials.maxLevel}"`,
+      );
+    }
+
+    const scopes = this.resolveServiceCredentialScopes(options.scopes, serviceCredentials);
+    const targetExpiresAt = this.resolveServiceTokenExpiresAt(
+      options.expiresAt,
+      serviceCredentials.maxDays,
+    );
+    const description = options.description?.trim().slice(0, 255) || undefined;
+
+    const resource = resourceCollection(parsedObj.kind);
+    const encodedPath = encodeURIComponent(parsedObj.path);
+    const existingTokens = await this.fetchAllPages(
+      `/${resource}/${encodedPath}/access_tokens`,
+      gitlabResourceAccessTokenSchema,
+      { notFoundReason: "group_missing", objectLabel: parsedObj.canonical },
+    );
+    const existing = existingTokens.find(
+      (token) => token.name === name && isActiveAccessToken(token),
+    );
+    if (existing) {
+      const expiresAt = parseGitLabDate(existing.expires_at);
+      if (!expiresAt) {
+        throw new ConnectorError(
+          "permanent",
+          "unknown",
+          `GitLab access token "${existing.id}" is missing a valid expires_at date`,
+        );
+      }
+      const botUser = await this.fetchUserById(existing.user_id);
+      return {
+        result: "already",
+        account: {
+          externalId: String(existing.user_id),
+          ...(botUser ? { login: botUser.username } : {}),
+        },
+        credentialId: String(existing.id),
+        expiresAt,
+      };
+    }
+
+    const createResp = await this.rawRequest("POST", `/${resource}/${encodedPath}/access_tokens`, {
+      body: {
+        name,
+        scopes,
+        access_level: gitlabAccessLevelToNumber(level),
+        expires_at: targetExpiresAt,
+        ...(description !== undefined ? { description } : {}),
+      },
+      allowStatuses: [404],
+    });
+    if (createResp.status === 404) {
+      throw new ConnectorError(
+        "permanent",
+        "group_missing",
+        `GitLab ${resource.slice(0, -1)} "${parsedObj.canonical}" not found`,
+      );
+    }
+
+    // Never return the raw token from createServiceAccount; keep it only for redaction if parsing fails.
+    const responseSecrets = extractResponseTokenSecret(createResp.bodyText);
+    const created = this.parseJson(
+      createResp.bodyText,
+      gitlabCreatedAccessTokenSchema,
+      `POST /${resource}/.../access_tokens`,
+      responseSecrets,
+    );
+    const expiresAt = parseGitLabDate(created.expires_at);
+    if (!expiresAt) {
+      throw new ConnectorError(
+        "permanent",
+        "unknown",
+        sanitizeText(
+          `GitLab access token "${created.id}" response is missing a valid expires_at date`,
+          this.token,
+          responseSecrets,
+        ),
+      );
+    }
+    const botUser = await this.fetchUserById(created.user_id, responseSecrets);
+    return {
+      result: "changed",
+      account: {
+        externalId: String(created.user_id),
+        ...(botUser ? { login: botUser.username } : {}),
+      },
+      credentialId: String(created.id),
+      expiresAt,
+    };
+  }
+
+  async rotateCredential(
+    ref: GitLabExternalRef,
+    account: ConnectorAccount,
+    options?: RotateCredentialOptions,
+  ): Promise<RotatedCredentialResult> {
+    const serviceCredentials = this.requireServiceCredentialsConfig();
+    const parsedRef = this.parseRef(ref);
+    const parsedObj = parseGitLabObject(parsedRef.object);
+    if (!parsedObj) {
+      throw new ConnectorError(
+        "permanent",
+        "group_missing",
+        `Invalid GitLab object identifier "${parsedRef.object}"`,
+      );
+    }
+
+    this.assertScopeAllowed(parsedObj.canonical);
+    assertNumericUserId(account.externalId);
+    const targetExpiresAt = this.resolveServiceTokenExpiresAt(
+      options?.expiresAt,
+      serviceCredentials.maxDays,
+    );
+
+    const resource = resourceCollection(parsedObj.kind);
+    const encodedPath = encodeURIComponent(parsedObj.path);
+    const tokens = await this.fetchAllPages(
+      `/${resource}/${encodedPath}/access_tokens`,
+      gitlabResourceAccessTokenSchema,
+      { notFoundReason: "group_missing", objectLabel: parsedObj.canonical },
+    );
+    const botUserId = Number(account.externalId);
+    const active = tokens.find(
+      (token) =>
+        token.user_id === botUserId &&
+        isActiveAccessToken(token) &&
+        (options?.credentialId === undefined || String(token.id) === options.credentialId),
+    );
+    if (!active) {
+      throw new ConnectorCredentialInactiveError(
+        `No active GitLab access token for bot "${account.externalId}" on "${parsedObj.canonical}"`,
+      );
+    }
+
+    const rotateResp = await this.rawRequest(
+      "POST",
+      `/${resource}/${encodedPath}/access_tokens/${active.id}/rotate`,
+      {
+        body: { expires_at: targetExpiresAt },
+        allowStatuses: [404],
+      },
+    );
+    if (rotateResp.status === 404) {
+      throw new ConnectorCredentialInactiveError(
+        `GitLab access token "${active.id}" on "${parsedObj.canonical}" is no longer active`,
+      );
+    }
+
+    const responseSecrets = extractResponseTokenSecret(rotateResp.bodyText);
+    const rotated = this.parseJson(
+      rotateResp.bodyText,
+      gitlabCreatedAccessTokenSchema,
+      `POST /${resource}/.../access_tokens/${active.id}/rotate`,
+      responseSecrets,
+    );
+    const expiresAt = parseGitLabDate(rotated.expires_at);
+    if (!expiresAt || typeof rotated.token !== "string" || rotated.token.length === 0) {
+      throw new ConnectorError(
+        "permanent",
+        "unknown",
+        sanitizeText(
+          `GitLab rotated access token "${rotated.id}" response is incomplete`,
+          this.token,
+          responseSecrets,
+        ),
+      );
+    }
+    return {
+      credentialId: String(rotated.id),
+      expiresAt,
+      secret: rotated.token,
+    };
   }
 
   async ensureAccount(person: ConnectorPerson): Promise<AccountResult> {
@@ -818,7 +1132,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
     if (this.isProtectedAccount([account.externalId, account.login])) {
       this.throwProtectedAccount(account.login ?? account.externalId);
     }
-    if (account.login !== undefined) {
+    if (account.login !== undefined && !isResourceTokenBotUsername(account.login)) {
       this.assertUsernameAllowed(account.login.trim());
     }
 
@@ -839,6 +1153,10 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
       `GET /users/${account.externalId}`,
     );
     await this.assertResolvedUserNotProtected(user);
+    // Resource access token bots cannot sign in; revoking their tokens disables them.
+    if (user.bot === true && isResourceTokenBotUsername(user.username)) {
+      return { result: "already" };
+    }
     this.assertUsernameAllowed(user.username);
 
     // Determine `already` before calling /block because GitLab's repeat-block response is undocumented.
@@ -864,7 +1182,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
     if (this.isProtectedAccount([account.externalId, account.login])) {
       this.throwProtectedAccount(account.login ?? account.externalId);
     }
-    if (account.login !== undefined) {
+    if (account.login !== undefined && !isResourceTokenBotUsername(account.login)) {
       this.assertUsernameAllowed(account.login.trim());
     }
 
@@ -885,6 +1203,10 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
       `GET /users/${account.externalId}`,
     );
     await this.assertResolvedUserNotProtected(user);
+    // Resource access token bots cannot sign in; revoking their tokens disables them.
+    if (user.bot === true && isResourceTokenBotUsername(user.username)) {
+      return { result: "already" };
+    }
     this.assertUsernameAllowed(user.username);
 
     if (user.state === "active") {
@@ -922,6 +1244,139 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
     return { result: "changed" };
   }
 
+  private requireServiceCredentialsConfig(): GitLabServiceCredentialsConfig {
+    const config = this.connection.serviceCredentials;
+    if (config?.enabled !== true) {
+      throw new ConnectorError(
+        "permanent",
+        "system_denied",
+        "GitLab service credentials are disabled in connection configuration",
+      );
+    }
+    return config;
+  }
+
+  private resolveServiceCredentialScopes(
+    requested: readonly string[] | undefined,
+    config: GitLabServiceCredentialsConfig,
+  ): string[] {
+    const allowed = new Set<string>(config.scopes);
+    const source = requested !== undefined ? requested : config.scopes;
+    if (source.length === 0) {
+      throw new ConnectorError(
+        "permanent",
+        "system_denied",
+        "GitLab service token requires at least one allowed scope",
+      );
+    }
+    const normalized: string[] = [];
+    const seen = new Set<string>();
+    for (const rawScope of source) {
+      const scope = rawScope.trim();
+      if (!allowed.has(scope)) {
+        throw new ConnectorError(
+          "permanent",
+          "system_denied",
+          `GitLab service token scope "${scope}" is outside configured serviceCredentials.scopes`,
+        );
+      }
+      if (!seen.has(scope)) {
+        seen.add(scope);
+        normalized.push(scope);
+      }
+    }
+    return normalized;
+  }
+
+  private resolveServiceTokenExpiresAt(expiresAt: Date | undefined, maxDays: number): string {
+    const nowMs = this.now();
+    const now = new Date(nowMs);
+    const todayUtcMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    const minDateMs = todayUtcMs + DAY_MS;
+    const maxDateMs = todayUtcMs + maxDays * DAY_MS;
+    if (expiresAt === undefined) {
+      return new Date(maxDateMs).toISOString().slice(0, 10);
+    }
+    if (Number.isNaN(expiresAt.getTime())) {
+      throw new ConnectorError(
+        "permanent",
+        "unknown",
+        "GitLab service token expiresAt is not a valid Date",
+      );
+    }
+    if (expiresAt.getTime() <= nowMs) {
+      throw new ConnectorError(
+        "permanent",
+        "unknown",
+        "GitLab service token expiresAt must be in the future",
+      );
+    }
+    const candidateMs = Date.UTC(
+      expiresAt.getUTCFullYear(),
+      expiresAt.getUTCMonth(),
+      expiresAt.getUTCDate() + 1,
+    );
+    const clampedMs = Math.max(minDateMs, Math.min(candidateMs, maxDateMs));
+    return new Date(clampedMs).toISOString().slice(0, 10);
+  }
+
+  private async fetchResourceAccessTokensOrEmpty(
+    resource: "groups" | "projects",
+    encodedPath: string,
+  ): Promise<GitLabResourceAccessToken[] | null> {
+    const items: GitLabResourceAccessToken[] = [];
+    const listSchema = z.array(gitlabResourceAccessTokenSchema);
+    let page = 1;
+    while (true) {
+      const resp = await this.rawRequest(
+        "GET",
+        `/${resource}/${encodedPath}/access_tokens?per_page=${this.perPage}&page=${page}`,
+        { allowStatuses: [404] },
+      );
+      if (resp.status === 404) {
+        return null;
+      }
+      const pageItems = this.parseJson(
+        resp.bodyText,
+        listSchema,
+        `GET /${resource}/.../access_tokens`,
+      );
+      items.push(...pageItems);
+      const hasNextHeader = resp.headers.has("x-next-page");
+      if (hasNextHeader) {
+        const nextRaw = resp.headers.get("x-next-page")?.trim() ?? "";
+        if (nextRaw === "") {
+          break;
+        }
+        const nextPage = Number(nextRaw);
+        if (!Number.isInteger(nextPage) || nextPage <= page) {
+          break;
+        }
+        page = nextPage;
+      } else {
+        if (pageItems.length < this.perPage) {
+          break;
+        }
+        page += 1;
+      }
+    }
+    return items;
+  }
+
+  private async fetchUserById(
+    userId: number,
+    extraSecrets: readonly string[] = [],
+  ): Promise<GitLabUser | undefined> {
+    const resp = await this.rawRequest("GET", `/users/${userId}`, {
+      allowStatuses: [404],
+      extraSecrets,
+    });
+    if (resp.status === 404) {
+      return undefined;
+    }
+    return this.parseJson(resp.bodyText, gitlabUserSchema, `GET /users/${userId}`, extraSecrets);
+  }
+
   private assertScopeAllowed(canonicalObject: string): void {
     if (!isObjectAllowedByScope(canonicalObject, this.allowedScope)) {
       throw new ConnectorError(
@@ -950,7 +1405,9 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
     );
   }
 
-  private async assertAccountNotProtected(account: ConnectorAccount): Promise<boolean | undefined> {
+  private async assertAccountNotProtected(
+    account: ConnectorAccount,
+  ): Promise<{ readonly bot: boolean | undefined; readonly username?: string }> {
     const isRoot = (identifiers: readonly (string | undefined)[]) =>
       identifiers.some((id) => id?.trim().toLowerCase() === "root");
     if (isRoot([account.externalId, account.login])) {
@@ -973,9 +1430,12 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
       if (isRoot(identifiers) || this.isTokenUserMatch(tokenUser, identifiers)) {
         this.throwProtectedAccount(user.username);
       }
-      return user.id === Number(account.externalId) ? user.bot : undefined;
+      return {
+        bot: user.id === Number(account.externalId) ? user.bot : undefined,
+        username: user.username,
+      };
     }
-    return undefined;
+    return { bot: undefined };
   }
 
   private async assertResolvedUserNotProtected(user: GitLabUser): Promise<void> {
@@ -1265,6 +1725,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
     bodyText: string,
     schema: TSchema,
     label: string,
+    extraSecrets: readonly string[] = [],
   ): z.output<TSchema> {
     let raw: unknown;
     try {
@@ -1273,7 +1734,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
       throw new ConnectorError(
         "permanent",
         "unknown",
-        sanitizeText(`GitLab returned invalid JSON for ${label}`, this.token),
+        sanitizeText(`GitLab returned invalid JSON for ${label}`, this.token, extraSecrets),
       );
     }
     const parsed = schema.safeParse(raw);
@@ -1281,7 +1742,7 @@ export class GitLabConnector implements Connector<GitLabExternalRef> {
       throw new ConnectorError(
         "permanent",
         "unknown",
-        sanitizeText(`GitLab response shape mismatch for ${label}`, this.token),
+        sanitizeText(`GitLab response shape mismatch for ${label}`, this.token, extraSecrets),
       );
     }
     return parsed.data;

@@ -21,6 +21,7 @@ import {
   createRequestMutationOptions,
   effectiveSettingsQueryOptions,
   meQueryOptions,
+  myServiceIdentitiesQueryOptions,
   settingsKeys,
 } from "../../services";
 import { resolveCartItemStatus } from "../catalog/CartPanel";
@@ -33,6 +34,7 @@ import {
 } from "../catalog/draftStore";
 import { resolveApproverPreview } from "../catalog/owners";
 import { useDraftReconcile } from "../catalog/useDraftReconcile";
+import { mapPersonAvatarKind } from "../people/peopleHelpers";
 import { BlockErrorState } from "../shell/StateScreens";
 import { accessLevelLabel, resolveRequestLevel } from "./accessLevel";
 import { RequestStepHeader } from "./RequestStepHeader";
@@ -52,13 +54,28 @@ export function RequestStep3View({ onBackToStep2, onCreated }: RequestStep3ViewP
   const me = meQuery.data;
   const effectiveSettings = settingsQuery.data;
   const requestForOthers = canRequestForOthers(effectiveSettings, me);
+  const myServiceIdentitiesQuery = useQuery({
+    ...myServiceIdentitiesQueryOptions(),
+    enabled: Boolean(me),
+  });
 
   const { draft, updateDraft, clearDraft } = useRequestDraft(me?.person.id);
 
   const draftRecipient = draft.recipientMode === "other" ? draft.recipient : null;
-  const activeRecipientId = requestForOthers ? draftRecipient?.id : undefined;
-  const needsRecipientSettings = draftRecipient !== null && !effectiveSettings;
-  const recipientSettingsError = needsRecipientSettings && settingsQuery.isError;
+  const isOwnServiceRecipient =
+    draftRecipient !== null &&
+    (myServiceIdentitiesQuery.data?.items ?? []).some(
+      (item) => item.id === draftRecipient.id && item.status === "active",
+    );
+  const canUseDraftRecipient = requestForOthers || isOwnServiceRecipient;
+  const activeRecipientId = canUseDraftRecipient ? draftRecipient?.id : undefined;
+  const needsRecipientSettings =
+    draftRecipient !== null &&
+    (!effectiveSettings || (!requestForOthers && myServiceIdentitiesQuery.isLoading));
+  const recipientSettingsError =
+    draftRecipient !== null &&
+    ((!effectiveSettings && settingsQuery.isError) ||
+      (!requestForOthers && myServiceIdentitiesQuery.isError));
   const hasDraftItems = draft.items.length > 0;
   const { catalogItemsById, catalogLoaded, catalogError, retryCatalog } = useDraftReconcile(
     activeRecipientId,
@@ -78,7 +95,7 @@ export function RequestStep3View({ onBackToStep2, onCreated }: RequestStep3ViewP
     [draft.items, catalogItemsById, catalogLoaded],
   );
 
-  const recipientPerson = (requestForOthers ? draftRecipient : null) ?? me?.person;
+  const recipientPerson = (canUseDraftRecipient ? draftRecipient : null) ?? me?.person;
 
   const levelFor = (item: (typeof sendableItems)[number]) =>
     item.level ?? resolveRequestLevel(catalogItemsById.get(item.entitlementId));
@@ -136,7 +153,11 @@ export function RequestStep3View({ onBackToStep2, onCreated }: RequestStep3ViewP
               return;
             }
             if (err.is("forbidden")) {
-              if (draft.recipientMode === "other" || draft.recipient !== null) {
+              if (
+                (err.reason === "request_for_others_off" ||
+                  err.reason === "request_for_others_closed") &&
+                (draft.recipientMode === "other" || draft.recipient !== null)
+              ) {
                 updateDraft((prev) => ({
                   ...prev,
                   recipientMode: "me",
@@ -174,6 +195,7 @@ export function RequestStep3View({ onBackToStep2, onCreated }: RequestStep3ViewP
               onRetry={() => {
                 if (recipientSettingsError) {
                   void settingsQuery.refetch();
+                  void myServiceIdentitiesQuery.refetch();
                 } else {
                   void retryCatalog();
                 }
@@ -243,7 +265,7 @@ export function RequestStep3View({ onBackToStep2, onCreated }: RequestStep3ViewP
                     <div className="row gap-ui-8">
                       <Avatar
                         seed={recipientPerson.login}
-                        kind={recipientPerson.kind === "guest" ? "external" : "person"}
+                        kind={mapPersonAvatarKind(recipientPerson.kind)}
                         size={24}
                       />
                       <span className="b">{recipientPerson.fullName}</span>

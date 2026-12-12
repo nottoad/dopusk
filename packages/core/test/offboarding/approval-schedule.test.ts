@@ -1205,5 +1205,172 @@ describe("offboarding approval and scheduled effective date", () => {
       expect(retried).toMatchObject({ status: "completed" });
       expect(await statusOf(leaver)).toBe("disabled");
     });
+
+    it("transfers owned service identities via explicit entry or defaultToPersonId on immediate, scheduled, and rescheduled offboarding, and holds on disabled or merged successor", async () => {
+      await setApproval(false);
+      const seedServiceIdentity = async (ownerId: string, login: string) => {
+        const row = await db
+          .insertInto("person")
+          .values({
+            login,
+            full_name: `Service ${login}`,
+            kind: "service",
+            status: "active",
+            owner_id: ownerId,
+            purpose: "Automated deployment",
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow();
+        return row.id;
+      };
+
+      // Immediate offboarding: explicit entry overrides defaultToPersonId.
+      const immediateLeaver = await newLeaver();
+      const explicitSuccessor = await newLeaver();
+      const defaultSuccessor = await newLeaver();
+      const siExplicit = await seedServiceIdentity(immediateLeaver, "svc.immediate.explicit");
+      const siDefault = await seedServiceIdentity(immediateLeaver, "svc.immediate.default");
+
+      const immediateResult = await request(adminOne, immediateLeaver, {
+        ownershipTransfer: {
+          defaultToPersonId: Number(defaultSuccessor),
+          serviceIdentities: [
+            { personId: Number(siExplicit), toPersonId: Number(explicitSuccessor) },
+          ],
+        },
+      });
+      expect("kind" in immediateResult && immediateResult.kind).toBe("offboarding");
+
+      const afterImmediate = await db
+        .selectFrom("person")
+        .select(["id", "owner_id", "status"])
+        .where("id", "in", [siExplicit, siDefault])
+        .orderBy("id", "asc")
+        .execute();
+      expect(afterImmediate).toEqual([
+        { id: siExplicit, owner_id: explicitSuccessor, status: "active" },
+        { id: siDefault, owner_id: defaultSuccessor, status: "active" },
+      ]);
+
+      const immediateAudit = await db
+        .selectFrom("audit_event")
+        .select(["object_id", "details"])
+        .where("action", "=", AUDIT_ACTION.SERVICE_IDENTITY_OWNER_CHANGED)
+        .where("object_id", "in", [siExplicit, siDefault])
+        .orderBy("object_id", "asc")
+        .execute();
+      expect(immediateAudit).toHaveLength(2);
+      expect(immediateAudit[0]?.details).toMatchObject({
+        source: "offboarding",
+        before: { ownerId: Number(immediateLeaver) },
+        after: { ownerId: Number(explicitSuccessor) },
+      });
+      expect(immediateAudit[1]?.details).toMatchObject({
+        source: "offboarding",
+        before: { ownerId: Number(immediateLeaver) },
+        after: { ownerId: Number(defaultSuccessor) },
+      });
+
+      // Scheduled offboarding: disabled or merged successor holds with existing blocked_reason,
+      // and rescheduling to an active successor completes the transfer.
+      const scheduledLeaver = await newLeaver();
+      const disabledSuccessor = await newLeaver();
+      const mergedSuccessor = await newLeaver();
+      const mergedKeeper = await newLeaver();
+      const finalSuccessor = await newLeaver();
+      const siScheduled = await seedServiceIdentity(scheduledLeaver, "svc.scheduled.transfer");
+
+      const firstDue = at(DAY);
+      const plan = await request(adminOne, scheduledLeaver, {
+        effectiveAt: firstDue,
+        ownershipTransfer: {
+          serviceIdentities: [
+            { personId: Number(siScheduled), toPersonId: Number(disabledSuccessor) },
+          ],
+        },
+      });
+      if ("kind" in plan) throw new Error("expected a scheduled plan");
+
+      await db
+        .updateTable("person")
+        .set({ status: "disabled", disabled_at: clock.now() })
+        .where("id", "=", disabledSuccessor)
+        .execute();
+      clock.advanceBy(DAY + MINUTE);
+
+      expect(await executeScheduledOffboarding(db, plan.id, options, new Date(firstDue))).toBe(
+        "blocked",
+      );
+      expect((await planOf(scheduledLeaver))[0]).toMatchObject({
+        status: "scheduled",
+        blocked_reason: "successor_disabled",
+        blocked_person_id: disabledSuccessor,
+      });
+      expect(
+        await db
+          .selectFrom("person")
+          .select(["owner_id", "status"])
+          .where("id", "=", siScheduled)
+          .executeTakeFirstOrThrow(),
+      ).toEqual({ owner_id: scheduledLeaver, status: "active" });
+
+      // Reschedule to a successor who then gets merged before the new due date.
+      const secondDue = at(DAY);
+      await rescheduleOffboarding(
+        db,
+        adminTwo,
+        Number(scheduledLeaver),
+        {
+          effectiveAt: secondDue,
+          ownershipTransfer: { defaultToPersonId: Number(mergedSuccessor) },
+        },
+        options,
+      );
+      await db
+        .updateTable("person")
+        .set({ status: "disabled", disabled_at: clock.now(), merged_into: mergedKeeper })
+        .where("id", "=", mergedSuccessor)
+        .execute();
+      clock.advanceBy(DAY + MINUTE);
+
+      expect(await executeScheduledOffboarding(db, plan.id, options, new Date(secondDue))).toBe(
+        "blocked",
+      );
+      expect((await planOf(scheduledLeaver))[0]).toMatchObject({
+        status: "scheduled",
+        blocked_reason: "successor_merged",
+        blocked_person_id: mergedSuccessor,
+      });
+
+      // Reschedule to an active successor and run at the new date.
+      const thirdDue = at(DAY);
+      await rescheduleOffboarding(
+        db,
+        adminOne,
+        Number(scheduledLeaver),
+        {
+          effectiveAt: thirdDue,
+          ownershipTransfer: {
+            serviceIdentities: [
+              { personId: Number(siScheduled), toPersonId: Number(finalSuccessor) },
+            ],
+          },
+        },
+        options,
+      );
+      clock.advanceBy(DAY + MINUTE);
+
+      expect(await executeScheduledOffboarding(db, plan.id, options, new Date(thirdDue))).toBe(
+        "executed",
+      );
+      expect(await statusOf(scheduledLeaver)).toBe("disabled");
+      expect(
+        await db
+          .selectFrom("person")
+          .select(["owner_id", "status"])
+          .where("id", "=", siScheduled)
+          .executeTakeFirstOrThrow(),
+      ).toEqual({ owner_id: finalSuccessor, status: "active" });
+    });
   });
 });

@@ -263,7 +263,7 @@ async function toQueueItem(
     bundle_name: string | null;
   },
   author: PersonSummaryRow,
-  beneficiary: PersonSummaryRow,
+  beneficiary: PersonSummaryRow & { owner_id?: string | null },
   step: 1 | 2,
   stepsTotal: 1 | 2,
   caller: Caller,
@@ -301,7 +301,7 @@ async function toQueueItem(
     ...(row.level !== null ? { level: row.level } : {}),
     step,
     stepsTotal,
-    isOwn: row.author_id === pid || row.beneficiary_id === pid,
+    isOwn: row.author_id === pid || row.beneficiary_id === pid || beneficiary.owner_id === pid,
     ...(row.bundle_id !== null && row.bundle_code !== null && row.bundle_name !== null
       ? { bundle: { id: Number(row.bundle_id), code: row.bundle_code, name: row.bundle_name } }
       : {}),
@@ -389,7 +389,11 @@ export async function listPendingApprovals(
       .where("request_item_id", "in", itemIds)
       .orderBy("step", "asc")
       .execute(),
-    db.selectFrom("person").select(PERSON_COLUMNS).where("id", "in", personIds).execute(),
+    db
+      .selectFrom("person")
+      .select([...PERSON_COLUMNS, "owner_id"])
+      .where("id", "in", personIds)
+      .execute(),
   ]);
 
   const bundleContexts = await loadBundleItemContexts(
@@ -428,6 +432,7 @@ export async function listPendingApprovals(
       settings,
       authorId: row.author_id,
       beneficiaryId: row.beneficiary_id,
+      beneficiaryOwnerId: beneficiary.owner_id,
       priorApprovals: approvalsByItem.get(row.item_id) ?? [],
       owners: ownersByEnt.get(row.entitlement_id)?.owners ?? [],
       systemOwners: ownersByEnt.get(row.entitlement_id)?.systemOwners ?? [],
@@ -576,7 +581,11 @@ export async function listDecidedApprovals(
   const personIds = [...new Set(page.flatMap((row) => [row.author_id, row.beneficiary_id]))];
   const [settings, persons] = await Promise.all([
     getSettings(db),
-    db.selectFrom("person").select(PERSON_COLUMNS).where("id", "in", personIds).execute(),
+    db
+      .selectFrom("person")
+      .select([...PERSON_COLUMNS, "owner_id"])
+      .where("id", "in", personIds)
+      .execute(),
   ]);
   const personById = new Map(persons.map((person) => [person.id, person]));
 
@@ -778,6 +787,15 @@ export async function autoApproveOwnerRequest(
     request.author_id !== String(actor.personId) ||
     request.author_id === request.beneficiary_id
   ) {
+    return { decidedItemIds, receipts };
+  }
+
+  const beneficiary = await trx
+    .selectFrom("person")
+    .select("owner_id")
+    .where("id", "=", request.beneficiary_id)
+    .executeTakeFirst();
+  if (beneficiary?.owner_id === request.author_id) {
     return { decidedItemIds, receipts };
   }
 
@@ -1021,8 +1039,19 @@ export async function decideRequestItem(
         throw new AppError("conflict", "Item is no longer pending", { reason: "item_not_pending" });
       }
 
+      const beneficiaryRow = await trx
+        .selectFrom("person")
+        .select("owner_id")
+        .where("id", "=", request.beneficiary_id)
+        .executeTakeFirst();
+      const beneficiaryOwnerId = beneficiaryRow?.owner_id ?? null;
+
       const actorPersonIdStr = String(principal.personId);
-      if (request.author_id === actorPersonIdStr || request.beneficiary_id === actorPersonIdStr) {
+      if (
+        request.author_id === actorPersonIdStr ||
+        request.beneficiary_id === actorPersonIdStr ||
+        beneficiaryOwnerId === actorPersonIdStr
+      ) {
         throw new AppError("forbidden", "Cannot decide your own request", {
           reason: "own_request",
         });
@@ -1066,6 +1095,7 @@ export async function decideRequestItem(
         settings,
         authorId: request.author_id,
         beneficiaryId: request.beneficiary_id,
+        beneficiaryOwnerId,
         priorApprovals: priorApprovalRows,
         owners: ownersByEnt.get(entitlement.id)?.owners ?? [],
         systemOwners: ownersByEnt.get(entitlement.id)?.systemOwners ?? [],

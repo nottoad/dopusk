@@ -110,6 +110,11 @@ const BACKEND_AUDIT_ACTIONS = [
   "recertification.item_decided",
   "agent_credential.issued",
   "agent_credential.revoked",
+  "service_identity.created",
+  "service_identity.owner_changed",
+  "service_identity.retired",
+  "service_credential.issued",
+  "service_credential.delivered",
 ] as const;
 
 const BACKEND_OBJECT_TYPES = [
@@ -131,6 +136,7 @@ const BACKEND_OBJECT_TYPES = [
   "recertification_campaign",
   "recertification_item",
   "agent_credential",
+  "service_credential",
   "access_bundle",
   "bundle_grant",
 ] as const;

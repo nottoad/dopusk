@@ -15,6 +15,8 @@ Sign in through your organization's identity provider (**Sign in with SSO**): do
 
 Open the account menu in the header and choose **My sessions** to see your devices, IP addresses, sign-in times, and expiry times. You can end an individual session or end all other sessions after confirmation; your current session remains active.
 
+Choose **Agent keys** in the same account menu to manage scoped credentials for MCP agents acting on your behalf ([MCP.md](./MCP.md)). When agent access is enabled by an administrator, click **Issue key**, optionally set a label (up to 64 characters), pick scopes and a lifetime (1–90 days), and copy the key once before closing the dialog—it is not shown again. You can revoke any active key at any time, including while agent access is turned off.
+
 ## Home
 
 **Home** (`/`) opens work resources in a new tab. It shows active access with a resource link and combines roles that open the same address into one tile. Search by resource name, host, or system. Use the pin button to keep a tile at the top for your account in this browser.
@@ -128,6 +130,26 @@ Open **People** (`/people`) to search employees and guests by name or login (off
 Open a person's page (`/people/:id`) to view their details, the resources they own, and—depending on visibility settings—their active access and request history. You always see your own full page. When requesting for others is allowed, click **Request access** from a person's page to open the catalog with that recipient pre-selected.
 
 ![Person page](screens/en/light/10-person-detail.png)
+
+## Service identities
+
+When an administrator enables service identities (or when you already own one), **Service identities** (`/service-identities`) appears in your navigation.
+
+- **Create:** click **Create service identity** and enter a display name, unique login, and purpose. New service identities start active with no access and cannot sign in to the panel.
+- **Request access:** open **Catalog** and choose your service identity as the recipient in the cart—you can request access for your own service identities even when requesting for other people is turned off. Because you own the identity, separation of duties prevents you from approving requests for it.
+- **Retire:** click **Retire** on the **Service identities** screen or on the identity's card (`/people/:id`) to disable it and revoke all its active access. Your own person card also lists the service identities you own.
+
+### Issue a token
+
+When a service identity holds active access in a system that issues access tokens (such as GitLab project or group access tokens), only its current owner can issue a token:
+
+1. Open the service identity's card (`/people/:id`), find **Access tokens**, and click **Issue token** next to the active access item. Browser pickup requires a current browser that supports ML-KEM-768.
+2. Confirm **Issue token**. Issuing rotates the token in the target system and immediately revokes the previous token, so anything using the old token stops working right away.
+3. Keep the dialog open until the token is ready, then click **Copy token** before closing with **Done**.
+
+The token expires at the earlier of the grant expiry date and the system's maximum token lifetime (`min(grant expiry, maxDays)`). Extending the grant does not extend a token already issued; issue a new token after extension.
+
+The token is sealed to your browser for a five-minute pickup window, shown once, and never stored in dopusk or sent by email. Keep the token private. If you close the dialog before copying—or if pickup expires—click **Issue token** again to rotate and receive a fresh token. If rotation fails because the token is no longer active in the target system, revoke or wait for the grant to close and submit a new access request, or contact an administrator.
 
 ## For resource owners
 

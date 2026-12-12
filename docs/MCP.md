@@ -34,7 +34,7 @@ A signed-in person issues a credential for themselves from the panel session. Th
 
 | Request | What it does |
 |---|---|
-| `POST /api/me/agent-credentials` with `{ "scopes": ["mcp:read"], "ttlDays": 30 }` | Issues a credential and returns `{ credential: { id, scopes, createdAt, expiresAt }, token }` with `Cache-Control: no-store`. |
+| `POST /api/me/agent-credentials` with `{ "label": "CI helper", "scopes": ["mcp:read"], "ttlDays": 30 }` | Issues a credential (`label` is optional, 1–64 characters) and returns `{ credential: { id, label?, scopes, createdAt, expiresAt }, token }` with `Cache-Control: no-store`. |
 | `GET /api/me/agent-credentials` | Lists your credentials, revoked and expired ones included, without the secret. |
 | `DELETE /api/me/agent-credentials/:id` | Revokes one of your credentials. |
 | `GET /api/admin/agent-credentials` and `DELETE /api/admin/agent-credentials/:id` | An administrator lists and revokes the credentials of anyone. |
@@ -43,7 +43,7 @@ The server generates the token (`dpsk_ag_` and 32 random bytes as unpadded base6
 
 The lifetime is 1 to 90 days and the scopes are those of the [tools table](#tools-and-scopes). A scope beyond your current role is refused with `403` and the reason `scope_beyond_role` and is never trimmed silently: `mcp:drift` needs the administrator role. The endpoint still checks expiration, revocation, current role, active status and sign-in ban on every call, and takes the intersection of the scopes and the current role. A sign-in ban or deactivation revokes existing credentials permanently.
 
-Another person's credential answers `404` on the routes under `/api/me`, as an unknown or already revoked one does, so its existence stays hidden. A credential holds no label and no last-use time yet; tell your credentials apart by creation and expiration time and by scopes.
+Another person's credential answers `404` on the routes under `/api/me`, as an unknown or already revoked one does, so its existence stays hidden. A credential can carry an optional `label` (1–64 trimmed characters without control characters), returned in both `/api/me/agent-credentials` and `/api/admin/agent-credentials`; a last-use time is not recorded yet.
 
 Issuing and revoking write an `agent_credential.issued` or `agent_credential.revoked` event to the audit log with the person's identity and the credential ID, scopes and expiration, and the storage change and the event commit together. The event holds neither the token nor its digest. The former `dopusk agent-token` commands are gone; events they recorded earlier stay in the log as `cli.command`.
 

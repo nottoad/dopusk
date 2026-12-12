@@ -6,6 +6,7 @@ export const nav = {
   "nav.catalog": "权限目录",
   "nav.requests": "申请",
   "nav.people": "人员",
+  "nav.serviceIdentities": "服务身份",
   "nav.group.owners": "负责人",
   "nav.approvals": "审批",
   "nav.recertification": "权限复核",

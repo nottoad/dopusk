@@ -130,6 +130,7 @@ export interface NormalizedOwnershipTransfer {
   readonly defaultToPersonId?: string;
   readonly systems: ReadonlyMap<string, { toPersonId: string; path: string }>;
   readonly entitlements: ReadonlyMap<string, { toPersonId: string; path: string }>;
+  readonly serviceIdentities: ReadonlyMap<string, { toPersonId: string; path: string }>;
   readonly uniqueRecipientIds: readonly string[];
   readonly recipientPaths: ReadonlyMap<string, string>;
 }
@@ -138,6 +139,7 @@ export interface LockedRecipientRow {
   readonly id: string;
   readonly login: string;
   readonly full_name: string;
+  readonly kind: string;
   readonly status: string;
   readonly merged_into: string | null;
 }
@@ -156,6 +158,15 @@ interface TransferredEntitlementOwnershipAudit {
   readonly entitlementCode: string;
   readonly entitlementName: string;
   readonly systemCode: string;
+  readonly toPersonId: number;
+  readonly toPersonLogin: string;
+  readonly toPersonName: string;
+}
+
+interface TransferredServiceIdentityAudit {
+  readonly personId: number;
+  readonly personLogin: string;
+  readonly personName: string;
   readonly toPersonId: number;
   readonly toPersonLogin: string;
   readonly toPersonName: string;
@@ -232,6 +243,26 @@ export function normalizeOwnershipTransfer(
     }
   }
 
+  const serviceIdentities = new Map<string, { toPersonId: string; path: string }>();
+  if (raw.serviceIdentities) {
+    for (let i = 0; i < raw.serviceIdentities.length; i += 1) {
+      const entry = raw.serviceIdentities[i];
+      if (!entry) continue;
+      const siPath = `ownershipTransfer.serviceIdentities.${i}.personId`;
+      const siId = normalizePositiveId(entry.personId, siPath, "service identity ID");
+      if (serviceIdentities.has(siId)) {
+        throw new AppError("validation", "Duplicate personId in ownership transfer", {
+          issues: [{ path: siPath, message: "Duplicate personId in ownership transfer" }],
+        });
+      }
+      const toPersonId = registerRecipient(
+        entry.toPersonId,
+        `ownershipTransfer.serviceIdentities.${i}.toPersonId`,
+      );
+      serviceIdentities.set(siId, { toPersonId, path: siPath });
+    }
+  }
+
   const uniqueRecipientIds = [...recipientPaths.keys()].sort((a, b) => {
     const diff = BigInt(a) - BigInt(b);
     return diff < 0n ? -1 : diff > 0n ? 1 : 0;
@@ -241,6 +272,7 @@ export function normalizeOwnershipTransfer(
     defaultToPersonId === undefined &&
     systems.size === 0 &&
     entitlements.size === 0 &&
+    serviceIdentities.size === 0 &&
     uniqueRecipientIds.length === 0
   ) {
     return undefined;
@@ -250,6 +282,7 @@ export function normalizeOwnershipTransfer(
     defaultToPersonId,
     systems,
     entitlements,
+    serviceIdentities,
     uniqueRecipientIds,
     recipientPaths,
   };
@@ -269,7 +302,7 @@ export async function lockPersonAndRecipients(
   if (beforeIds.length > 0) {
     const rows = await trx
       .selectFrom("person")
-      .select(["id", "login", "full_name", "status", "merged_into"])
+      .select(["id", "login", "full_name", "kind", "status", "merged_into"])
       .where("id", "in", beforeIds)
       .orderBy("id", "asc")
       .forKeyShare()
@@ -291,7 +324,7 @@ export async function lockPersonAndRecipients(
   if (afterIds.length > 0) {
     const rows = await trx
       .selectFrom("person")
-      .select(["id", "login", "full_name", "status", "merged_into"])
+      .select(["id", "login", "full_name", "kind", "status", "merged_into"])
       .where("id", "in", afterIds)
       .orderBy("id", "asc")
       .forKeyShare()
@@ -302,6 +335,14 @@ export async function lockPersonAndRecipients(
   }
 
   return { person, lockedRecipients };
+}
+
+function assertServiceIdentityOwnerEligible(row: LockedRecipientRow, path: string): void {
+  if (row.kind !== "employee" && row.kind !== "guest") {
+    throw new AppError("validation", "Service identity owner must be an active employee or guest", {
+      issues: [{ path, message: `Person ${row.login} cannot own a service identity` }],
+    });
+  }
 }
 
 function assertValidTransferRecipients(
@@ -931,6 +972,59 @@ export async function validateLockedOffboardingTarget(
         }
       }
     }
+
+    if (
+      ownershipTransfer.serviceIdentities.size > 0 ||
+      ownershipTransfer.defaultToPersonId !== undefined
+    ) {
+      const ownedServiceIdentities =
+        person.kind === "service"
+          ? []
+          : await trx
+              .selectFrom("person")
+              .select("id")
+              .where("kind", "=", "service")
+              .where("owner_id", "=", person.id)
+              .where("status", "!=", "disabled")
+              .where("merged_into", "is", null)
+              .execute();
+      const ownedSiIds = new Set(ownedServiceIdentities.map((s) => s.id));
+      for (const [siId, entry] of ownershipTransfer.serviceIdentities) {
+        if (!ownedSiIds.has(siId)) {
+          throw new AppError(
+            "validation",
+            "Service identity is not actively owned by the offboarded person",
+            {
+              issues: [
+                {
+                  path: entry.path,
+                  message: `Person does not actively own service identity ${siId}`,
+                },
+              ],
+            },
+          );
+        }
+        const recipient = lockedRecipients.get(entry.toPersonId);
+        if (recipient) {
+          assertServiceIdentityOwnerEligible(
+            recipient,
+            entry.path.replace(/\.personId$/, ".toPersonId"),
+          );
+        }
+      }
+      if (
+        ownershipTransfer.defaultToPersonId !== undefined &&
+        ownedServiceIdentities.some((s) => !ownershipTransfer.serviceIdentities.has(s.id))
+      ) {
+        const defaultRecipient = lockedRecipients.get(ownershipTransfer.defaultToPersonId);
+        if (defaultRecipient) {
+          assertServiceIdentityOwnerEligible(
+            defaultRecipient,
+            "ownershipTransfer.defaultToPersonId",
+          );
+        }
+      }
+    }
   }
 
   return { person, lockedRecipients, targetAuthUser };
@@ -975,6 +1069,42 @@ export async function runOffboarding(
   const { ownershipTransfer, justification, now } = input;
   const admin = { personId: input.authorPersonId };
   const attemptUnconfigured = new Set<string>();
+
+  // Lock active service identities owned by this person in ascending ID order after the owner
+  // lock and before any audit insert so concurrent retirements or offboardings serialize cleanly.
+  const ownedServiceIdentities =
+    person.kind === "service"
+      ? []
+      : await trx
+          .selectFrom("person")
+          .selectAll()
+          .where("kind", "=", "service")
+          .where("owner_id", "=", person.id)
+          .where("status", "!=", "disabled")
+          .where("merged_into", "is", null)
+          .orderBy("id", "asc")
+          .forUpdate()
+          .execute();
+
+  if (ownershipTransfer && ownershipTransfer.serviceIdentities.size > 0) {
+    const ownedSiIds = new Set(ownedServiceIdentities.map((s) => s.id));
+    for (const [siId, entry] of ownershipTransfer.serviceIdentities) {
+      if (!ownedSiIds.has(siId)) {
+        throw new AppError(
+          "validation",
+          "Service identity is not actively owned by the offboarded person",
+          {
+            issues: [
+              {
+                path: entry.path,
+                message: `Person does not actively own service identity ${siId}`,
+              },
+            ],
+          },
+        );
+      }
+    }
+  }
 
   await trx
     .updateTable("person")
@@ -1321,6 +1451,87 @@ export async function runOffboarding(
     }
   }
 
+  const transferredServiceIdentities: TransferredServiceIdentityAudit[] = [];
+  const retiredServiceIdentityIds: number[] = [];
+  for (const si of ownedServiceIdentities) {
+    const explicit = ownershipTransfer?.serviceIdentities.get(si.id);
+    const toPersonId = explicit?.toPersonId ?? ownershipTransfer?.defaultToPersonId;
+    if (toPersonId !== undefined) {
+      const recipient = lockedRecipients.get(toPersonId);
+      if (!recipient) {
+        continue;
+      }
+      assertServiceIdentityOwnerEligible(
+        recipient,
+        explicit
+          ? explicit.path.replace(/\.personId$/, ".toPersonId")
+          : "ownershipTransfer.defaultToPersonId",
+      );
+      await trx
+        .updateTable("person")
+        .set({ owner_id: recipient.id })
+        .where("id", "=", si.id)
+        .execute();
+      await record({
+        action: AUDIT_ACTION.SERVICE_IDENTITY_OWNER_CHANGED,
+        objectType: AUDIT_OBJECT_TYPE.PERSON,
+        objectId: Number(si.id),
+        details: {
+          personId: Number(si.id),
+          personLogin: si.login,
+          personName: si.full_name,
+          source: "offboarding",
+          before: { ownerId: Number(person.id) },
+          after: { ownerId: Number(recipient.id) },
+        },
+      });
+      transferredServiceIdentities.push({
+        personId: Number(si.id),
+        personLogin: si.login,
+        personName: si.full_name,
+        toPersonId: Number(recipient.id),
+        toPersonLogin: recipient.login,
+        toPersonName: recipient.full_name,
+      });
+    } else {
+      const siTarget = await validateLockedOffboardingTarget(
+        trx,
+        { person: si, lockedRecipients: new Map() },
+        undefined,
+        now,
+      );
+      const siRun = await runOffboarding(
+        trx,
+        record,
+        {
+          target: siTarget,
+          authorPersonId: admin.personId,
+          justification,
+          ownershipTransfer: undefined,
+          now,
+        },
+        options,
+      );
+      for (const code of siRun.unconfiguredAccountSystemCodes) {
+        attemptUnconfigured.add(code);
+      }
+      await record({
+        action: AUDIT_ACTION.SERVICE_IDENTITY_RETIRED,
+        objectType: AUDIT_OBJECT_TYPE.PERSON,
+        objectId: Number(si.id),
+        details: {
+          personId: Number(si.id),
+          personLogin: si.login,
+          personName: si.full_name,
+          ownerId: Number(person.id),
+          requestId: Number(siRun.request.id),
+          comment: justification,
+        },
+      });
+      retiredServiceIdentityIds.push(Number(si.id));
+    }
+  }
+
   const candidateEntIds = new Set(removedDirect.map((r) => r.entitlement_id));
   if (removedSystem.length > 0) {
     const systemEnts = await trx
@@ -1441,6 +1652,8 @@ export async function runOffboarding(
         : {}),
       ...(transferredSystemOwnerships.length > 0 ? { transferredSystemOwnerships } : {}),
       ...(transferredEntitlementOwnerships.length > 0 ? { transferredEntitlementOwnerships } : {}),
+      ...(transferredServiceIdentities.length > 0 ? { transferredServiceIdentities } : {}),
+      ...(retiredServiceIdentityIds.length > 0 ? { retiredServiceIdentityIds } : {}),
       ...(unconfiguredList.length > 0 ? { unconfiguredAccountSystemCodes: unconfiguredList } : {}),
     },
   });

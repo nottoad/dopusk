@@ -189,6 +189,9 @@ export function SettingsView() {
   const leadsManagementLabel = (enabled: boolean): string =>
     t(enabled ? "settings.leadsManagement.on" : "settings.leadsManagement.off");
 
+  const serviceIdentitiesLabel = (enabled: boolean): string =>
+    t(enabled ? "settings.serviceIdentities.on" : "settings.serviceIdentities.off");
+
   const offboardingApprovalLabel = (enabled: boolean): string =>
     t(enabled ? "settings.offboardingApproval.on" : "settings.offboardingApproval.off");
 
@@ -367,6 +370,13 @@ export function SettingsView() {
         willBe: leadsManagementLabel(values.leadsManagementEnabled),
       });
     }
+    if (modifiedFields.has("serviceIdentitiesEnabled")) {
+      entries.push({
+        field: "serviceIdentitiesEnabled",
+        was: serviceIdentitiesLabel(serverSettings.serviceIdentitiesEnabled),
+        willBe: serviceIdentitiesLabel(values.serviceIdentitiesEnabled),
+      });
+    }
     if (modifiedFields.has("offboardingRequiresApproval")) {
       entries.push({
         field: "offboardingRequiresApproval",
@@ -510,6 +520,8 @@ export function SettingsView() {
         return t("settings.requestForOthers.label");
       case "leadsManagementEnabled":
         return t("settings.leadsManagement.label");
+      case "serviceIdentitiesEnabled":
+        return t("settings.serviceIdentities.label");
       case "offboardingRequiresApproval":
         return t("settings.offboardingApproval.label");
       case "reconcileModeRequiresApproval":
@@ -1478,6 +1490,34 @@ export function SettingsView() {
                   >
                     <Checkbox
                       label={t("settings.offboardingApproval.enable")}
+                      checked={field.state.value}
+                      onCheckedChange={(checked) => field.handleChange(checked)}
+                    />
+                  </SettingRow>
+                )}
+              </form.Field>
+            </PanelBody>
+          </Panel>
+
+          <Panel>
+            <PanelHeader title={t("settings.section.serviceIdentities")} />
+            <PanelBody pad>
+              <form.Field name="serviceIdentitiesEnabled">
+                {(field) => (
+                  <SettingRow
+                    label={t("settings.serviceIdentities.label")}
+                    description={t("settings.serviceIdentities.desc")}
+                    modified={modifiedFields.has("serviceIdentitiesEnabled")}
+                    meta={renderFieldMeta(
+                      "serviceIdentitiesEnabled",
+                      serviceIdentitiesLabel(serverSettings.serviceIdentitiesEnabled),
+                      previousServerSettings
+                        ? serviceIdentitiesLabel(previousServerSettings.serviceIdentitiesEnabled)
+                        : undefined,
+                    )}
+                  >
+                    <Checkbox
+                      label={t("settings.serviceIdentities.enable")}
                       checked={field.state.value}
                       onCheckedChange={(checked) => field.handleChange(checked)}
                     />

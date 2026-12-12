@@ -41,6 +41,8 @@ export const effectiveSettingsResponseSchema = z.object({
   }),
   accessVisibility: accessVisibilitySchema,
   requestVisibility: requestVisibilitySchema,
+  serviceIdentitiesEnabled: z.boolean(),
+  agentsEnabled: z.boolean(),
 });
 export type EffectiveSettingsResponse = z.infer<typeof effectiveSettingsResponseSchema>;
 
@@ -112,6 +114,7 @@ export const adminSettingsSchema = z.object({
   requestForOthers: requestForOthersPolicySchema,
   leadsManagementEnabled: z.boolean(),
   agentsEnabled: z.boolean(),
+  serviceIdentitiesEnabled: z.boolean(),
   autoCancelDays: z.number().int().nonnegative(),
   registration: registrationSettingSchema,
   extensionWindowDays: extensionWindowDaysSchema,
@@ -195,6 +198,7 @@ export const updateAdminSettingsBodySchema = z.object({
     requestForOthers: requestForOthersPolicySchema.optional(),
     leadsManagementEnabled: z.boolean().optional(),
     agentsEnabled: z.boolean().optional(),
+    serviceIdentitiesEnabled: z.boolean().optional(),
     autoCancelDays: z.number().int().nonnegative().optional(),
     registration: z
       .object({

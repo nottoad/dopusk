@@ -42,6 +42,13 @@ const PRIMARY_ITEMS: readonly NavItem[] = [
   { id: "people", to: "/people", labelKey: "nav.people", icon: "people" },
 ];
 
+const SERVICE_IDENTITIES_ITEM: NavItem = {
+  id: "service-identities",
+  to: "/service-identities",
+  labelKey: "nav.serviceIdentities",
+  icon: "users",
+};
+
 const SETUP_ITEM: NavItem = {
   id: "setup",
   to: "/admin/setup",
@@ -74,6 +81,7 @@ export interface NavVisibilityOptions {
   recertificationEnabled?: boolean;
   recertificationPendingCount?: number;
   hasRecertificationTasks?: boolean;
+  showServiceIdentities?: boolean;
 }
 
 // setupOpenSteps is defined only while initial setup is not finished; 0 hides the counter.
@@ -83,10 +91,13 @@ export function getNavGroups(
   setupOpenSteps?: number,
   options: NavVisibilityOptions = {},
 ): NavGroup[] {
+  const primaryItems = options.showServiceIdentities
+    ? [...PRIMARY_ITEMS, SERVICE_IDENTITIES_ITEM]
+    : PRIMARY_ITEMS;
   const groups: NavGroup[] = [
     {
       id: "primary",
-      items: PRIMARY_ITEMS,
+      items: primaryItems,
     },
   ];
 
@@ -196,7 +207,13 @@ export function isNavItemActive(pathname: string, itemTo: string): boolean {
 }
 
 export function findNavItemByPath(pathname: string): NavItem | undefined {
-  for (const item of [...PRIMARY_ITEMS, SETUP_ITEM, ...ADMIN_ITEMS, ADMIN_RECERTIFICATION_ITEM]) {
+  for (const item of [
+    ...PRIMARY_ITEMS,
+    SERVICE_IDENTITIES_ITEM,
+    SETUP_ITEM,
+    ...ADMIN_ITEMS,
+    ADMIN_RECERTIFICATION_ITEM,
+  ]) {
     if (isNavItemActive(pathname, item.to)) {
       return item;
     }

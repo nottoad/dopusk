@@ -31,6 +31,7 @@ import { recertification } from "./en/recertification";
 import { requestForm } from "./en/requestForm";
 import { requests } from "./en/requests";
 import { resourceCard } from "./en/resourceCard";
+import { serviceIdentities } from "./en/serviceIdentities";
 import { settings } from "./en/settings";
 import { setup } from "./en/setup";
 import { shell } from "./en/shell";
@@ -76,6 +77,7 @@ export const en = {
   ...requestForm,
   ...requests,
   ...resourceCard,
+  ...serviceIdentities,
   ...settings,
   ...setup,
   ...shell,

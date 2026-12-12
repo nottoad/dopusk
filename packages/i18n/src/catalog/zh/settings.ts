@@ -160,6 +160,13 @@ export const settings = {
   "settings.offboardingApproval.enable": "离职回收需第二位管理员批准",
   "settings.offboardingApproval.on": "开",
   "settings.offboardingApproval.off": "关",
+  "settings.section.serviceIdentities": "服务身份",
+  "settings.serviceIdentities.label": "创建服务身份",
+  "settings.serviceIdentities.desc":
+    "开启后，在职员工和访客可以创建服务身份。查看、停用和管理员变更负责人始终可用。默认：关闭。",
+  "settings.serviceIdentities.enable": "允许创建服务身份",
+  "settings.serviceIdentities.on": "开",
+  "settings.serviceIdentities.off": "关",
   "settings.section.recertification": "权限复核",
   "settings.recertification.label": "定期权限复核",
   "settings.recertification.desc":

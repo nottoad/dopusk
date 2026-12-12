@@ -38,6 +38,7 @@ import {
   offboardingAccountResultShape,
   type RequestDetail,
 } from "./requests";
+import { serviceIdentitySchema } from "./service-identities";
 
 export const peopleListQuerySchema = createListQuerySchema({
   filters: {
@@ -53,6 +54,7 @@ export type PeopleListQuery = z.infer<typeof peopleListQuerySchema>;
 export const personDirectoryItemSchema = personSummarySchema.extend({
   email: z.string().optional(),
   mergedInto: personSummarySchema.optional(),
+  owner: personSummarySchema.optional(),
 });
 export type PersonDirectoryItem = z.infer<typeof personDirectoryItemSchema>;
 
@@ -221,11 +223,18 @@ export const offboardEntitlementTransferSchema = z.object({
 });
 export type OffboardEntitlementTransfer = z.infer<typeof offboardEntitlementTransferSchema>;
 
+export const offboardServiceIdentityTransferSchema = z.object({
+  personId: positiveIdSchema,
+  toPersonId: positiveIdSchema,
+});
+export type OffboardServiceIdentityTransfer = z.infer<typeof offboardServiceIdentityTransferSchema>;
+
 export const offboardOwnershipTransferSchema = z
   .object({
     defaultToPersonId: positiveIdSchema.optional(),
     systems: z.array(offboardSystemTransferSchema).optional(),
     entitlements: z.array(offboardEntitlementTransferSchema).optional(),
+    serviceIdentities: z.array(offboardServiceIdentityTransferSchema).optional(),
   })
   .superRefine((value, ctx) => {
     if (value.systems) {
@@ -257,6 +266,22 @@ export const offboardOwnershipTransferSchema = z
           });
         } else {
           seenEntitlements.add(entry.entitlementId);
+        }
+      }
+    }
+    if (value.serviceIdentities) {
+      const seenServiceIdentities = new Set<number>();
+      for (let i = 0; i < value.serviceIdentities.length; i += 1) {
+        const entry = value.serviceIdentities[i];
+        if (!entry) continue;
+        if (seenServiceIdentities.has(entry.personId)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["serviceIdentities", i, "personId"],
+            message: "Duplicate personId in ownership transfer",
+          });
+        } else {
+          seenServiceIdentities.add(entry.personId);
         }
       }
     }
@@ -307,6 +332,7 @@ export type OffboardingPlan = z.infer<typeof offboardingPlanSchema>;
 
 export const personCardSchema = z.object({
   person: personDirectoryItemSchema.extend({
+    purpose: z.string().min(1).optional(),
     createdAt: isoDatetimeSchema,
     disabledAt: isoDatetimeSchema.optional(),
   }),
@@ -320,6 +346,7 @@ export const personCardSchema = z.object({
     }),
   ),
   ownedSystems: z.array(systemSummaryRefSchema).optional(),
+  serviceIdentities: z.array(serviceIdentitySchema).optional(),
   accessVisible: z.boolean(),
   grants: z.array(personGrantSchema),
   bundleGrants: z.array(bundleGrantSchema),
@@ -358,6 +385,7 @@ export const personMergeBlockerSchema = z.discriminatedUnion("reason", [
   z.object({ reason: z.literal("merge_owner_request_conflict"), requestId: positiveIdSchema }),
   z.object({ reason: z.literal("merge_identity_link_untrusted"), accountId: positiveIdSchema }),
   z.object({ reason: z.literal("merge_person_disabled"), personId: positiveIdSchema }),
+  z.object({ reason: z.literal("merge_service_identity"), personId: positiveIdSchema }),
   z.object({ reason: z.literal("own_account"), personId: positiveIdSchema }),
 ]);
 export type PersonMergeBlocker = z.infer<typeof personMergeBlockerSchema>;

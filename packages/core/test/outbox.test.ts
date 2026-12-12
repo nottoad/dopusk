@@ -192,6 +192,12 @@ describe("core outbox and worker runner", () => {
           requestedBy: personId,
         },
         { operation: "issue_vpn_profile", grantId },
+        {
+          operation: "issue_credential",
+          grantId,
+          payload: { recipientKey: Buffer.alloc(1216, 1).toString("base64url") },
+          idempotencyKey: `issue_credential:${grantId}:test`,
+        },
         { operation: "ensure_account", personId, systemId, inviteOnly: true },
         { operation: "disable_account", personId, systemId, priority: 10 },
         { operation: "apply_entitlement", entitlementId, revision: 1 },
@@ -230,6 +236,7 @@ describe("core outbox and worker runner", () => {
         [
           `sync_grant:${grantId}:pending:perpetual`,
           `issue_vpn_profile:${grantId}`,
+          `issue_credential:${grantId}:test`,
           `ensure_account:${personId}:${systemId}:invite`,
           `disable_account:${personId}:${systemId}`,
           `apply_entitlement:${entitlementId}:1`,

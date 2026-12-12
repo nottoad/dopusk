@@ -3,6 +3,7 @@ import { type ConstructorOptions, PgBoss } from "pg-boss";
 export const OUTBOX_OPERATIONS = [
   "sync_grant",
   "issue_vpn_profile",
+  "issue_credential",
   "ensure_account",
   "disable_account",
   "apply_entitlement",

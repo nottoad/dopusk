@@ -78,6 +78,7 @@ import {
   createRevokeGrantResponse,
   createRevokeSessionsResponse,
   createSecondPersonSummary,
+  createServiceIdentity,
   createSetupCompletion,
   createSetupState,
   createSignInMethod,
@@ -288,6 +289,8 @@ function forbiddenReasonFor(routeKey: RouteKey): RejectionReason {
     case "adminPanelSystems.update":
     case "adminPanelSystems.enable":
       return "panel_systems_disabled";
+    case "me.createServiceIdentity":
+      return "service_identities_disabled";
     default:
       return "visibility";
   }
@@ -316,6 +319,8 @@ function conflictReasonFor(routeKey: RouteKey): RejectionReason {
       return "system_code_taken";
     case "adminPanelSystems.enable":
       return "panel_system_unchecked";
+    case "adminServiceIdentities.setOwner":
+      return "service_identity_has_sign_in";
     default:
       return "stale_revision";
   }
@@ -482,6 +487,34 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
     "me.revokeAgentCredential": http.delete(url("me.revokeAgentCredential"), () => {
       const err = maybeScenarioError("me.revokeAgentCredential");
       return err ?? HttpResponse.json(createRevokeAgentCredentialResponse());
+    }),
+    "me.serviceIdentities": http.get(url("me.serviceIdentities"), () => {
+      const err = maybeScenarioError("me.serviceIdentities");
+      if (err) return err;
+      return HttpResponse.json({
+        items: getScenario() === "empty" ? [] : [createServiceIdentity()],
+      });
+    }),
+    "me.createServiceIdentity": http.post(url("me.createServiceIdentity"), async ({ request }) => {
+      const err = maybeScenarioError("me.createServiceIdentity");
+      if (err) return err;
+      const body = await readJsonRecord(request);
+      return HttpResponse.json(
+        createServiceIdentity({
+          ...(typeof body.login === "string" ? { login: body.login } : {}),
+          ...(typeof body.fullName === "string" ? { fullName: body.fullName } : {}),
+          ...(typeof body.purpose === "string" ? { purpose: body.purpose } : {}),
+        }),
+        { status: 201 },
+      );
+    }),
+    "me.retireServiceIdentity": http.post(url("me.retireServiceIdentity"), () => {
+      const err = maybeScenarioError("me.retireServiceIdentity");
+      if (err) return err;
+      return HttpResponse.json(
+        createRequestDetail({ kind: "offboarding", status: "in_progress", items: [] }),
+        { status: 201 },
+      );
     }),
 
     "tasks.get": http.get(url("tasks.get"), ({ params }) => {
@@ -1463,6 +1496,27 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
         HttpResponse.json(createTaskAccepted({ taskId: allocateTaskId() }), { status: 202 }),
     ),
 
+    "serviceCredentials.issue": http.post(url("serviceCredentials.issue"), () => {
+      const err = maybeScenarioError("serviceCredentials.issue");
+      if (err) return err;
+      return HttpResponse.json(createTaskAccepted({ taskId: allocateTaskId() }), { status: 202 });
+    }),
+
+    "serviceCredentials.pickup": http.post(
+      url("serviceCredentials.pickup"),
+      () =>
+        maybeScenarioError("serviceCredentials.pickup") ??
+        HttpResponse.json(
+          { sealed: "AgAA".repeat(384) },
+          { headers: { "cache-control": "no-store" } },
+        ),
+    ),
+
+    "serviceCredentials.list": http.get(
+      url("serviceCredentials.list"),
+      () => maybeScenarioError("serviceCredentials.list") ?? HttpResponse.json({ items: [] }),
+    ),
+
     "people.list": http.get(url("people.list"), () => {
       const err = maybeScenarioError("people.list");
       if (err) return err;
@@ -1699,6 +1753,35 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
     "adminAgentCredentials.revoke": http.delete(url("adminAgentCredentials.revoke"), () => {
       const err = maybeScenarioError("adminAgentCredentials.revoke");
       return err ?? HttpResponse.json(createRevokeAgentCredentialResponse());
+    }),
+    "adminServiceIdentities.list": http.get(url("adminServiceIdentities.list"), () => {
+      const err = maybeScenarioError("adminServiceIdentities.list");
+      if (err) return err;
+      return HttpResponse.json({
+        items: getScenario() === "empty" ? [] : [createServiceIdentity()],
+        nextCursor: null,
+      });
+    }),
+    "adminServiceIdentities.setOwner": http.put(
+      url("adminServiceIdentities.setOwner"),
+      ({ params }) => {
+        const err = maybeScenarioError("adminServiceIdentities.setOwner");
+        if (err) return err;
+        return HttpResponse.json(
+          createServiceIdentity({
+            id: parsePositiveParam(params.id, 41),
+            owner: createSecondPersonSummary(),
+          }),
+        );
+      },
+    ),
+    "adminServiceIdentities.retire": http.post(url("adminServiceIdentities.retire"), () => {
+      const err = maybeScenarioError("adminServiceIdentities.retire");
+      if (err) return err;
+      return HttpResponse.json(
+        createRequestDetail({ kind: "offboarding", status: "in_progress", items: [] }),
+        { status: 201 },
+      );
     }),
 
     "adminUsers.list": http.get(url("adminUsers.list"), () => {

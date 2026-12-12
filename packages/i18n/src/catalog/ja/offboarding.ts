@@ -23,12 +23,14 @@ export const offboarding = {
   "offboarding.dialog.requestsCancelled": "このメンバーの承認待ちの申請はキャンセルされます",
   "offboarding.dialog.ownershipTitle": "オーナー権の引き継ぎ",
   "offboarding.dialog.ownershipHint":
-    "所有するシステムとカタログ項目を誰が引き継ぐかを選択するか、オーナーなしのままにしてください。",
+    "所有するシステム、カタログ項目、サービスIDを誰が引き継ぐかを選択してください。引き継ぎ先を指定しないシステムと項目はオーナーなしとなり、サービスIDは廃止されます。",
   "offboarding.dialog.ownershipAllLabel": "すべてのオーナー権を1人に引き継ぐ",
   "offboarding.dialog.ownershipDoNotTransfer": "引き継がない（オーナー権を削除）",
   "offboarding.dialog.ownershipMixed": "項目ごとに個別に選択",
   "offboarding.dialog.ownershipSystemsHeading": "システム",
   "offboarding.dialog.ownershipEntitlementsHeading": "直接所有するカタログ項目",
+  "offboarding.dialog.ownershipServiceIdentitiesHeading": "サービスID",
+  "offboarding.dialog.ownershipRetireServiceIdentity": "オーナーと一緒に廃止",
   "offboarding.dialog.ownershipRecipientAria": "{item}の新しいオーナー",
   "offboarding.dialog.ownershipLoading": "有効なメンバーを読み込み中…",
   "offboarding.dialog.ownershipLoadError":
@@ -67,6 +69,7 @@ export const offboarding = {
   "offboarding.plan.transferDefault": "残りの所有権を {person} に引き継ぎ",
   "offboarding.plan.transferSystem": "システム {system} を {person} に引き継ぎ",
   "offboarding.plan.transferResource": "リソース {resource} を {person} に引き継ぎ",
+  "offboarding.plan.transferServiceIdentity": "サービスID {identity} を {person} に引き継ぎ",
   "offboarding.plan.transferPersonId": "担当者 #{id}",
   "offboarding.plan.ownApproval":
     "計画を申請または日程変更した管理者は承認できません。別の管理者が判断してください。",
@@ -165,6 +168,7 @@ export const offboarding = {
   "offboarding.audit.ownershipTransferred": "オーナー権の引き継ぎ",
   "offboarding.audit.systemLabel": "システム：",
   "offboarding.audit.entitlementLabel": "リソース：",
+  "offboarding.audit.serviceIdentityLabel": "サービスID：",
   "offboarding.summaryStepsUnit": "ステップ完了（全{total}ステップ）",
   "offboarding.summarySegDone": "完了",
   "offboarding.summarySegFailed": "失敗",

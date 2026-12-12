@@ -95,6 +95,8 @@ const peopleColumnClass = (columnId: string): string | undefined => {
     case "kind":
     case "status":
       return "col-fit";
+    case "owner":
+      return "people-col-owner col-p-low";
     case "department":
       return "people-col-department";
     case "email":
@@ -238,6 +240,10 @@ export function PeopleDirectoryView({
     t,
   ]);
 
+  const showOwnerColumn =
+    kindFilter === "service" ||
+    visiblePeople.some((person) => person.kind === "service" || person.owner !== undefined);
+
   const columns = useMemo(() => {
     const base = [
       columnHelper.display({
@@ -274,6 +280,25 @@ export function PeopleDirectoryView({
         header: () => t("people.colType"),
         cell: ({ row }) => <span>{t(getPersonKindLabelKey(row.original.kind))}</span>,
       }),
+      ...(showOwnerColumn
+        ? [
+            columnHelper.display({
+              id: "owner",
+              header: () => t("people.colOwner"),
+              cell: ({ row }) => {
+                const owner = row.original.owner;
+                if (!owner) {
+                  return <span className="mu">{"\u2014"}</span>;
+                }
+                return (
+                  <div className="cell-cut">
+                    <PersonLink person={owner} viewer={{ me, settings }} variant="inline" />
+                  </div>
+                );
+              },
+            }),
+          ]
+        : []),
       columnHelper.display({
         id: "department",
         header: () => t("people.colDepartment"),
@@ -336,7 +361,7 @@ export function PeopleDirectoryView({
     );
 
     return base;
-  }, [isAdmin, me, settings, t]);
+  }, [isAdmin, me, settings, showOwnerColumn, t]);
 
   const table = useTable({
     features: peopleTableFeatures,
@@ -637,13 +662,15 @@ export function PeopleDirectoryView({
                                 ? t("people.colLogin")
                                 : colId === "kind"
                                   ? t("people.colType")
-                                  : colId === "department"
-                                    ? t("people.colDepartment")
-                                    : colId === "email"
-                                      ? t("people.colEmail")
-                                      : colId === "status"
-                                        ? t("people.colStatus")
-                                        : undefined;
+                                  : colId === "owner"
+                                    ? t("people.colOwner")
+                                    : colId === "department"
+                                      ? t("people.colDepartment")
+                                      : colId === "email"
+                                        ? t("people.colEmail")
+                                        : colId === "status"
+                                          ? t("people.colStatus")
+                                          : undefined;
                             return (
                               <td
                                 key={cell.id}

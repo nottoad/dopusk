@@ -22,7 +22,12 @@ import { Link } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { z } from "zod";
 import { useI18n } from "../../lib/i18n";
-import { canRequestForOthers, effectiveSettingsQueryOptions, meQueryOptions } from "../../services";
+import {
+  canRequestForOthers,
+  effectiveSettingsQueryOptions,
+  meQueryOptions,
+  myServiceIdentitiesQueryOptions,
+} from "../../services";
 import { resolveCartItemStatus } from "../catalog/CartPanel";
 import { CoverageBadge } from "../catalog/CoverageBadge";
 import {
@@ -39,6 +44,7 @@ import {
 } from "../catalog/draftStore";
 import { resolveApproverPreview } from "../catalog/owners";
 import { useDraftReconcile } from "../catalog/useDraftReconcile";
+import { mapPersonAvatarKind } from "../people/peopleHelpers";
 import { BlockErrorState } from "../shell/StateScreens";
 import { accessLevelLabel, allowedRequestLevels, resolveRequestLevel } from "./accessLevel";
 import { RequestStepHeader } from "./RequestStepHeader";
@@ -397,13 +403,28 @@ export function RequestStep2View({ onBackToCatalog, onProceedToReview }: Request
   const me = meQuery.data;
   const effectiveSettings = settingsQuery.data;
   const requestForOthers = canRequestForOthers(effectiveSettings, me);
+  const myServiceIdentitiesQuery = useQuery({
+    ...myServiceIdentitiesQueryOptions(),
+    enabled: Boolean(me),
+  });
 
   const { draft, updateDraft } = useRequestDraft(me?.person.id);
 
   const draftRecipient = draft.recipientMode === "other" ? draft.recipient : null;
-  const activeRecipientId = requestForOthers ? draftRecipient?.id : undefined;
-  const needsRecipientSettings = draftRecipient !== null && !effectiveSettings;
-  const recipientSettingsError = needsRecipientSettings && settingsQuery.isError;
+  const isOwnServiceRecipient =
+    draftRecipient !== null &&
+    (myServiceIdentitiesQuery.data?.items ?? []).some(
+      (item) => item.id === draftRecipient.id && item.status === "active",
+    );
+  const canUseDraftRecipient = requestForOthers || isOwnServiceRecipient;
+  const activeRecipientId = canUseDraftRecipient ? draftRecipient?.id : undefined;
+  const needsRecipientSettings =
+    draftRecipient !== null &&
+    (!effectiveSettings || (!requestForOthers && myServiceIdentitiesQuery.isLoading));
+  const recipientSettingsError =
+    draftRecipient !== null &&
+    ((!effectiveSettings && settingsQuery.isError) ||
+      (!requestForOthers && myServiceIdentitiesQuery.isError));
   const hasDraftItems = draft.items.length > 0;
   const { catalogItemsById, catalogLoaded, catalogError, retryCatalog } = useDraftReconcile(
     activeRecipientId,
@@ -655,7 +676,7 @@ export function RequestStep2View({ onBackToCatalog, onProceedToReview }: Request
     }
   };
 
-  const recipientPerson = (requestForOthers ? draftRecipient : null) ?? me?.person;
+  const recipientPerson = (canUseDraftRecipient ? draftRecipient : null) ?? me?.person;
 
   const recipientCountText = selectPlural(sendableItems.length, locale, {
     one: `${sendableItems.length}\u00a0${t("catalog.summaryUnitOne")}`,
@@ -686,6 +707,7 @@ export function RequestStep2View({ onBackToCatalog, onProceedToReview }: Request
               onRetry={() => {
                 if (recipientSettingsError) {
                   void settingsQuery.refetch();
+                  void myServiceIdentitiesQuery.refetch();
                 } else {
                   void retryCatalog();
                 }
@@ -774,7 +796,7 @@ export function RequestStep2View({ onBackToCatalog, onProceedToReview }: Request
                     <span className="row gap-ui-8">
                       <Avatar
                         seed={recipientPerson.login}
-                        kind={recipientPerson.kind === "guest" ? "external" : "person"}
+                        kind={mapPersonAvatarKind(recipientPerson.kind)}
                         size={24}
                       />
                       <span className="b">{recipientPerson.fullName}</span>

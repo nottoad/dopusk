@@ -27,6 +27,7 @@ const routes = {
   "/people/import": "/people/import",
   "/people/import/$system": "/people/import/keycloak",
   "/recertification": "/recertification",
+  "/service-identities": "/service-identities",
   "/requests": "/requests",
   "/requests/$id": "/requests/214",
   "/requests/new": "/requests/new",
@@ -41,6 +42,7 @@ const tabRoutes = {
 
 // Another record of a route listed above.
 const recordRoutes = {
+  "/people/$id": "/people/5",
   "/systems/$code": "/systems/office-vpn",
 } as const;
 

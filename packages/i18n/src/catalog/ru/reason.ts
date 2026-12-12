@@ -110,6 +110,11 @@ export const reason = {
     "Выберите поддерживаемый открытый SSH-ключ и\u00a0повторите",
   "reason.connector.ssh_ca_algorithm_unavailable": "алгоритм подписи SSH CA недоступен",
   "reason.connector.ssh_ca_algorithm_unavailable.action": "Проверьте настройки SSH CA",
+  "reason.connector.credential_inactive": "токен доступа больше не\u00a0действует в\u00a0системе",
+  "reason.connector.service_credential_exists":
+    "у\u00a0этой служебной идентичности уже есть действующий токен доступа в\u00a0системе",
+  "reason.connector.owner_changed":
+    "владелец служебной идентичности сменился до\u00a0ротации токена",
   "reason.connector.unknown": "причина не\u00a0определена",
   "reason.connector.unknown.action": "Подробности\u00a0— в\u00a0журнале аудита",
   "reason.check.invalidResult": "Не\u00a0удалось прочитать результат проверки связи",
@@ -378,6 +383,8 @@ export const reason = {
   "reason.auth.merge_identity_link_untrusted":
     "Объединение сделало бы доверенной неподтверждённую привязку учётной записи входа",
   "reason.auth.merge_person_disabled": "Один из\u00a0двух сотрудников отключён",
+  "reason.auth.merge_service_identity":
+    "Служебную идентичность с\u00a0владельцем нельзя объединять",
   "reason.auth.sign_in_method_in_use": "Этот способ входа уже используется",
   "reason.auth.last_sign_in_method": "Оставьте хотя бы один способ входа",
   "reason.auth.panel_systems_disabled": "Системы панели отключены в\u00a0конфигурации установки",
@@ -390,6 +397,13 @@ export const reason = {
     "Доступ совладельца отзывается через запрос другому владельцу или администратору",
   "reason.auth.agents_disabled": "Доступ агентов выключен в\u00a0настройках",
   "reason.auth.scope_beyond_role": "Права токена шире вашей роли",
+  "reason.auth.service_identities_disabled": "Служебные идентичности выключены в\u00a0настройках",
+  "reason.auth.service_identity_has_sign_in":
+    "У\u00a0этой служебной идентичности есть учётная запись входа, ей нельзя назначить владельца",
+  "reason.auth.owner_not_eligible": "Владельцем может быть только активный сотрудник или гость",
+  "reason.auth.service_account_missing":
+    "У\u00a0служебной идентичности нет привязанной учётной записи в\u00a0этой системе",
+  "reason.auth.service_identity": "Служебная идентичность не\u00a0может входить в\u00a0панель",
   "reason.auth.person_merged":
     "Сотрудник объединён с\u00a0другим и\u00a0не\u00a0может быть восстановлен",
 } as const;

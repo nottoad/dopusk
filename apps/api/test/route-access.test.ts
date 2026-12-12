@@ -54,6 +54,8 @@ const CALLER_ACCESS: Record<string, RouteAccess> = {
   "holder, admin; others per access visibility": "holder_or_admin",
   holder: "holder",
   "holder of term grant": "holder",
+  "service identity owner": "holder",
+  "service identity owner, admin": "holder_or_admin",
   "requester, admin": "requester_or_admin",
 };
 
@@ -146,6 +148,8 @@ systems:
     type: gitlab
     connection:
       baseUrl: https://gitlab.example.com
+      serviceCredentials:
+        enabled: true
     secrets:
       token: GL_ROUTES_TOKEN
     reconcileCeiling: observe
@@ -1115,6 +1119,7 @@ describe("Route access matrix over the contract", () => {
         { key: "accessVisibility", value: JSON.stringify("owners_admins") },
         { key: "requestVisibility", value: JSON.stringify("participants") },
         { key: "agentsEnabled", value: "true" },
+        { key: "serviceIdentitiesEnabled", value: "true" },
       ])
       .execute();
 
@@ -1200,6 +1205,113 @@ describe("Route access matrix over the contract", () => {
         expires_at: new Date(now.getTime() + 30 * DAY_MS),
       })
       .execute();
+
+    for (const role of ROLES) {
+      const svc = await db
+        .insertInto("person")
+        .values({
+          login: `routes.svc.${role}`,
+          full_name: `Routes Service ${role}`,
+          email: null,
+          kind: "service",
+          status: "active",
+          owner_id: ids[role] ?? "",
+          purpose: `Probe service identity for ${role}`,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      ids[`svc-${role}`] = svc.id;
+    }
+    for (const key of ["svcAdminOwner", "svcAdminRetire"] as const) {
+      const svc = await db
+        .insertInto("person")
+        .values({
+          login: `routes.${key}`,
+          full_name: `Routes ${key}`,
+          email: null,
+          kind: "service",
+          status: "active",
+          owner_id: ids.employee ?? "",
+          purpose: `Admin probe ${key}`,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      ids[key] = svc.id;
+    }
+
+    const svcCredEnt = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: glId,
+        code: "gl-svc-cred-matrix",
+        name: "GitLab service credential matrix",
+        external_ref: JSON.stringify({ object: "project:platform/api", level: "developer" }),
+        reconcile_mode: "off",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    for (const ownerKey of ["employee", "owner", "admin", "other"] as const) {
+      const ownerId = ids[ownerKey] ?? "";
+      const svcPerson = await db
+        .insertInto("person")
+        .values({
+          login: `routes-svc-cred-${ownerKey}`,
+          full_name: `Routes Credential Bot ${ownerKey}`,
+          kind: "service",
+          status: "active",
+          owner_id: ownerId,
+          purpose: "Route access credential matrix",
+          created_at: now,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const svcGrant = await db
+        .insertInto("access_grant")
+        .values({
+          person_id: svcPerson.id,
+          entitlement_id: svcCredEnt.id,
+          origin: "bootstrap",
+          status: "active",
+          valid_from: new Date(now.getTime() - DAY_MS),
+          expires_at: new Date(now.getTime() + 30 * DAY_MS),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const botAccount = await db
+        .insertInto("external_account")
+        .values({
+          system_id: glId,
+          external_id: `gl-bot-${ownerKey}`,
+          login: `project_20_bot_${ownerKey}`,
+          person_id: svcPerson.id,
+          created_by_dopusk: true,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const svcCred = await db
+        .insertInto("service_credential")
+        .values({
+          grant_id: svcGrant.id,
+          external_account_id: botAccount.id,
+          external_id: `tok-${ownerKey}`,
+          issued_at: now,
+          expires_at: new Date(now.getTime() + 30 * DAY_MS),
+          issued_by: ownerId,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto("credential_pickup")
+        .values({
+          credential_id: svcCred.id,
+          owner_person_id: ownerId,
+          sealed: Buffer.alloc(1200, 2),
+          expires_at: new Date(now.getTime() + 5 * 60_000),
+        })
+        .execute();
+      ids[`svcCredGrant-${ownerKey}`] = svcGrant.id;
+      ids[`svcCredRow-${ownerKey}`] = svcCred.id;
+    }
 
     const governanceSystem = await db
       .selectFrom("target_system")
@@ -1342,6 +1454,57 @@ describe("Route access matrix over the contract", () => {
         employee: [{ kind: "any", path: `/api/me/agent-credentials/${id("agentToken-employee")}` }],
         owner: [{ kind: "any", path: `/api/me/agent-credentials/${id("agentToken-owner")}` }],
         admin: [{ kind: "any", path: `/api/me/agent-credentials/${id("agentToken-admin")}` }],
+      },
+      "me.serviceIdentities": any("/api/me/service-identities"),
+      "me.createServiceIdentity": {
+        employee: [
+          {
+            kind: "any",
+            path: "/api/me/service-identities",
+            body: {
+              login: "routes-svc-new-employee",
+              fullName: "Routes New Employee Bot",
+              purpose: "Route access probe",
+            },
+          },
+        ],
+        owner: [
+          {
+            kind: "any",
+            path: "/api/me/service-identities",
+            body: {
+              login: "routes-svc-new-owner",
+              fullName: "Routes New Owner Bot",
+              purpose: "Route access probe",
+            },
+          },
+        ],
+        admin: [
+          {
+            kind: "any",
+            path: "/api/me/service-identities",
+            body: {
+              login: "routes-svc-new-admin",
+              fullName: "Routes New Admin Bot",
+              purpose: "Route access probe",
+            },
+          },
+        ],
+      },
+      "me.retireServiceIdentity": {
+        employee: [
+          {
+            kind: "any",
+            path: `/api/me/service-identities/${id("svc-employee")}/retire`,
+            body: {},
+          },
+        ],
+        owner: [
+          { kind: "any", path: `/api/me/service-identities/${id("svc-owner")}/retire`, body: {} },
+        ],
+        admin: [
+          { kind: "any", path: `/api/me/service-identities/${id("svc-admin")}/retire`, body: {} },
+        ],
       },
       "me.connectSignInMethod": any("/api/me/sign-in-methods/github/connect"),
       "me.unlinkSignInMethod": {
@@ -1775,6 +1938,61 @@ describe("Route access matrix over the contract", () => {
       "vpn.revokeDevice": vpnHolderOrAdmin(
         (holder) => `/api/vpn/devices/${id(`vpnDevice-${holder}`)}`,
       ),
+      "serviceCredentials.issue": {
+        employee: [
+          {
+            kind: "foreign",
+            path: `/api/grants/${id("svcCredGrant-other")}/credential`,
+            body: { recipientKey: Buffer.alloc(1216, 4).toString("base64url") },
+          },
+          {
+            kind: "mine",
+            path: `/api/grants/${id("svcCredGrant-employee")}/credential`,
+            body: { recipientKey: Buffer.alloc(1216, 4).toString("base64url") },
+          },
+        ],
+        owner: [
+          {
+            kind: "foreign",
+            path: `/api/grants/${id("svcCredGrant-other")}/credential`,
+            body: { recipientKey: Buffer.alloc(1216, 4).toString("base64url") },
+          },
+          {
+            kind: "mine",
+            path: `/api/grants/${id("svcCredGrant-owner")}/credential`,
+            body: { recipientKey: Buffer.alloc(1216, 4).toString("base64url") },
+          },
+        ],
+        admin: [
+          {
+            kind: "foreign",
+            path: `/api/grants/${id("svcCredGrant-other")}/credential`,
+            body: { recipientKey: Buffer.alloc(1216, 4).toString("base64url") },
+          },
+          {
+            kind: "mine",
+            path: `/api/grants/${id("svcCredGrant-admin")}/credential`,
+            body: { recipientKey: Buffer.alloc(1216, 4).toString("base64url") },
+          },
+        ],
+      },
+      "serviceCredentials.pickup": {
+        employee: [
+          { kind: "foreign", path: `/api/service-credentials/${id("svcCredRow-other")}/pickup` },
+          { kind: "mine", path: `/api/service-credentials/${id("svcCredRow-employee")}/pickup` },
+        ],
+        owner: [
+          { kind: "foreign", path: `/api/service-credentials/${id("svcCredRow-other")}/pickup` },
+          { kind: "mine", path: `/api/service-credentials/${id("svcCredRow-owner")}/pickup` },
+        ],
+        admin: [
+          { kind: "foreign", path: `/api/service-credentials/${id("svcCredRow-other")}/pickup` },
+          { kind: "mine", path: `/api/service-credentials/${id("svcCredRow-admin")}/pickup` },
+        ],
+      },
+      "serviceCredentials.list": vpnHolderOrAdmin(
+        (holder) => `/api/grants/${id(`svcCredGrant-${holder}`)}/credentials`,
+      ),
 
       "people.list": any("/api/people"),
       "people.duplicates": any("/api/people/duplicates"),
@@ -1820,6 +2038,15 @@ describe("Route access matrix over the contract", () => {
       "adminAgentCredentials.list": any("/api/admin/agent-credentials"),
       "adminAgentCredentials.revoke": any(
         `/api/admin/agent-credentials/${id("agentTokenAdminRevoke")}`,
+      ),
+      "adminServiceIdentities.list": any("/api/admin/service-identities"),
+      "adminServiceIdentities.setOwner": any(
+        `/api/admin/service-identities/${id("svcAdminOwner")}/owner`,
+        { ownerId: Number(id("owner")) },
+      ),
+      "adminServiceIdentities.retire": any(
+        `/api/admin/service-identities/${id("svcAdminRetire")}/retire`,
+        {},
       ),
       "adminUsers.list": any("/api/admin/users"),
       "adminUsers.sessions": any("/api/admin/users/au-target/sessions"),
@@ -2201,7 +2428,12 @@ describe("Route access matrix over the contract", () => {
           if (expected === "deny") {
             const envelope = errorEnvelopeSchema.safeParse(await res.json().catch(() => null));
             const [status, code] =
-              route === "vpn.pickupProfile" ? [404, "not_found"] : [403, "forbidden"];
+              route === "vpn.pickupProfile" ||
+              route === "serviceCredentials.issue" ||
+              route === "serviceCredentials.pickup" ||
+              route === "serviceCredentials.list"
+                ? [404, "not_found"]
+                : [403, "forbidden"];
             if (res.status !== status || envelope.data?.code !== code) {
               failures.push(`${label}: expected ${status} ${code}, got ${res.status}`);
             }

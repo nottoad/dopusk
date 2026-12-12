@@ -1,12 +1,13 @@
 import type { z } from "zod";
 import type { ConnectorErrorReason } from "./error";
 
-type ConnectorCapability =
+export type ConnectorCapability =
   | "ensureAccount"
   | "disableAccount"
   | "enableAccount"
   | "ensureEntitlement"
-  | "devices";
+  | "devices"
+  | "credentials";
 
 // Canonical identifier of an external object; `entitlement.external_ref` of every connector has it.
 export interface ExternalRef {
@@ -217,6 +218,32 @@ export interface FederatedUserResult {
   readonly subjectId: string;
 }
 
+export interface CreateServiceAccountOptions {
+  readonly name: string;
+  readonly description?: string;
+  readonly level?: string;
+  readonly scopes?: readonly string[];
+  readonly expiresAt?: Date;
+}
+
+export interface ServiceAccountResult {
+  readonly result: "changed" | "already";
+  readonly account: ConnectorAccount;
+  readonly credentialId: string;
+  readonly expiresAt: Date;
+}
+
+export interface RotateCredentialOptions {
+  readonly expiresAt?: Date;
+  readonly credentialId?: string;
+}
+
+export interface RotatedCredentialResult {
+  readonly credentialId: string;
+  readonly expiresAt: Date;
+  readonly secret: string;
+}
+
 export interface Connector<TRef extends ExternalRef = ExternalRef> {
   describe(): ConnectorSchema<TRef>;
   check(): Promise<ConnectionCheck>;
@@ -228,6 +255,15 @@ export interface Connector<TRef extends ExternalRef = ExternalRef> {
   disableAccount?(account: ConnectorAccount): Promise<MutationResult>;
   enableAccount?(account: ConnectorAccount): Promise<MutationResult>;
   ensureEntitlement?(ref: TRef): Promise<MutationResult>;
+  createServiceAccount?(
+    ref: TRef,
+    options: CreateServiceAccountOptions,
+  ): Promise<ServiceAccountResult>;
+  rotateCredential?(
+    ref: TRef,
+    account: ConnectorAccount,
+    options?: RotateCredentialOptions,
+  ): Promise<RotatedCredentialResult>;
   removeDirectRoles?(
     account: ConnectorAccount,
     roleKeys: readonly string[],

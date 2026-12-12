@@ -169,6 +169,25 @@ describe("OffboardPersonDialog ownership handoff", () => {
           inherited: true,
         },
       ],
+      serviceIdentities: [
+        {
+          id: 91,
+          login: "svc.deploy",
+          fullName: "Deploy Bot",
+          status: "active",
+          purpose: "CI deployments",
+          createdAt: "2026-09-01T08:00:00Z",
+        },
+        {
+          id: 92,
+          login: "svc.retired",
+          fullName: "Retired Bot",
+          status: "disabled",
+          purpose: "Old CI",
+          createdAt: "2026-08-01T08:00:00Z",
+          disabledAt: "2026-08-15T08:00:00Z",
+        },
+      ],
     });
 
     const candidates = [
@@ -233,8 +252,10 @@ describe("OffboardPersonDialog ownership handoff", () => {
     });
     expect(screen.getByText("GitLab")).toBeTruthy();
     expect(screen.getByText("Grafana Editor")).toBeTruthy();
-    // Inherited entitlement must not be listed as a direct entitlement row
+    expect(screen.getByText("Deploy Bot")).toBeTruthy();
+    // Inherited entitlement and already-disabled service identity must not be listed
     expect(screen.queryByText("Core Repository")).toBeNull();
+    expect(screen.queryByText("Retired Bot")).toBeNull();
 
     // Open bulk selector and verify candidate filtering
     fireEvent.click(bulkTrigger);
@@ -256,6 +277,18 @@ describe("OffboardPersonDialog ownership handoff", () => {
     });
     await selectBaseOption(entTrigger, "Dmitry Volkov (dmitry.volkov)");
 
+    // Verify service identity row offers "Retire with owner" and takes Maria Orlova from bulk
+    const siTrigger = screen.getByRole("combobox", {
+      name: t("offboarding.dialog.ownershipRecipientAria", { item: "Deploy Bot" }),
+    });
+    fireEvent.click(siTrigger);
+    expect(
+      await screen.findByRole("option", {
+        name: t("offboarding.dialog.ownershipRetireServiceIdentity"),
+      }),
+    ).toBeTruthy();
+    clickSelectOption(screen.getByRole("option", { name: "Maria Orlova (maria.orlova)" }));
+
     fireEvent.change(screen.getByLabelText(t("offboarding.dialog.reasonLabel")), {
       target: { value: "Role transition" },
     });
@@ -275,6 +308,7 @@ describe("OffboardPersonDialog ownership handoff", () => {
       ownershipTransfer: {
         systems: [{ systemCode: "gitlab", toPersonId: 7 }],
         entitlements: [{ entitlementId: 10, toPersonId: 8 }],
+        serviceIdentities: [{ personId: 91, toPersonId: 7 }],
       },
     });
   });

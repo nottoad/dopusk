@@ -5,6 +5,7 @@ import { Link } from "@tanstack/react-router";
 import { type FocusEvent, type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../lib/i18n";
 import { catalogListQueryOptions, peopleListQueryOptions } from "../../services";
+import { mapPersonAvatarKind } from "../people/peopleHelpers";
 import type { DraftPerson } from "./draftStore";
 
 export interface PersonPickerProps {
@@ -281,11 +282,7 @@ export function PersonPicker({
                     }}
                     onMouseEnter={() => setActiveIndex(index)}
                   >
-                    <Avatar
-                      seed={person.login}
-                      kind={person.kind === "guest" ? "external" : "person"}
-                      size={24}
-                    />
+                    <Avatar seed={person.login} kind={mapPersonAvatarKind(person.kind)} size={24} />
                     <div className="col min-w-0 flex-1">
                       <div className="row gap-ui-8">
                         <span className="b cut" title={person.fullName}>

@@ -1261,7 +1261,48 @@
           }
         },
         "import": { "$ref": "#/definitions/connectionImport" },
-        "protectedAccounts": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+        "protectedAccounts": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "serviceCredentials": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "scopes": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "enum": [
+                  "api",
+                  "read_api",
+                  "read_repository",
+                  "write_repository",
+                  "read_registry",
+                  "write_registry",
+                  "read_virtual_registry",
+                  "write_virtual_registry",
+                  "create_runner",
+                  "manage_runner",
+                  "ai_features",
+                  "k8s_proxy",
+                  "self_rotate",
+                  "read_observability",
+                  "write_observability"
+                ]
+              }
+            },
+            "maxLevel": {
+              "type": "string",
+              "enum": ["guest", "reporter", "developer", "maintainer", "owner"]
+            },
+            "maxDays": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 365
+            }
+          }
+        }
       },
       "allOf": [
         {

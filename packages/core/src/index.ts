@@ -376,6 +376,27 @@ export {
 } from "./roles";
 export { reactivatePerson } from "./roles/cli";
 export {
+  createServiceIdentity,
+  listAdminServiceIdentities,
+  listMyServiceIdentities,
+  type RetireServiceIdentityOptions,
+  retireMyServiceIdentity,
+  retireServiceIdentityAsAdmin,
+  type ServiceIdentityOptions,
+  setServiceIdentityOwner,
+} from "./service-identities";
+export {
+  CREDENTIAL_PICKUP_TTL_MS,
+  cleanUpCredentialPickups,
+  type IssueServiceCredentialOptions,
+  issueServiceCredential,
+  listGrantServiceCredentials,
+  type PickupServiceCredentialOptions,
+  pickupServiceCredential,
+  type RequestServiceCredentialOptions,
+  requestServiceCredential,
+} from "./service-identities/credentials";
+export {
   DEFAULT_ADMIN_SETTINGS,
   getAdminSettings,
   getEffectiveSettings,
@@ -385,6 +406,7 @@ export {
   readAgentsEnabled,
   readDefaultLanguage,
   readPeopleImportAuto,
+  readServiceIdentitiesEnabled,
   type SettingsChangedNotifier,
   updateAdminSettings,
   updateHierarchySettings,

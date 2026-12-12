@@ -85,6 +85,7 @@ export interface AgentToken {
   created_at: Timestamp;
   expires_at: Timestamp;
   id: string;
+  label: string | null;
   person_id: Int8;
   revoked_at: Timestamp | null;
   scopes: string[];
@@ -192,6 +193,13 @@ export interface BundleGrant {
   revoked_at: Timestamp | null;
   status: Generated<string>;
   valid_from: Generated<Timestamp>;
+}
+
+export interface CredentialPickup {
+  credential_id: Int8;
+  expires_at: Timestamp;
+  owner_person_id: Int8;
+  sealed: Buffer;
 }
 
 export interface DopuskAuditChainHead {
@@ -359,6 +367,8 @@ export interface Person {
   kind: Generated<string>;
   login: string;
   merged_into: Int8 | null;
+  owner_id: Int8 | null;
+  purpose: string | null;
   status: Generated<string>;
   team: string | null;
   title: string | null;
@@ -432,6 +442,18 @@ export interface RequestItem {
   request_id: Int8;
   requested_until: Timestamp | null;
   status: Generated<string>;
+}
+
+export interface ServiceCredential {
+  delivered_at: Timestamp | null;
+  expires_at: Timestamp;
+  external_account_id: Int8;
+  external_id: string;
+  grant_id: Int8;
+  id: Generated<Int8>;
+  issued_at: Generated<Timestamp>;
+  issued_by: Int8 | null;
+  revoked_at: Timestamp | null;
 }
 
 export interface Setting {
@@ -532,6 +554,7 @@ export interface DB {
   auth_user: AuthUser;
   auth_verification: AuthVerification;
   bundle_grant: BundleGrant;
+  credential_pickup: CredentialPickup;
   "dopusk_audit.chain_head": DopuskAuditChainHead;
   drift_event: DriftEvent;
   entitlement: Entitlement;
@@ -549,6 +572,7 @@ export interface DB {
   reconcile_run: ReconcileRun;
   request: Request;
   request_item: RequestItem;
+  service_credential: ServiceCredential;
   setting: Setting;
   ssh_certificate: SshCertificate;
   ssh_certificate_grant: SshCertificateGrant;

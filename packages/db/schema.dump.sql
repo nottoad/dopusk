@@ -379,7 +379,9 @@ CREATE TABLE public.agent_token (
     created_at timestamp with time zone NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     revoked_at timestamp with time zone,
+    label text,
     CONSTRAINT agent_token_check CHECK ((isfinite(created_at) AND isfinite(expires_at) AND (expires_at > created_at) AND (expires_at <= (created_at + '2160:00:00'::interval)))),
+    CONSTRAINT agent_token_label_check CHECK (((label IS NULL) OR ((char_length(btrim(label)) >= 1) AND (char_length(btrim(label)) <= 64)))),
     CONSTRAINT agent_token_scopes_check CHECK (((array_ndims(scopes) = 1) AND ((cardinality(scopes) >= 1) AND (cardinality(scopes) <= 4)) AND (scopes <@ ARRAY['mcp:read'::text, 'mcp:request'::text, 'mcp:approve'::text, 'mcp:drift'::text]))),
     CONSTRAINT agent_token_token_hash_check CHECK ((token_hash ~ '^[0-9a-f]{64}$'::text))
 );
@@ -558,6 +560,21 @@ ALTER TABLE public.bundle_grant ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY
     NO MAXVALUE
     CACHE 1
 );
+
+
+--
+-- Name: credential_pickup; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE UNLOGGED TABLE public.credential_pickup (
+    credential_id bigint NOT NULL,
+    owner_person_id bigint NOT NULL,
+    sealed bytea NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT credential_pickup_expires_at_check CHECK (isfinite(expires_at)),
+    CONSTRAINT credential_pickup_sealed_check CHECK (((octet_length(sealed) >= 1150) AND (octet_length(sealed) <= 16384)))
+)
+WITH (autovacuum_vacuum_threshold='0', autovacuum_vacuum_scale_factor='0', toast.autovacuum_vacuum_threshold='0', toast.autovacuum_vacuum_scale_factor='0');
 
 
 --
@@ -918,8 +935,8 @@ CREATE TABLE public.outbox_task (
     requested_by bigint,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     finished_at timestamp with time zone,
-    CONSTRAINT outbox_task_check CHECK ((((operation = ANY (ARRAY['sync_grant'::text, 'issue_vpn_profile'::text])) AND (num_nonnulls(grant_id) = 1) AND (num_nonnulls(person_id, system_id, entitlement_id, notification_id, drift_event_id) = 0)) OR ((operation = ANY (ARRAY['ensure_account'::text, 'disable_account'::text, 'issue_ssh_certificate'::text, 'enable_account'::text])) AND (num_nonnulls(person_id, system_id) = 2) AND (num_nonnulls(grant_id, entitlement_id, notification_id, drift_event_id) = 0)) OR ((operation = 'apply_entitlement'::text) AND (num_nonnulls(entitlement_id) = 1) AND (num_nonnulls(grant_id, person_id, system_id, notification_id, drift_event_id) = 0)) OR ((operation = ANY (ARRAY['refresh_snapshot'::text, 'check_connection'::text, 'remove_account_access'::text])) AND (num_nonnulls(system_id) = 1) AND (num_nonnulls(grant_id, person_id, entitlement_id, notification_id, drift_event_id) = 0)) OR ((operation = 'notify'::text) AND (num_nonnulls(notification_id) = 1) AND (num_nonnulls(grant_id, person_id, system_id, entitlement_id, drift_event_id) = 0)) OR ((operation = 'resolve_drift'::text) AND (num_nonnulls(drift_event_id) = 1) AND (num_nonnulls(grant_id, person_id, system_id, entitlement_id, notification_id) = 0)))),
-    CONSTRAINT outbox_task_operation_check CHECK ((operation = ANY (ARRAY['sync_grant'::text, 'issue_vpn_profile'::text, 'ensure_account'::text, 'disable_account'::text, 'issue_ssh_certificate'::text, 'enable_account'::text, 'apply_entitlement'::text, 'refresh_snapshot'::text, 'check_connection'::text, 'remove_account_access'::text, 'notify'::text, 'resolve_drift'::text]))),
+    CONSTRAINT outbox_task_check CHECK ((((operation = ANY (ARRAY['sync_grant'::text, 'issue_vpn_profile'::text, 'issue_credential'::text])) AND (num_nonnulls(grant_id) = 1) AND (num_nonnulls(person_id, system_id, entitlement_id, notification_id, drift_event_id) = 0)) OR ((operation = ANY (ARRAY['ensure_account'::text, 'disable_account'::text, 'issue_ssh_certificate'::text, 'enable_account'::text])) AND (num_nonnulls(person_id, system_id) = 2) AND (num_nonnulls(grant_id, entitlement_id, notification_id, drift_event_id) = 0)) OR ((operation = 'apply_entitlement'::text) AND (num_nonnulls(entitlement_id) = 1) AND (num_nonnulls(grant_id, person_id, system_id, notification_id, drift_event_id) = 0)) OR ((operation = ANY (ARRAY['refresh_snapshot'::text, 'check_connection'::text, 'remove_account_access'::text])) AND (num_nonnulls(system_id) = 1) AND (num_nonnulls(grant_id, person_id, entitlement_id, notification_id, drift_event_id) = 0)) OR ((operation = 'notify'::text) AND (num_nonnulls(notification_id) = 1) AND (num_nonnulls(grant_id, person_id, system_id, entitlement_id, drift_event_id) = 0)) OR ((operation = 'resolve_drift'::text) AND (num_nonnulls(drift_event_id) = 1) AND (num_nonnulls(grant_id, person_id, system_id, entitlement_id, notification_id) = 0)))),
+    CONSTRAINT outbox_task_operation_check CHECK ((operation = ANY (ARRAY['sync_grant'::text, 'issue_vpn_profile'::text, 'issue_credential'::text, 'ensure_account'::text, 'disable_account'::text, 'issue_ssh_certificate'::text, 'enable_account'::text, 'apply_entitlement'::text, 'refresh_snapshot'::text, 'check_connection'::text, 'remove_account_access'::text, 'notify'::text, 'resolve_drift'::text]))),
     CONSTRAINT outbox_task_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'done'::text, 'failed'::text])))
 );
 
@@ -954,9 +971,13 @@ CREATE TABLE public.person (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     disabled_at timestamp with time zone,
     merged_into bigint,
+    owner_id bigint,
+    purpose text,
     CONSTRAINT person_check CHECK (((status = 'disabled'::text) = (disabled_at IS NOT NULL))),
     CONSTRAINT person_kind_check CHECK ((kind = ANY (ARRAY['employee'::text, 'guest'::text, 'legacy'::text, 'service'::text]))),
     CONSTRAINT person_merged_into_check CHECK (((merged_into IS NULL) OR ((merged_into <> id) AND (status = 'disabled'::text)))),
+    CONSTRAINT person_owner_check CHECK (((owner_id IS NULL) OR ((kind = 'service'::text) AND (owner_id <> id)))),
+    CONSTRAINT person_purpose_check CHECK (((purpose IS NULL) OR ((owner_id IS NOT NULL) AND ((char_length(btrim(purpose)) >= 1) AND (char_length(btrim(purpose)) <= 500))))),
     CONSTRAINT person_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'active'::text, 'disabled'::text])))
 );
 
@@ -1152,6 +1173,42 @@ CREATE TABLE public.request_item (
 
 ALTER TABLE public.request_item ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME public.request_item_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: service_credential; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.service_credential (
+    id bigint NOT NULL,
+    grant_id bigint NOT NULL,
+    external_account_id bigint NOT NULL,
+    external_id text NOT NULL,
+    issued_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    delivered_at timestamp with time zone,
+    revoked_at timestamp with time zone,
+    issued_by bigint,
+    CONSTRAINT service_credential_delivered_at_check CHECK (((delivered_at IS NULL) OR isfinite(delivered_at))),
+    CONSTRAINT service_credential_expires_at_check CHECK (isfinite(expires_at)),
+    CONSTRAINT service_credential_external_id_check CHECK ((btrim(external_id) <> ''::text)),
+    CONSTRAINT service_credential_issued_at_check CHECK (isfinite(issued_at)),
+    CONSTRAINT service_credential_revoked_at_check CHECK (((revoked_at IS NULL) OR isfinite(revoked_at)))
+);
+
+
+--
+-- Name: service_credential_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.service_credential ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.service_credential_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -1571,6 +1628,14 @@ ALTER TABLE ONLY public.bundle_grant
 
 
 --
+-- Name: credential_pickup credential_pickup_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.credential_pickup
+    ADD CONSTRAINT credential_pickup_pkey PRIMARY KEY (credential_id);
+
+
+--
 -- Name: drift_event drift_event_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1768,6 +1833,14 @@ ALTER TABLE ONLY public.request_item
 
 ALTER TABLE ONLY public.request
     ADD CONSTRAINT request_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: service_credential service_credential_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.service_credential
+    ADD CONSTRAINT service_credential_pkey PRIMARY KEY (id);
 
 
 --
@@ -2130,6 +2203,13 @@ CREATE UNIQUE INDEX person_email_uq ON public.person USING btree (email) WHERE (
 
 
 --
+-- Name: person_owner_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX person_owner_idx ON public.person USING btree (owner_id) WHERE (owner_id IS NOT NULL);
+
+
+--
 -- Name: recertification_campaign_entitlement_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -2197,6 +2277,27 @@ CREATE UNIQUE INDEX request_item_open_change_uq ON public.request_item USING btr
 --
 
 CREATE INDEX request_item_pending_idx ON public.request_item USING btree (entitlement_id) WHERE (status = 'pending'::text);
+
+
+--
+-- Name: service_credential_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX service_credential_account_idx ON public.service_credential USING btree (external_account_id);
+
+
+--
+-- Name: service_credential_active_grant_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX service_credential_active_grant_uq ON public.service_credential USING btree (grant_id) WHERE (revoked_at IS NULL);
+
+
+--
+-- Name: service_credential_grant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX service_credential_grant_idx ON public.service_credential USING btree (grant_id);
 
 
 --
@@ -2440,6 +2541,22 @@ ALTER TABLE ONLY public.bundle_grant
 
 ALTER TABLE ONLY public.bundle_grant
     ADD CONSTRAINT bundle_grant_request_id_fkey FOREIGN KEY (request_id) REFERENCES public.request(id);
+
+
+--
+-- Name: credential_pickup credential_pickup_credential_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.credential_pickup
+    ADD CONSTRAINT credential_pickup_credential_id_fkey FOREIGN KEY (credential_id) REFERENCES public.service_credential(id);
+
+
+--
+-- Name: credential_pickup credential_pickup_owner_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.credential_pickup
+    ADD CONSTRAINT credential_pickup_owner_person_id_fkey FOREIGN KEY (owner_person_id) REFERENCES public.person(id);
 
 
 --
@@ -2707,6 +2824,14 @@ ALTER TABLE ONLY public.person
 
 
 --
+-- Name: person person_owner_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.person
+    ADD CONSTRAINT person_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES public.person(id);
+
+
+--
 -- Name: recertification_campaign recertification_campaign_created_by_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2824,6 +2949,30 @@ ALTER TABLE ONLY public.request_item
 
 ALTER TABLE ONLY public.request_item
     ADD CONSTRAINT request_item_request_id_fkey FOREIGN KEY (request_id) REFERENCES public.request(id) ON DELETE CASCADE;
+
+
+--
+-- Name: service_credential service_credential_external_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.service_credential
+    ADD CONSTRAINT service_credential_external_account_id_fkey FOREIGN KEY (external_account_id) REFERENCES public.external_account(id);
+
+
+--
+-- Name: service_credential service_credential_grant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.service_credential
+    ADD CONSTRAINT service_credential_grant_id_fkey FOREIGN KEY (grant_id) REFERENCES public.access_grant(id);
+
+
+--
+-- Name: service_credential service_credential_issued_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.service_credential
+    ADD CONSTRAINT service_credential_issued_by_fkey FOREIGN KEY (issued_by) REFERENCES public.person(id);
 
 
 --
@@ -3085,6 +3234,13 @@ GRANT USAGE ON SEQUENCE public.bundle_grant_id_seq TO dopusk_app;
 
 
 --
+-- Name: TABLE credential_pickup; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.credential_pickup TO dopusk_app;
+
+
+--
 -- Name: TABLE drift_event; Type: ACL; Schema: public; Owner: -
 --
 
@@ -3299,6 +3455,20 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.request_item TO dopusk_app;
 --
 
 GRANT USAGE ON SEQUENCE public.request_item_id_seq TO dopusk_app;
+
+
+--
+-- Name: TABLE service_credential; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.service_credential TO dopusk_app;
+
+
+--
+-- Name: SEQUENCE service_credential_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT USAGE ON SEQUENCE public.service_credential_id_seq TO dopusk_app;
 
 
 --

@@ -112,6 +112,11 @@ export const reason = {
     "サポートされているSSH公開鍵を選んでもう一度お試しください",
   "reason.connector.ssh_ca_algorithm_unavailable": "SSH CAの署名アルゴリズムを利用できません",
   "reason.connector.ssh_ca_algorithm_unavailable.action": "SSH CAの構成を確認してください",
+  "reason.connector.credential_inactive": "アクセストークンはシステムで有効ではなくなりました",
+  "reason.connector.service_credential_exists":
+    "このサービスIDにはこのシステムで有効なアクセストークンが既にあります",
+  "reason.connector.owner_changed":
+    "トークンのローテーション前にサービスIDのオーナーが変更されました",
   "reason.connector.unknown": "原因は特定できていません",
   "reason.connector.unknown.action": "詳細は監査ログを確認してください",
   "reason.check.invalidResult": "接続確認の結果を読み取れませんでした",
@@ -375,6 +380,7 @@ export const reason = {
   "reason.auth.merge_identity_link_untrusted":
     "統合すると、未確認のサインインアカウントの紐付けが信頼されることになります",
   "reason.auth.merge_person_disabled": "2人のうち1人は無効化されています",
+  "reason.auth.merge_service_identity": "オーナーのいるサービスIDは統合できません",
   "reason.auth.sign_in_method_in_use": "このサインイン方法は既に使用されています",
   "reason.auth.last_sign_in_method": "サインイン方法を1つ以上残してください",
   "reason.auth.person_merged": "このメンバーは別のメンバーに統合されており、復元できません",
@@ -388,4 +394,11 @@ export const reason = {
     "共同オーナーのアクセスは、別のオーナーまたは管理者への申請を通じて取り上げられます",
   "reason.auth.agents_disabled": "エージェントによるアクセスは設定でオフになっています",
   "reason.auth.scope_beyond_role": "スコープが自分のロールの範囲を超えています",
+  "reason.auth.service_identities_disabled": "サービスIDは設定でオフになっています",
+  "reason.auth.service_identity_has_sign_in":
+    "このサービスIDにはサインインアカウントがあるため、オーナーを設定できません",
+  "reason.auth.owner_not_eligible": "オーナーは有効な従業員またはゲストである必要があります",
+  "reason.auth.service_account_missing":
+    "このシステムにサービスIDの紐付け済みアカウントがありません",
+  "reason.auth.service_identity": "サービスIDはパネルにサインインできません",
 } as const;

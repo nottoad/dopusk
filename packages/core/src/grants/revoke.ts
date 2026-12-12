@@ -90,18 +90,22 @@ async function revokeGrantOnce(
         throw new AppError("not_found", "Grant not found");
       }
 
-      const entitlement = await trx
-        .selectFrom("entitlement")
-        .select(["system_id", "name"])
-        .where("id", "=", grant.entitlement_id)
-        .executeTakeFirstOrThrow();
+      const [entitlement, person] = await Promise.all([
+        trx
+          .selectFrom("entitlement")
+          .select(["system_id", "name"])
+          .where("id", "=", grant.entitlement_id)
+          .executeTakeFirstOrThrow(),
+        trx
+          .selectFrom("person")
+          .select("owner_id")
+          .where("id", "=", grant.person_id)
+          .executeTakeFirstOrThrow(),
+      ]);
 
-      const { isHolder, managesAccess, peerApproval } = await grantChangeAuthority(
-        trx,
-        actor,
-        grant,
-        entitlement.system_id,
-      );
+      const authority = await grantChangeAuthority(trx, actor, grant, entitlement.system_id);
+      const isHolder = authority.isHolder || person.owner_id === String(actor.personId);
+      const { managesAccess, peerApproval } = authority;
 
       if (!managesAccess && !isHolder) {
         throw new AppError("forbidden", "You do not have permission to revoke this grant", {

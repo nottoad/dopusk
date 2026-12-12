@@ -24,12 +24,14 @@ export const offboarding = {
   "offboarding.dialog.requestsCancelled": "Ожидающие заявки сотрудника будут отменены",
   "offboarding.dialog.ownershipTitle": "Передача полномочий",
   "offboarding.dialog.ownershipHint":
-    "Выберите, кому передать системы и\u00a0позиции каталога, либо оставьте их без владельца.",
+    "Выберите, кому передать системы, позиции каталога и\u00a0служебные идентичности. Системы и\u00a0позиции без\u00a0получателя останутся без\u00a0владельца, а\u00a0служебные идентичности выведутся из\u00a0работы.",
   "offboarding.dialog.ownershipAllLabel": "Передать все полномочия одному сотруднику",
   "offboarding.dialog.ownershipDoNotTransfer": "Не\u00a0передавать (снять владение)",
   "offboarding.dialog.ownershipMixed": "Выбрано отдельно по\u00a0позициям",
   "offboarding.dialog.ownershipSystemsHeading": "Системы",
   "offboarding.dialog.ownershipEntitlementsHeading": "Прямые позиции каталога",
+  "offboarding.dialog.ownershipServiceIdentitiesHeading": "Служебные идентичности",
+  "offboarding.dialog.ownershipRetireServiceIdentity": "Вывести из\u00a0работы",
   "offboarding.dialog.ownershipRecipientAria": "Новый владелец для {item}",
   "offboarding.dialog.ownershipLoading": "Загружаем список активных сотрудников…",
   "offboarding.dialog.ownershipLoadError":
@@ -69,6 +71,7 @@ export const offboarding = {
   "offboarding.plan.transferDefault": "Всё остальное владение — {person}",
   "offboarding.plan.transferSystem": "Система {system} — {person}",
   "offboarding.plan.transferResource": "Ресурс {resource} — {person}",
+  "offboarding.plan.transferServiceIdentity": "Служебная идентичность {identity}\u00a0— {person}",
   "offboarding.plan.transferPersonId": "Сотрудник №{id}",
   "offboarding.plan.ownApproval":
     "Администратор, подавший или перенёсший план, не может его согласовать. Решение принимает другой администратор.",
@@ -167,6 +170,7 @@ export const offboarding = {
   "offboarding.audit.ownershipTransferred": "Передача полномочий",
   "offboarding.audit.systemLabel": "Система:",
   "offboarding.audit.entitlementLabel": "Ресурс:",
+  "offboarding.audit.serviceIdentityLabel": "Служебная идентичность:",
   "offboarding.summaryStepsUnit": "из\u00a0{total}\u00a0шагов",
   "offboarding.summarySegDone": "выполнено",
   "offboarding.summarySegFailed": "с\u00a0ошибкой",

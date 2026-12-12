@@ -21,12 +21,14 @@ export const offboarding = {
   "offboarding.dialog.requestsCancelled": "Pending requests for this person will be cancelled",
   "offboarding.dialog.ownershipTitle": "Ownership handoff",
   "offboarding.dialog.ownershipHint":
-    "Choose who takes over owned systems and catalog items, or leave them without an owner.",
+    "Choose who takes over owned systems, catalog items, and service identities. Systems and items without a recipient stay without an owner; service identities without a recipient are retired.",
   "offboarding.dialog.ownershipAllLabel": "Transfer all ownership to one person",
   "offboarding.dialog.ownershipDoNotTransfer": "Do not transfer (remove ownership)",
   "offboarding.dialog.ownershipMixed": "Custom selection per item",
   "offboarding.dialog.ownershipSystemsHeading": "Systems",
   "offboarding.dialog.ownershipEntitlementsHeading": "Direct catalog items",
+  "offboarding.dialog.ownershipServiceIdentitiesHeading": "Service identities",
+  "offboarding.dialog.ownershipRetireServiceIdentity": "Retire with owner",
   "offboarding.dialog.ownershipRecipientAria": "New owner for {item}",
   "offboarding.dialog.ownershipLoading": "Loading active people…",
   "offboarding.dialog.ownershipLoadError":
@@ -64,6 +66,7 @@ export const offboarding = {
   "offboarding.plan.transferDefault": "All remaining ownership to {person}",
   "offboarding.plan.transferSystem": "System {system} to {person}",
   "offboarding.plan.transferResource": "Resource {resource} to {person}",
+  "offboarding.plan.transferServiceIdentity": "Service identity {identity} to {person}",
   "offboarding.plan.transferPersonId": "Person #{id}",
   "offboarding.plan.ownApproval":
     "An admin who requested or rescheduled the plan cannot approve it. Another admin must decide.",
@@ -161,6 +164,7 @@ export const offboarding = {
   "offboarding.audit.ownershipTransferred": "Ownership handoff",
   "offboarding.audit.systemLabel": "System:",
   "offboarding.audit.entitlementLabel": "Resource:",
+  "offboarding.audit.serviceIdentityLabel": "Service identity:",
   "offboarding.summaryStepsUnit": "of {total} steps done",
   "offboarding.summarySegDone": "done",
   "offboarding.summarySegFailed": "failed",

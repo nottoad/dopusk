@@ -36,6 +36,7 @@ export type GrantSource = z.infer<typeof grantSourceSchema>;
 
 const myGrantSchema = z.object({
   id: positiveIdSchema,
+  holder: personSummarySchema.optional(),
   entitlement: z.object({
     id: positiveIdSchema,
     code: z.string().min(1),

@@ -16,6 +16,7 @@ export const CONNECTOR_ERROR_REASONS = [
   "yandex_mdb_connection_budget_exceeded",
   "yandex_mdb_iam_subject_missing",
   "yandex_mdb_iam_subject_conflict",
+  "credential_inactive",
   "system_unavailable",
   "unknown",
 ] as const;
@@ -56,5 +57,12 @@ export class ConnectorSecretRejectedError extends ConnectorError {
   constructor(technical: string, detail?: ConnectorErrorDetail) {
     super("permanent", "system_denied", technical, { detail });
     this.name = "ConnectorSecretRejectedError";
+  }
+}
+
+export class ConnectorCredentialInactiveError extends ConnectorError {
+  constructor(technical: string) {
+    super("permanent", "credential_inactive", technical);
+    this.name = "ConnectorCredentialInactiveError";
   }
 }

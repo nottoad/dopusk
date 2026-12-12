@@ -33,6 +33,7 @@ import { recertification } from "./ja/recertification";
 import { requestForm } from "./ja/requestForm";
 import { requests } from "./ja/requests";
 import { resourceCard } from "./ja/resourceCard";
+import { serviceIdentities } from "./ja/serviceIdentities";
 import { settings } from "./ja/settings";
 import { setup } from "./ja/setup";
 import { shell } from "./ja/shell";
@@ -78,6 +79,7 @@ export const ja = {
   ...requestForm,
   ...requests,
   ...resourceCard,
+  ...serviceIdentities,
   ...settings,
   ...setup,
   ...shell,

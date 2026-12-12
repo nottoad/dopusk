@@ -133,7 +133,8 @@
               "adr/0016-panel-systems",
               "adr/0017-mcp-endpoint-in-api",
               "adr/0018-people-import",
-              "adr/0019-yandex-identity-federation"
+              "adr/0019-yandex-identity-federation",
+              "adr/0020-service-identities"
             ]
           },
           {

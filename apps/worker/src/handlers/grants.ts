@@ -217,6 +217,20 @@ function wrapGrantConnector(systemCode: string, connector: Connector): Connector
           }
         };
       }
+      if (prop === "createServiceAccount" && typeof target.createServiceAccount === "function") {
+        const createServiceAccount = target.createServiceAccount.bind(target);
+        return async (
+          ref: Parameters<NonNullable<Connector["createServiceAccount"]>>[0],
+          options: Parameters<NonNullable<Connector["createServiceAccount"]>>[1],
+        ) => {
+          try {
+            return await createServiceAccount(ref, options);
+          } catch (error) {
+            recordConnectorError(systemCode, classifyConnectorFailureKind(error));
+            throw error;
+          }
+        };
+      }
       const value = Reflect.get(target, prop, receiver);
       return typeof value === "function" ? value.bind(target) : value;
     },

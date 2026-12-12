@@ -27,6 +27,7 @@ import {
   type OutboxTaskFor,
   offboardPerson,
   recalculateOffboardingStatus,
+  retireMyServiceIdentity,
   retryGrant,
   retryOffboarding,
 } from "../../src/index";
@@ -2501,5 +2502,143 @@ systems:
       .where("object_id", "=", leaver.personId)
       .executeTakeFirstOrThrow();
     expect(Number(auditCount.cnt)).toBe(0);
+  });
+
+  it("retires owned service identities without a successor in the same offboarding run, exactly once under concurrent runs", async () => {
+    const owner = await createPersonWithUser({
+      login: "si.cascade.owner",
+      fullName: "SI Cascade Owner",
+      email: "si.cascade.owner@example.com",
+    });
+    const ownerActor: Actor = {
+      kind: "user",
+      userId: owner.userId,
+      personId: Number(owner.personId),
+      login: "si.cascade.owner",
+      role: "user",
+      locale: "en",
+    };
+
+    const seedServiceIdentity = async (login: string, status: "active" | "disabled") =>
+      (
+        await db
+          .insertInto("person")
+          .values({
+            login,
+            full_name: `Service ${login}`,
+            kind: "service",
+            status,
+            owner_id: owner.personId,
+            purpose: "CI pipeline",
+            ...(status === "disabled" ? { disabled_at: clock.now() } : {}),
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id;
+
+    const siWithGrant = await seedServiceIdentity("si.cascade.with-grant", "active");
+    const siEmpty = await seedServiceIdentity("si.cascade.empty", "active");
+    const siAlreadyRetired = await seedServiceIdentity("si.cascade.already-disabled", "disabled");
+
+    const sys = await createOwnershipSystem("si-cascade-sys");
+    const entId = await createOwnershipEntitlement(sys.id, "si-cascade-ent");
+    const grant = await db
+      .insertInto("access_grant")
+      .values({
+        person_id: siWithGrant,
+        entitlement_id: entId,
+        origin: "import",
+        status: "active",
+        valid_from: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    // Race two owner offboardings and a direct owner retirement of siWithGrant simultaneously.
+    const [offboardA, offboardB, retireDirect] = await Promise.allSettled([
+      offboardPerson(
+        db,
+        adminActor,
+        Number(owner.personId),
+        { justification: "Owner left A" },
+        { clock, outbox, connectorSchemas },
+      ),
+      offboardPerson(
+        db,
+        adminActor,
+        Number(owner.personId),
+        { justification: "Owner left B" },
+        { clock, outbox, connectorSchemas },
+      ),
+      retireMyServiceIdentity(
+        db,
+        ownerActor,
+        Number(siWithGrant),
+        { justification: "Direct retire race" },
+        { clock, outbox, connectorSchemas },
+      ),
+    ]);
+
+    const fulfilledOffboards = [offboardA, offboardB].filter((r) => r.status === "fulfilled");
+    const rejectedOffboards = [offboardA, offboardB].filter((r) => r.status === "rejected");
+    expect(fulfilledOffboards).toHaveLength(1);
+    expect(rejectedOffboards).toHaveLength(1);
+    expect(rejectedOffboards[0]?.reason).toMatchObject({
+      code: "conflict",
+      details: { reason: "person_disabled" },
+    });
+    if (retireDirect.status === "rejected") {
+      expect(retireDirect.reason).toMatchObject({
+        code: "conflict",
+        details: { reason: "person_disabled" },
+      });
+    }
+
+    const states = await db
+      .selectFrom("person")
+      .select(["id", "status"])
+      .where("id", "in", [owner.personId, siWithGrant, siEmpty, siAlreadyRetired])
+      .orderBy("id", "asc")
+      .execute();
+    expect(states.every((row) => row.status === "disabled")).toBe(true);
+
+    // Each active service identity was retired exactly once; the already-disabled one was untouched.
+    for (const [id, expectedCount] of [
+      [siWithGrant, 1],
+      [siEmpty, 1],
+      [siAlreadyRetired, 0],
+    ] as const) {
+      const reqs = await db
+        .selectFrom("request")
+        .select("id")
+        .where("beneficiary_id", "=", id)
+        .where("kind", "=", "offboarding")
+        .execute();
+      expect(reqs).toHaveLength(expectedCount);
+
+      const retiredAudits = await db
+        .selectFrom("audit_event")
+        .select("id")
+        .where("action", "=", AUDIT_ACTION.SERVICE_IDENTITY_RETIRED)
+        .where("object_id", "=", id)
+        .execute();
+      expect(retiredAudits).toHaveLength(expectedCount);
+    }
+
+    const updatedGrant = await db
+      .selectFrom("access_grant")
+      .select(["status", "revoke_reason"])
+      .where("id", "=", grant.id)
+      .executeTakeFirstOrThrow();
+    expect(updatedGrant).toEqual({ status: "revoking", revoke_reason: "offboarding" });
+
+    const syncTasks = await db
+      .selectFrom("outbox_task")
+      .select(["id", "status"])
+      .where("operation", "=", "sync_grant")
+      .where("grant_id", "=", grant.id)
+      .execute();
+    expect(syncTasks).toHaveLength(1);
+    expect(syncTasks[0]?.status).toBe("queued");
   });
 });

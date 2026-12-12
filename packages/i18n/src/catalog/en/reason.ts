@@ -105,6 +105,11 @@ export const reason = {
   "reason.connector.ssh_key_unsupported.action": "Choose a supported SSH public key and try again",
   "reason.connector.ssh_ca_algorithm_unavailable": "the SSH CA signing algorithm is unavailable",
   "reason.connector.ssh_ca_algorithm_unavailable.action": "Check the SSH CA configuration",
+  "reason.connector.credential_inactive": "the access token is no longer active in the system",
+  "reason.connector.service_credential_exists":
+    "this service identity already has an active access token in the system",
+  "reason.connector.owner_changed":
+    "the owner of the service identity changed before token rotation",
   "reason.connector.unknown": "cause not identified",
   "reason.connector.unknown.action": "See the audit log for details",
   "reason.check.invalidResult": "Could not read the connection check result",
@@ -356,6 +361,7 @@ export const reason = {
   "reason.auth.merge_identity_link_untrusted":
     "The merge would trust an unverified sign-in account link",
   "reason.auth.merge_person_disabled": "One of the two people is disabled",
+  "reason.auth.merge_service_identity": "A service identity with an owner cannot be merged",
   "reason.auth.sign_in_method_in_use": "This sign-in method is already in use",
   "reason.auth.last_sign_in_method": "Keep at least one sign-in method",
   "reason.auth.person_merged": "The person is merged into another person and cannot be restored",
@@ -370,4 +376,11 @@ export const reason = {
     "A co-owner's access is revoked through a request to another owner or an admin",
   "reason.auth.agents_disabled": "Agent access is turned off in the settings",
   "reason.auth.scope_beyond_role": "A scope goes beyond your role",
+  "reason.auth.service_identities_disabled": "Service identities are turned off in the settings",
+  "reason.auth.service_identity_has_sign_in":
+    "This service identity has a sign-in account and cannot take an owner",
+  "reason.auth.owner_not_eligible": "Owner must be an active employee or guest",
+  "reason.auth.service_account_missing":
+    "The service identity has no linked account in this system",
+  "reason.auth.service_identity": "A service identity cannot sign in to the panel",
 } as const;

@@ -176,6 +176,7 @@ export interface ResolveStepPoolInput {
   settings: AdminSettings;
   authorId: string;
   beneficiaryId: string;
+  beneficiaryOwnerId?: string | null;
   priorApprovals: readonly PriorApprovalRecord[];
   owners: readonly PersonSummaryRow[];
   systemOwners?: readonly PersonSummaryRow[];
@@ -340,6 +341,7 @@ export function resolveItemStepPool(input: ResolveStepPoolInput): ItemApprovers 
   const excluded = new Set<string>([
     input.authorId,
     input.beneficiaryId,
+    ...(input.beneficiaryOwnerId ? [input.beneficiaryOwnerId] : []),
     ...input.priorApprovals.map((row) => row.approver_id),
     ...(input.bundleDeciders ?? []),
   ]);
@@ -488,6 +490,7 @@ export async function resolveApproversForItems(
     db
       .selectFrom("request_item")
       .innerJoin("request", "request.id", "request_item.request_id")
+      .innerJoin("person as beneficiary", "beneficiary.id", "request.beneficiary_id")
       .innerJoin("entitlement", "entitlement.id", "request_item.entitlement_id")
       .select([
         "request_item.id",
@@ -497,6 +500,7 @@ export async function resolveApproversForItems(
         "request_item.entitlement_id",
         "request.author_id",
         "request.beneficiary_id",
+        "beneficiary.owner_id as beneficiary_owner_id",
         "request.bundle_id",
         "entitlement.system_id",
         "entitlement.approval_class",
@@ -546,6 +550,7 @@ export async function resolveApproversForItems(
         settings,
         authorId: row.author_id,
         beneficiaryId: row.beneficiary_id,
+        beneficiaryOwnerId: row.beneficiary_owner_id,
         priorApprovals: approvalsByItem.get(row.id) ?? [],
         owners: ownersByEnt.get(row.entitlement_id)?.owners ?? [],
         systemOwners: ownersByEnt.get(row.entitlement_id)?.systemOwners ?? [],

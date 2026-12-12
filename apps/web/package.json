@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@dopusk/connector-github": "workspace:*",
+    "@dopusk/connector-kit": "workspace:*",
     "@dopusk/connector-kubernetes": "workspace:*",
     "@dopusk/connector-ssh-ca": "workspace:*",
     "@dopusk/connector-vpn": "workspace:*",

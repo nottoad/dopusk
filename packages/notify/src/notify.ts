@@ -1,6 +1,7 @@
 import { NOTIFY_EMAIL_CHANNEL, type NotifyConfig, resolveNotifyChannel } from "@dopusk/config";
 import {
   AppError,
+  type DbId,
   type EnqueueOptions,
   enqueueOutboxTask,
   validateOutboxPayload,
@@ -95,6 +96,54 @@ type ChannelOutcome =
   | Omit<Extract<NotifyResult, { status: "duplicate" }>, "emails">
   | Omit<Extract<NotifyResult, { status: "unrouted" }>, "emails">;
 
+async function resolveChannelRecipientId(
+  trx: Transaction<DB>,
+  recipientId: DbId | null | undefined,
+): Promise<string | null> {
+  if (recipientId === undefined || recipientId === null) {
+    return null;
+  }
+  const id = String(recipientId);
+  const row = await trx
+    .selectFrom("person")
+    .select(["id", "kind", "owner_id"])
+    .where("id", "=", id)
+    .executeTakeFirst();
+  if (row?.kind === "service" && row.owner_id !== null) {
+    return row.owner_id;
+  }
+  return id;
+}
+
+// Notifications addressed to an owned service identity are routed to its human owner.
+async function resolveEmailRecipientIds(
+  trx: Transaction<DB>,
+  personIds: readonly string[],
+): Promise<string[]> {
+  if (personIds.length === 0) {
+    return [];
+  }
+  const rows = await trx
+    .selectFrom("person")
+    .select(["id", "kind", "owner_id"])
+    .where("id", "in", [...personIds])
+    .execute();
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const resolved = new Set<string>();
+  for (const id of personIds) {
+    const row = byId.get(id);
+    if (!row) {
+      continue;
+    }
+    if (row.kind === "service" && row.owner_id !== null) {
+      resolved.add(row.owner_id);
+    } else {
+      resolved.add(row.id);
+    }
+  }
+  return [...resolved];
+}
+
 async function writeChannelRow(
   trx: Transaction<DB>,
   event: NotifyEventInput,
@@ -103,14 +152,12 @@ async function writeChannelRow(
   dedupeKey: string,
   deps: NotifyDeps,
 ): Promise<ChannelOutcome> {
+  const recipientId = await resolveChannelRecipientId(trx, event.recipientId);
   const inserted = await trx
     .insertInto("notification")
     .values({
       event: event.event,
-      recipient_id:
-        event.recipientId !== undefined && event.recipientId !== null
-          ? String(event.recipientId)
-          : null,
+      recipient_id: recipientId,
       channel,
       dedupe_key: dedupeKey,
       payload,
@@ -163,10 +210,15 @@ async function writeEmailRows(
     return 0;
   }
 
+  const resolvedIds = await resolveEmailRecipientIds(trx, personIds);
+  if (resolvedIds.length === 0) {
+    return 0;
+  }
+
   const people = await trx
     .selectFrom("person")
     .select(["id", "email"])
-    .where("id", "in", personIds)
+    .where("id", "in", resolvedIds)
     .where("status", "=", "active")
     .orderBy("id")
     .execute();

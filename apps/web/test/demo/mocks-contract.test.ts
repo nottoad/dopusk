@@ -6,6 +6,7 @@ import {
   adminBundlesResponseSchema,
   adminCatalogListResponseSchema,
   adminEntitlementDetailSchema,
+  adminServiceIdentitiesListResponseSchema,
   adminSettingsResponseSchema,
   adminSystemsListResponseSchema,
   adminUsersListResponseSchema,
@@ -32,6 +33,7 @@ import {
   governanceListSchema,
   governancePendingSchema,
   governanceRequestSchema,
+  grantServiceCredentialsResponseSchema,
   grantsMineResponseSchema,
   hierarchyResponseSchema,
   importGroupsPreviewResponseSchema,
@@ -40,6 +42,7 @@ import {
   meResponseSchema,
   metricsReportResponseSchema,
   myAgentCredentialsResponseSchema,
+  myServiceIdentitiesResponseSchema,
   mySessionsResponseSchema,
   onboardingCheckResponseSchema,
   type PersonSummary,
@@ -99,12 +102,14 @@ type GetRouteKey = {
 // null: probes and the system icon answer with no JSON DTO.
 const GET_SCHEMAS: Record<GetRouteKey, z.ZodType | null> = {
   "adminAgentCredentials.list": adminAgentCredentialsListResponseSchema,
+  "adminServiceIdentities.list": adminServiceIdentitiesListResponseSchema,
   "adminExternalAccounts.lookup": externalAccountLookupResponseSchema,
   "probes.healthz": null,
   "probes.readyz": null,
   "auth.providers": authProvidersResponseSchema,
   "me.get": meResponseSchema,
   "me.agentCredentials": myAgentCredentialsResponseSchema,
+  "me.serviceIdentities": myServiceIdentitiesResponseSchema,
   "me.sessions": mySessionsResponseSchema,
   "me.signInMethods": signInMethodsResponseSchema,
   "tasks.get": taskResponseSchema,
@@ -137,6 +142,7 @@ const GET_SCHEMAS: Record<GetRouteKey, z.ZodType | null> = {
   "governance.list": governanceListSchema,
   "vpn.grantDevices": vpnGrantDevicesResponseSchema,
   "vpn.personDevices": vpnDevicesResponseSchema,
+  "serviceCredentials.list": grantServiceCredentialsResponseSchema,
   "people.list": peopleListResponseSchema,
   "people.duplicates": peopleDuplicatesResponseSchema,
   "people.get": personCardSchema,
@@ -239,6 +245,7 @@ async function routePaths(): Promise<Record<GetRouteKey, string>> {
     "requests.get": requestId,
     "vpn.grantDevices": grantId,
     "vpn.personDevices": personId,
+    "serviceCredentials.list": 115,
     "people.get": personId,
     "people.signInMethods": personId,
     "adminUsers.sessions": userId,
@@ -281,6 +288,7 @@ async function contractViolations(role: "admin" | "user"): Promise<string[]> {
       key === "people.signInMethods" ||
       key === "adminPanelSystems.list" ||
       key === "adminPanelSystems.get" ||
+      key === "adminServiceIdentities.list" ||
       key === "recertificationCampaigns.list";
     const expectedStatus = adminOnly && role !== "admin" ? 403 : 200;
     if (status !== expectedStatus) {

@@ -29,6 +29,7 @@ export const shell = {
     "Поставить звезду dopusk на\u00a0GitHub (откроется в\u00a0новой вкладке)",
   "shell.projectLink": "☆ GitHub ↗",
   "shell.sessions.title": "Мои сеансы",
+  "shell.agentKeys.title": "Ключи агентов",
   "shell.sessions.current": "Этот сеанс",
   "shell.sessions.ended": "Сеанс завершён",
   "shell.sessions.end": "Завершить",

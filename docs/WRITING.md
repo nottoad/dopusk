@@ -251,6 +251,9 @@ Prefixed by operation outcome: `Not granted`, `Not revoked`, `Not applied`, `Acc
 | `ssh_grant_inactive` | the selected SSH access is no longer active | Select active SSH access and try again |
 | `ssh_key_unsupported` | this SSH public key cannot be used | Choose a supported SSH public key and try again |
 | `ssh_ca_algorithm_unavailable` | the SSH CA signing algorithm is unavailable | Check the SSH CA configuration |
+| `credential_inactive` | the access token is no longer active in the system | — |
+| `service_credential_exists` | this service identity already has an active access token in the system | — |
+| `owner_changed` | the owner of the service identity changed before token rotation | — |
 | `unknown` | cause not identified | See the audit log for details |
 
 A connection check (`GET /api/admin/systems`, `lastCheck`) reports a failed check with the same failure codes in `error.code` and adds two closed lists that the panel shows by code: the permissions the service account lacks (`missingPermissions[]`, keys `reason.checkPermission.<code>`) and the notices of the check (`warnings[]`, keys `reason.checkWarning.<code>`), also present on a passed check. The check carries no free text. A warning code outside the list below is dropped when a stored check is read.
@@ -376,6 +379,11 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `recertification_peer_approval_required` | A co-owner's access is revoked through a request to another owner or an admin | Recertification (review task) |
 | `agents_disabled` | Agent access is turned off in the settings | Issuing an agent credential (the profile screen follows) |
 | `scope_beyond_role` | A scope goes beyond your role | Issuing an agent credential (the profile screen follows) |
+| `service_identities_disabled` | Service identities are turned off in the settings | Creating a service identity |
+| `service_identity_has_sign_in` | This service identity has a sign-in account and cannot take an owner | Assigning an owner to a service identity |
+| `owner_not_eligible` | Owner must be an active employee or guest | Creating a service identity or assigning its owner |
+| `service_account_missing` | The service identity has no linked account in this system | Submitting an access request for a service identity |
+| `service_identity` | A service identity cannot sign in to the panel | Sign-in denial page (OIDC or GitHub sign-in to an owned service identity) |
 | `session_user_changed` | Another user signed in. Reload the page. | Sidebar language switcher (the save is dropped silently) |
 | `previous_step_approver` | You already decided an earlier step: another approver decides | Approval queue, request progress |
 | `not_eligible` | Other approvers decide this item | Same |
@@ -488,6 +496,7 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `merge_owner_request_conflict` | The person being merged owns a resource requested by the kept person | Same |
 | `merge_identity_link_untrusted` | The merge would trust an unverified sign-in account link | Same |
 | `merge_person_disabled` | One of the two people is disabled | Same |
+| `merge_service_identity` | A service identity with an owner cannot be merged | Same |
 | `person_merged` | The person is merged into another person and cannot be restored | Person card (reactivate), audit (offboarding plan cancelled) |
 
 Approver rejections carry user comments verbatim rather than system reason codes (§3.2).
@@ -726,6 +735,8 @@ as plain link labels.
 | сотрудник отключён | person offboarded | Requests, My access | Cancel/revoke reason `offboarding` |
 | не отозвано / не применён | Not revoked / Not applied | Catalog admin, Offboarding | Failure prefixes |
 | служебная учётная запись | service account | Connectors | Connector account in target system |
+| служебная идентичность | service identity | Service identities, People, API | Owned non-human identity (`person.kind = 'service'` with `owner_id`) |
+| токен доступа | access token | Service identities, target systems | Scoped credential issued for a service identity in a target system |
 | аварийный выключатель сверки | reconciliation override | Drift, Settings | `DOPUSK_RECONCILE_CEILING`; banner: `"Reconciliation is limited: …"`. In `observe` and `off`, an expired grant is closed in dopusk only and the system is not written; `off` also disables reconciliation. |
 
 ### Tone Rules
