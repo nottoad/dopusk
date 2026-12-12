@@ -3,7 +3,7 @@ import { formatUnitDays, formatUtcDate } from "@dopusk/i18n";
 import { Button, DateField, FormDialog, PillGroup, TextAreaField, useToast } from "@dopusk/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import {
@@ -58,16 +58,24 @@ export function BundleExtendDialog({
   const [justificationError, setJustificationError] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
 
+  const bundleGrantId = bundleGrant?.id;
+  const durationTouchedRef = useRef(false);
+
   useEffect(() => {
-    if (!bundleGrant) return;
+    if (bundleGrantId === undefined) return;
+    durationTouchedRef.current = false;
     setDurationMode("days");
-    setDurationDays(defaultDays);
     setRequestedUntilDate("");
     setJustification("");
     setDateError(null);
     setJustificationError(null);
     setServerError(null);
-  }, [bundleGrant, defaultDays]);
+  }, [bundleGrantId]);
+
+  useEffect(() => {
+    if (bundleGrantId === undefined || durationTouchedRef.current) return;
+    setDurationDays(defaultDays);
+  }, [bundleGrantId, defaultDays]);
 
   const tomorrowStr = getTomorrowDateStr();
   const maxDateStr = getMaxDateStr(maxDays);
@@ -212,6 +220,7 @@ export function BundleExtendDialog({
               label={t("myAccess.extend.durationLabel")}
               value={activePillValue}
               onValueChange={(next) => {
+                durationTouchedRef.current = true;
                 setDateError(null);
                 if (next === "date") {
                   setDurationMode("date");
@@ -235,6 +244,7 @@ export function BundleExtendDialog({
                 value={requestedUntilDate}
                 error={dateError ?? undefined}
                 onChange={(e) => {
+                  durationTouchedRef.current = true;
                   setRequestedUntilDate(e.target.value);
                   setDateError(null);
                 }}

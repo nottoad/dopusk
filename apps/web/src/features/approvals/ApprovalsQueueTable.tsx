@@ -330,7 +330,7 @@ export function ApprovalsQueueTable({
                             ariaLabel={t("approvals.selectRequest")}
                             checked={groupAllSelected}
                             indeterminate={groupSomeSelected}
-                            disabled={bulkBusy}
+                            disabled={bulkBusy || bundleAnyPending}
                             onCheckedChange={(checked) =>
                               onToggleGroup(group.selectableIds, checked)
                             }
@@ -420,7 +420,8 @@ export function ApprovalsQueueTable({
                   const tableRow = rowsByItemId.get(item.itemId);
                   if (!tableRow) return null;
                   const own = isOwnApprovalItem(item, me);
-                  const selectable = !own && !bulkBusy && !pendingItemIds.has(item.itemId);
+                  const selectable =
+                    !own && !bulkBusy && !pendingItemIds.has(item.itemId) && !bundleAnyPending;
                   const toggleSelection = () =>
                     item.bundle
                       ? onToggleGroup(
