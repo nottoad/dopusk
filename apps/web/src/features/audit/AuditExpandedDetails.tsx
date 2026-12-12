@@ -6,7 +6,7 @@ import { useI18n } from "../../lib/i18n";
 import { type EntityLinkViewer, linkInText, PersonLink, ResourceLink, SystemLink } from "../links";
 import {
   formatAuditFields,
-  formatDetailValue,
+  formatChangeDetailValue,
   isExtensionAuditEvent,
   readNonEmptyString,
   resolveAuditObjectDisplay,
@@ -166,12 +166,12 @@ export function AuditExpandedDetails({ event, viewer, onShowRelated }: AuditExpa
   );
 
   const isExtension = isExtensionAuditEvent(event);
-  const beforeVal =
-    details.before !== undefined
-      ? details.before
-      : (details.previousExpiresAt ?? details.previousExpiry);
-  const afterVal =
-    details.after !== undefined ? details.after : (details.expiresAt ?? details.newExpiry);
+  const beforeIsExpiry = details.before === undefined;
+  const afterIsExpiry = details.after === undefined;
+  const beforeVal = beforeIsExpiry
+    ? (details.previousExpiresAt ?? details.previousExpiry)
+    : details.before;
+  const afterVal = afterIsExpiry ? (details.expiresAt ?? details.newExpiry) : details.after;
   const hasChange = beforeVal !== undefined || afterVal !== undefined;
   const systemOwnershipTransfers = readSystemOwnershipTransfers(
     details.transferredSystemOwnerships,
@@ -260,13 +260,17 @@ export function AuditExpandedDetails({ event, viewer, onShowRelated }: AuditExpa
             {beforeVal !== undefined ? (
               <div>
                 <dt>{t("audit.detail.previousExpiry")}</dt>
-                <dd className="mono13">{formatDetailValue(beforeVal, locale)}</dd>
+                <dd className="mono13">
+                  {formatChangeDetailValue(beforeVal, beforeIsExpiry, locale, t)}
+                </dd>
               </div>
             ) : null}
             {afterVal !== undefined ? (
               <div>
                 <dt>{t("audit.detail.newExpiry")}</dt>
-                <dd className="mono13">{formatDetailValue(afterVal, locale)}</dd>
+                <dd className="mono13">
+                  {formatChangeDetailValue(afterVal, afterIsExpiry, locale, t)}
+                </dd>
               </div>
             ) : null}
           </>
@@ -278,12 +282,16 @@ export function AuditExpandedDetails({ event, viewer, onShowRelated }: AuditExpa
                 ? changeLines.map((line) => <div key={line}>{line}</div>)
                 : beforeVal !== undefined && afterVal !== undefined
                   ? t("audit.detail.changeInline", {
-                      before: formatDetailValue(beforeVal, locale),
-                      after: formatDetailValue(afterVal, locale),
+                      before: formatChangeDetailValue(beforeVal, beforeIsExpiry, locale, t),
+                      after: formatChangeDetailValue(afterVal, afterIsExpiry, locale, t),
                     })
                   : beforeVal !== undefined
-                    ? t("audit.detail.was", { value: formatDetailValue(beforeVal, locale) })
-                    : t("audit.detail.now", { value: formatDetailValue(afterVal, locale) })}
+                    ? t("audit.detail.was", {
+                        value: formatChangeDetailValue(beforeVal, beforeIsExpiry, locale, t),
+                      })
+                    : t("audit.detail.now", {
+                        value: formatChangeDetailValue(afterVal, afterIsExpiry, locale, t),
+                      })}
             </dd>
           </div>
         ) : null}

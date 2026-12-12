@@ -439,17 +439,20 @@ export function ApprovalsView({ tab, onTabChange }: ApprovalsViewProps) {
 
     setBulkSending(false);
 
+    const targetIds = new Set(targets.map((item) => item.itemId));
+    const succeededTargetCount = new Set(succeededIds.filter((id) => targetIds.has(id))).size;
+
     if (failures.length === 0) {
       setBulkMode(null);
       setBulkResult(null);
       toast.showSuccess(
         decision === "rejected"
           ? t("approvals.bulkResultRejected", {
-              ok: succeededIds.length,
+              ok: succeededTargetCount,
               total: targets.length,
             })
           : t("approvals.bulkResultApproved", {
-              ok: succeededIds.length,
+              ok: succeededTargetCount,
               total: targets.length,
             }),
       );
@@ -458,7 +461,7 @@ export function ApprovalsView({ tab, onTabChange }: ApprovalsViewProps) {
 
     setBulkResult({
       total: targets.length,
-      succeededCount: succeededIds.length,
+      succeededCount: succeededTargetCount,
       failures,
     });
   };

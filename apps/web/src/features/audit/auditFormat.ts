@@ -697,6 +697,16 @@ export function formatAuditFields(
   return lines;
 }
 
+export function formatChangeDetailValue(
+  value: unknown,
+  isExpiry: boolean,
+  locale: Locale,
+  t: AuditTranslate,
+): string {
+  if (isExpiry && value === null) return t("common.noExpiry");
+  return formatDetailValue(value, locale);
+}
+
 export function formatAuditRowBriefDetails(
   event: AuditEvent,
   locale: Locale,
@@ -711,6 +721,8 @@ export function formatAuditRowBriefDetails(
   }
 
   const isLevelChange = event.action === AUDIT_ACTION.GRANT_LEVEL_CHANGED;
+  const beforeIsExpiry = !isLevelChange && details.before === undefined;
+  const afterIsExpiry = !isLevelChange && details.after === undefined;
   const beforeVal = isLevelChange
     ? details.previousLevel
     : details.before !== undefined
@@ -727,13 +739,17 @@ export function formatAuditRowBriefDetails(
     } else {
       parts.push(
         t("audit.detail.changeInline", {
-          before: formatDetailValue(beforeVal, locale),
-          after: formatDetailValue(afterVal, locale),
+          before: formatChangeDetailValue(beforeVal, beforeIsExpiry, locale, t),
+          after: formatChangeDetailValue(afterVal, afterIsExpiry, locale, t),
         }),
       );
     }
   } else if (afterVal !== undefined && event.action === AUDIT_ACTION.BUNDLE_GRANT_GRANTED) {
-    parts.push(t("bundles.audit.newExpiresAt", { date: formatDetailValue(afterVal, locale) }));
+    parts.push(
+      t("bundles.audit.newExpiresAt", {
+        date: formatChangeDetailValue(afterVal, afterIsExpiry, locale, t),
+      }),
+    );
   }
 
   if (
