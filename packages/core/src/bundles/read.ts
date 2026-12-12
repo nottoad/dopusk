@@ -56,6 +56,14 @@ interface Caller {
   isAdmin: boolean;
 }
 
+// The owner of a service identity reads everything it holds, as on its card.
+export function isServiceIdentityOwner(
+  ownerId: string | null,
+  caller: { personId: number | null },
+): boolean {
+  return caller.personId !== null && ownerId === String(caller.personId);
+}
+
 export function bundleNotFound(): AppError {
   return new AppError("not_found", "Access package not found");
 }
@@ -626,17 +634,20 @@ export async function getBundleGrant(
   const row = Number.isSafeInteger(id)
     ? await db
         .selectFrom("bundle_grant")
-        .selectAll()
-        .where("id", "=", String(id))
+        .innerJoin("person", "person.id", "bundle_grant.person_id")
+        .selectAll("bundle_grant")
+        .select("person.owner_id as holder_owner_id")
+        .where("bundle_grant.id", "=", String(id))
         .executeTakeFirst()
     : undefined;
   if (!row) {
     throw new AppError("not_found", "Access package grant not found");
   }
   const now = (options.clock ?? systemClock).now();
-  const [grant] = await loadBundleGrants(db, caller, [row], now);
+  const serviceOwner = isServiceIdentityOwner(row.holder_owner_id, caller);
+  const [grant] = await loadBundleGrants(db, caller, [row], now, { fullView: serviceOwner });
   const holder = row.person_id === String(caller.personId);
-  if (!grant || (!holder && !caller.isAdmin && grant.components.length === 0)) {
+  if (!grant || (!holder && !serviceOwner && !caller.isAdmin && grant.components.length === 0)) {
     throw new AppError("forbidden", "Access is hidden by the access visibility setting", {
       reason: "visibility",
     });
