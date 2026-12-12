@@ -33,6 +33,7 @@ const HANDLED_DETAIL_KEYS = new Set([
   "targetLogin",
   "transferredSystemOwnerships",
   "transferredEntitlementOwnerships",
+  "transferredServiceIdentities",
 ]);
 
 interface SystemOwnershipTransferDetail {
@@ -48,6 +49,15 @@ interface EntitlementOwnershipTransferDetail {
   entitlementId?: number;
   entitlementCode?: string;
   entitlementName?: string;
+  toPersonId?: number;
+  toPersonLogin?: string;
+  toPersonName?: string;
+}
+
+interface ServiceIdentityOwnershipTransferDetail {
+  personId?: number;
+  personLogin?: string;
+  personName?: string;
   toPersonId?: number;
   toPersonLogin?: string;
   toPersonName?: string;
@@ -96,6 +106,34 @@ function readEntitlementOwnershipTransfers(value: unknown): EntitlementOwnership
       entitlementId,
       entitlementCode,
       entitlementName,
+      toPersonId,
+      toPersonLogin,
+      toPersonName,
+    });
+  }
+  return items;
+}
+
+function readServiceIdentityOwnershipTransfers(
+  value: unknown,
+): ServiceIdentityOwnershipTransferDetail[] {
+  if (!Array.isArray(value)) return [];
+  const items: ServiceIdentityOwnershipTransferDetail[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const personId = readOptionalPositiveId(record.personId);
+    const personLogin = readNonEmptyString(record.personLogin);
+    const personName = readNonEmptyString(record.personName);
+    const toPersonId = readOptionalPositiveId(record.toPersonId);
+    const toPersonLogin = readNonEmptyString(record.toPersonLogin);
+    const toPersonName = readNonEmptyString(record.toPersonName);
+    if (personId === undefined && !personName && !personLogin) continue;
+    if (toPersonId === undefined && !toPersonLogin && !toPersonName) continue;
+    items.push({
+      personId,
+      personLogin,
+      personName,
       toPersonId,
       toPersonLogin,
       toPersonName,
@@ -173,8 +211,13 @@ export function AuditExpandedDetails({ event, viewer, onShowRelated }: AuditExpa
   const entitlementOwnershipTransfers = readEntitlementOwnershipTransfers(
     details.transferredEntitlementOwnerships,
   );
+  const serviceIdentityOwnershipTransfers = readServiceIdentityOwnershipTransfers(
+    details.transferredServiceIdentities,
+  );
   const hasOwnershipTransfers =
-    systemOwnershipTransfers.length > 0 || entitlementOwnershipTransfers.length > 0;
+    systemOwnershipTransfers.length > 0 ||
+    entitlementOwnershipTransfers.length > 0 ||
+    serviceIdentityOwnershipTransfers.length > 0;
 
   const extraEntries = Object.entries(details).filter(
     ([key, value]) =>
@@ -344,6 +387,36 @@ export function AuditExpandedDetails({ event, viewer, onShowRelated }: AuditExpa
                     <span className="sm mu">{t("offboarding.audit.entitlementLabel")}</span>
                     <ResourceLink
                       resource={{ id: item.entitlementId, name: resourceLabel }}
+                      viewer={viewer}
+                      variant="inline"
+                    />
+                    <span>→</span>
+                    <PersonLink
+                      person={{ id: item.toPersonId, fullName: recipientLabel }}
+                      viewer={viewer}
+                      variant="inline"
+                    />
+                  </div>
+                );
+              })}
+              {serviceIdentityOwnershipTransfers.map((item) => {
+                const identityLabel =
+                  item.personName && item.personLogin
+                    ? `${item.personName} (${item.personLogin})`
+                    : (item.personName ??
+                      item.personLogin ??
+                      (item.personId !== undefined
+                        ? t("audit.object.numberPrefix", { id: item.personId })
+                        : ""));
+                const recipientLabel = formatTransferRecipient(item, t);
+                return (
+                  <div
+                    key={`si-${item.personId ?? identityLabel}-${item.toPersonId ?? recipientLabel}`}
+                    className="row gap-ui-4 flex-wrap"
+                  >
+                    <span className="sm mu">{t("offboarding.audit.serviceIdentityLabel")}</span>
+                    <PersonLink
+                      person={{ id: item.personId, fullName: identityLabel, kind: "service" }}
                       viewer={viewer}
                       variant="inline"
                     />

@@ -38,6 +38,7 @@ export interface SettingsFormValues {
   privilegedTerm: ClassTermFormValues;
   requestForOthers: RequestForOthersPolicy;
   leadsManagementEnabled: boolean;
+  serviceIdentitiesEnabled: boolean;
   offboardingRequiresApproval: boolean;
   reconcileModeRequiresApproval: boolean;
   memberImportApproval: AdminSettings["memberImportApproval"];
@@ -233,6 +234,7 @@ export function adminSettingsToFormValues(settings: AdminSettings): SettingsForm
     privilegedTerm: classTermToFormValues(settings.terms.privileged),
     requestForOthers: settings.requestForOthers,
     leadsManagementEnabled: settings.leadsManagementEnabled,
+    serviceIdentitiesEnabled: settings.serviceIdentitiesEnabled,
     offboardingRequiresApproval: settings.offboardingRequiresApproval,
     reconcileModeRequiresApproval: settings.reconcileModeRequiresApproval,
     memberImportApproval: settings.memberImportApproval,
@@ -266,6 +268,7 @@ export type SettingsFieldId =
   | "privilegedTerm.reminderDays"
   | "requestForOthers"
   | "leadsManagementEnabled"
+  | "serviceIdentitiesEnabled"
   | "offboardingRequiresApproval"
   | "reconcileModeRequiresApproval"
   | "memberImportApproval"
@@ -381,6 +384,9 @@ export function getModifiedFieldSet(
   }
   if (values.leadsManagementEnabled !== baseline.leadsManagementEnabled) {
     modified.add("leadsManagementEnabled");
+  }
+  if (values.serviceIdentitiesEnabled !== baseline.serviceIdentitiesEnabled) {
+    modified.add("serviceIdentitiesEnabled");
   }
   if (values.offboardingRequiresApproval !== baseline.offboardingRequiresApproval) {
     modified.add("offboardingRequiresApproval");
@@ -550,6 +556,9 @@ export function buildUpdateSettingsBody(
   }
   if (modified.has("leadsManagementEnabled")) {
     settings.leadsManagementEnabled = values.leadsManagementEnabled;
+  }
+  if (modified.has("serviceIdentitiesEnabled")) {
+    settings.serviceIdentitiesEnabled = values.serviceIdentitiesEnabled;
   }
   if (modified.has("offboardingRequiresApproval")) {
     settings.offboardingRequiresApproval = values.offboardingRequiresApproval;

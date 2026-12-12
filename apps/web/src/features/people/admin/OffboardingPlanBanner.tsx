@@ -70,6 +70,7 @@ export function OffboardingPlanBanner({ card, plan, me, isOwnPage }: Offboarding
       ...(transfer?.defaultToPersonId !== undefined ? [transfer.defaultToPersonId] : []),
       ...(transfer?.systems?.map((entry) => entry.toPersonId) ?? []),
       ...(transfer?.entitlements?.map((entry) => entry.toPersonId) ?? []),
+      ...(transfer?.serviceIdentities?.map((entry) => entry.toPersonId) ?? []),
     ]),
   );
   const knownPeople = [
@@ -119,6 +120,14 @@ export function OffboardingPlanBanner({ card, plan, me, isOwnPage }: Offboarding
             person: recipientName(entry.toPersonId),
           }),
         ) ?? []),
+        ...(transfer.serviceIdentities?.map((entry) =>
+          t("offboarding.plan.transferServiceIdentity", {
+            identity:
+              card.serviceIdentities?.find((item) => item.id === entry.personId)?.fullName ??
+              String(entry.personId),
+            person: recipientName(entry.toPersonId),
+          }),
+        ) ?? []),
       ]
     : [];
 
@@ -130,12 +139,21 @@ export function OffboardingPlanBanner({ card, plan, me, isOwnPage }: Offboarding
     ...adminSettingsQueryOptions(),
     enabled: dialog === "reschedule",
   });
+  const hasServiceIdentityHandoff =
+    (transfer?.serviceIdentities?.length ?? 0) > 0 ||
+    (card.serviceIdentities ?? []).some((item) => item.status !== "disabled");
   const ownerOptions = useMemo<SelectOption[]>(
     () =>
       (peopleQuery.data?.items ?? [])
-        .filter((item) => item.status === "active" && !item.mergedInto && item.id !== person.id)
+        .filter(
+          (item) =>
+            item.status === "active" &&
+            !item.mergedInto &&
+            item.id !== person.id &&
+            (!hasServiceIdentityHandoff || item.kind === "employee" || item.kind === "guest"),
+        )
         .map((item) => ({ value: String(item.id), label: `${item.fullName} (${item.login})` })),
-    [peopleQuery.data?.items, person.id],
+    [hasServiceIdentityHandoff, peopleQuery.data?.items, person.id],
   );
 
   useEffect(() => {

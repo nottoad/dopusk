@@ -171,6 +171,13 @@ export const settings = {
   "settings.offboardingApproval.enable": "オフボーディングに2人目の管理者の承認を必須にする",
   "settings.offboardingApproval.on": "オン",
   "settings.offboardingApproval.off": "オフ",
+  "settings.section.serviceIdentities": "サービスID",
+  "settings.serviceIdentities.label": "サービスIDの作成",
+  "settings.serviceIdentities.desc":
+    "オンにすると、有効な従業員とゲストがサービスIDを作成できます。一覧表示、廃止、管理者によるオーナー変更は常に利用できます。既定値：オフ。",
+  "settings.serviceIdentities.enable": "サービスIDの作成を許可する",
+  "settings.serviceIdentities.on": "オン",
+  "settings.serviceIdentities.off": "オフ",
   "settings.section.recertification": "再認定",
   "settings.recertification.label": "定期再認定",
   "settings.recertification.desc":

@@ -537,6 +537,7 @@ const FIELD_LABELS: Readonly<Record<string, TranslationKey>> = {
   justification: "settings.justification.label",
   requestForOthers: "settings.requestForOthers.label",
   leadsManagementEnabled: "settings.leadsManagement.label",
+  serviceIdentitiesEnabled: "settings.serviceIdentities.label",
   recertificationEnabled: "settings.recertification.label",
   recertificationPeriodDays: "settings.recertification.period.label",
   recertificationDueDays: "settings.recertification.due.label",
