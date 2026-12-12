@@ -251,6 +251,9 @@ Prefixed by operation outcome: `Not granted`, `Not revoked`, `Not applied`, `Acc
 | `ssh_grant_inactive` | the selected SSH access is no longer active | Select active SSH access and try again |
 | `ssh_key_unsupported` | this SSH public key cannot be used | Choose a supported SSH public key and try again |
 | `ssh_ca_algorithm_unavailable` | the SSH CA signing algorithm is unavailable | Check the SSH CA configuration |
+| `credential_inactive` | the access token is no longer active in the system | — |
+| `service_credential_exists` | this service identity already has an active access token in the system | — |
+| `owner_changed` | the owner of the service identity changed before token rotation | — |
 | `unknown` | cause not identified | See the audit log for details |
 
 A connection check (`GET /api/admin/systems`, `lastCheck`) reports a failed check with the same failure codes in `error.code` and adds two closed lists that the panel shows by code: the permissions the service account lacks (`missingPermissions[]`, keys `reason.checkPermission.<code>`) and the notices of the check (`warnings[]`, keys `reason.checkWarning.<code>`), also present on a passed check. The check carries no free text. A warning code outside the list below is dropped when a stored check is read.

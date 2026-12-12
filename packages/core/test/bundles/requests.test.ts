@@ -16,6 +16,8 @@ import {
   createBundle,
   createBundleRequest,
   createOutbox,
+  createRequest,
+  createServiceIdentity,
   decideRequestItemWithExtension,
   executeSyncGrant,
   failSyncGrant,
@@ -937,6 +939,131 @@ describe("access package requests", () => {
         expect(holderRead.state).toBe("partial_failed");
       } finally {
         await configure({ accessVisibility: "all" });
+      }
+    });
+  });
+
+  describe("service identity package requests", () => {
+    it("exempts the owner from request_for_others and rejects derived-system components with the same code as regular requests", async () => {
+      await configure({
+        serviceIdentitiesEnabled: true,
+        requestVisibility: "participants",
+        requestForOthers: "admins",
+      });
+      try {
+        const serviceIdentity = await createServiceIdentity(
+          tdb.appDb,
+          ownerA,
+          {
+            login: `svc-bundle-${++seq}`,
+            fullName: "Bundle Service Identity",
+            purpose: "CI access package test",
+          },
+          { clock },
+        );
+        await tdb.ownerDb
+          .insertInto("external_account")
+          .values({
+            system_id: systemId,
+            external_id: `gl-svc-${serviceIdentity.id}`,
+            login: serviceIdentity.login,
+            person_id: String(serviceIdentity.id),
+          })
+          .execute();
+        const vpnSystemId = (
+          await tdb.ownerDb
+            .insertInto("target_system")
+            .values({
+              code: `req-vpn-${++seq}`,
+              name: "Request VPN",
+              connector_type: "vpn",
+              mark: 1,
+            })
+            .returning("id")
+            .executeTakeFirstOrThrow()
+        ).id;
+        const vpnEntId = (
+          await tdb.ownerDb
+            .insertInto("entitlement")
+            .values({
+              system_id: vpnSystemId,
+              code: `req-vpn-ent-${++seq}`,
+              name: "VPN Endpoint",
+              external_ref: JSON.stringify({ object: "wg0" }),
+              approval_class: "standard",
+              approvals_required: 1,
+              term_policy: "fixed",
+              default_term_days: 30,
+              max_term_days: 90,
+            })
+            .returning("id")
+            .executeTakeFirstOrThrow()
+        ).id;
+        const linkedGitLabEntId = await createEntitlement({ owner: ownerB });
+        const derivedBundleId = await newBundle([linkedGitLabEntId, vpnEntId]);
+        const linkedOnlyBundleId = await newBundle([linkedGitLabEntId]);
+
+        const regularRefusal = await refusalOf(() =>
+          createRequest(
+            tdb.appDb,
+            ownerA,
+            {
+              beneficiaryId: serviceIdentity.id,
+              justification: JUSTIFICATION,
+              items: [{ entitlementId: Number(vpnEntId) }],
+            },
+            { clock, notify, outbox },
+          ),
+        );
+        const bundleRefusal = await refusalOf(() =>
+          createBundleRequest(
+            tdb.appDb,
+            ownerA,
+            {
+              beneficiaryId: serviceIdentity.id,
+              bundleId: derivedBundleId,
+              justification: JUSTIFICATION,
+            },
+            { clock, notify, outbox },
+          ),
+        );
+        expect(bundleRefusal.code).toBe(regularRefusal.code);
+        expect(bundleRefusal.details?.reason).toBe(regularRefusal.details?.reason);
+        expect(bundleRefusal.details?.reason).toBe("service_account_missing");
+
+        const strangerRefusal = await refusalOf(() =>
+          createBundleRequest(
+            tdb.appDb,
+            requester,
+            {
+              beneficiaryId: serviceIdentity.id,
+              bundleId: linkedOnlyBundleId,
+              justification: JUSTIFICATION,
+            },
+            { clock, notify, outbox },
+          ),
+        );
+        expect(strangerRefusal.code).toBe("forbidden");
+        expect(strangerRefusal.details?.reason).toBe("request_for_others_closed");
+
+        const allowed = await createBundleRequest(
+          tdb.appDb,
+          ownerA,
+          {
+            beneficiaryId: serviceIdentity.id,
+            bundleId: linkedOnlyBundleId,
+            justification: JUSTIFICATION,
+          },
+          { clock, notify, outbox },
+        );
+        expect(allowed.beneficiary.id).toBe(serviceIdentity.id);
+        expect(allowed.bundle?.id).toBe(linkedOnlyBundleId);
+      } finally {
+        await configure({
+          serviceIdentitiesEnabled: false,
+          requestVisibility: "all",
+          requestForOthers: "all",
+        });
       }
     });
   });

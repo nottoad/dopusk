@@ -1,11 +1,15 @@
+import { sealServiceCredential } from "@dopusk/connector-kit";
 import {
   AGENT_SCOPES,
   type AgentCredential,
   type CreateAgentCredentialBody,
   type CreateServiceIdentityBody,
+  issueServiceCredentialBodySchema,
   type PeopleListResponse,
   type PersonCard,
   type PersonSummary,
+  ROUTES,
+  type ServiceCredential,
   type ServiceIdentity,
   type SetServiceIdentityOwnerBody,
 } from "@dopusk/contract";
@@ -17,11 +21,41 @@ import {
   createRequestDetail,
 } from "@dopusk/contract/testing";
 import { getResponse, HttpResponse, http } from "msw";
+import { decodeBase64Url, encodeBase64Url } from "../lib/recipientKeys";
 import { getMockScenario } from "./controller";
 import { devPeopleHandlers, getMockPersonById } from "./people";
 import { getMockActor } from "./sessionHandlers";
 
 const DAY_MS = 86_400_000;
+const DEMO_SERVICE_IDENTITY_ID = 5;
+const DEMO_SERVICE_CREDENTIAL_GRANT_ID = 115;
+
+interface MockCredentialTask {
+  grantId: number;
+  credentialId: number;
+  ownerPersonId: number;
+  createdAt: string;
+  polled: boolean;
+}
+
+interface MockCredentialPickup {
+  grantId: number;
+  taskId: number;
+  ownerPersonId: number;
+  sealed: string;
+}
+
+function initialServiceCredentials(): ServiceCredential[] {
+  return [
+    {
+      id: 30_001,
+      grantId: DEMO_SERVICE_CREDENTIAL_GRANT_ID,
+      externalId: "401",
+      issuedAt: "2026-11-15T10:00:00.000Z",
+      expiresAt: "2027-02-15T10:00:00.000Z",
+    },
+  ];
+}
 
 function toPersonSummaryFromDirectory(id: number): PersonSummary | undefined {
   const found = getMockPersonById(id);
@@ -70,7 +104,30 @@ export function createServiceIdentitiesMockHandlers() {
   );
   let nextServiceIdentityId = 900;
   let nextRetireRequestId = 9500;
+  let nextCredentialId = 30_002;
+  let nextCredentialTaskId = 31_000;
   const agentCredentials: AgentCredential[] = initialAgentCredentials();
+  const credentialsByGrant = new Map<number, ServiceCredential[]>([
+    [DEMO_SERVICE_CREDENTIAL_GRANT_ID, initialServiceCredentials()],
+  ]);
+  const credentialTasks = new Map<number, MockCredentialTask>();
+  const credentialPickups = new Map<number, MockCredentialPickup>();
+  const url = (key: keyof typeof ROUTES) => `*${ROUTES[key].path}`;
+
+  const revokeCredentialsForServiceIdentity = (serviceIdentityId: number, now: string) => {
+    if (serviceIdentityId !== DEMO_SERVICE_IDENTITY_ID) return;
+    const list = credentialsByGrant.get(DEMO_SERVICE_CREDENTIAL_GRANT_ID);
+    if (!list) return;
+    credentialsByGrant.set(
+      DEMO_SERVICE_CREDENTIAL_GRANT_ID,
+      list.map((item) => (item.revokedAt ? item : { ...item, revokedAt: now })),
+    );
+    for (const [credId, pickup] of credentialPickups) {
+      if (pickup.grantId === DEMO_SERVICE_CREDENTIAL_GRANT_ID) {
+        credentialPickups.delete(credId);
+      }
+    }
+  };
 
   const sortedServiceIdentities = (): ServiceIdentity[] =>
     [...serviceIdentities.values()].sort((a, b) => {
@@ -162,6 +219,7 @@ export function createServiceIdentitiesMockHandlers() {
       }
       const now = new Date().toISOString();
       serviceIdentities.set(id, { ...target, status: "disabled", disabledAt: now });
+      revokeCredentialsForServiceIdentity(id, now);
       return HttpResponse.json(
         createRequestDetail({
           id: nextRetireRequestId++,
@@ -262,6 +320,7 @@ export function createServiceIdentitiesMockHandlers() {
       }
       const now = new Date().toISOString();
       serviceIdentities.set(id, { ...target, status: "disabled", disabledAt: now });
+      revokeCredentialsForServiceIdentity(id, now);
       return HttpResponse.json(
         createRequestDetail({
           id: nextRetireRequestId++,
@@ -341,6 +400,178 @@ export function createServiceIdentitiesMockHandlers() {
         agentCredentials[index] = { ...existing, revokedAt: new Date().toISOString() };
       }
       return HttpResponse.json({ revoked: true });
+    }),
+
+    http.get(url("serviceCredentials.list"), ({ params }) => {
+      if (getMockScenario() !== "default") return undefined;
+      const grantId = Number(params.id);
+      const credentials = credentialsByGrant.get(grantId);
+      if (!credentials) return undefined;
+      const actor = getMockActor();
+      const si = serviceIdentities.get(DEMO_SERVICE_IDENTITY_ID);
+      if (actor.role !== "admin" && si?.owner?.id !== actor.person.id) {
+        return HttpResponse.json(
+          createErrorEnvelope("not_found", { message: "Service credential grant not found" }),
+          { status: 404 },
+        );
+      }
+      return HttpResponse.json({ items: [...credentials] });
+    }),
+
+    http.post(url("serviceCredentials.issue"), async ({ params, request }) => {
+      if (getMockScenario() !== "default") return undefined;
+      const grantId = Number(params.id);
+      const credentials = credentialsByGrant.get(grantId);
+      if (!credentials) return undefined;
+      const actor = getMockActor();
+      const si = serviceIdentities.get(DEMO_SERVICE_IDENTITY_ID);
+      if (!si || si.owner?.id !== actor.person.id) {
+        return HttpResponse.json(
+          createErrorEnvelope("not_found", { message: "Service credential grant not found" }),
+          { status: 404 },
+        );
+      }
+      if (si.status === "disabled") {
+        return HttpResponse.json(
+          createErrorEnvelope(
+            "conflict",
+            { message: "Service identity is disabled" },
+            "person_disabled",
+          ),
+          { status: 409 },
+        );
+      }
+      const parsed = issueServiceCredentialBodySchema.safeParse(
+        await request.json().catch(() => undefined),
+      );
+      if (!parsed.success) {
+        return HttpResponse.json(
+          createErrorEnvelope("validation", { message: "Invalid service credential request" }),
+          { status: 422 },
+        );
+      }
+      const active = credentials.find((item) => item.revokedAt === undefined);
+      if (!active) {
+        return HttpResponse.json(
+          createErrorEnvelope(
+            "conflict",
+            { message: "No active service credential exists for this grant" },
+            "credential_inactive",
+          ),
+          { status: 409 },
+        );
+      }
+      const taskId = nextCredentialTaskId++;
+      const credentialId = nextCredentialId++;
+      const nowMs = Date.now();
+      const now = new Date(nowMs).toISOString();
+      const expiresAt = new Date(nowMs + 90 * DAY_MS).toISOString();
+      let sealed: Uint8Array<ArrayBuffer>;
+      try {
+        sealed = await sealServiceCredential(
+          `dopusk-demo-token-${credentialId}`,
+          decodeBase64Url(parsed.data.recipientKey),
+          {
+            credentialId: String(credentialId),
+            grantId: String(grantId),
+            taskId: String(taskId),
+            ownerPersonId: String(actor.person.id),
+          },
+        );
+      } catch {
+        return HttpResponse.json(
+          createErrorEnvelope("validation", { message: "Invalid recipient key" }),
+          { status: 422 },
+        );
+      }
+      const updatedList: ServiceCredential[] = [
+        {
+          id: credentialId,
+          grantId,
+          externalId: String(credentialId),
+          issuedAt: now,
+          expiresAt,
+          issuedBy: actor.person,
+        },
+        ...credentials.map((item) => (item.revokedAt ? item : { ...item, revokedAt: now })),
+      ];
+      credentialsByGrant.set(grantId, updatedList);
+      credentialTasks.set(taskId, {
+        grantId,
+        credentialId,
+        ownerPersonId: actor.person.id,
+        createdAt: now,
+        polled: false,
+      });
+      credentialPickups.set(credentialId, {
+        grantId,
+        taskId,
+        ownerPersonId: actor.person.id,
+        sealed: encodeBase64Url(sealed),
+      });
+      return HttpResponse.json({ taskId }, { status: 202 });
+    }),
+
+    http.get(url("tasks.get"), ({ params }) => {
+      if (getMockScenario() !== "default") return undefined;
+      const id = Number(params.id);
+      const task = credentialTasks.get(id);
+      if (!task) return undefined;
+      const actor = getMockActor();
+      if (task.ownerPersonId !== actor.person.id && actor.role !== "admin") {
+        return HttpResponse.json(createErrorEnvelope("not_found", { message: "Task not found" }), {
+          status: 404,
+        });
+      }
+      const done = task.polled;
+      task.polled = true;
+      return HttpResponse.json({
+        id,
+        operation: "issue_credential",
+        status: done ? "done" : "queued",
+        attempts: done ? 1 : 0,
+        createdAt: task.createdAt,
+        ...(done
+          ? {
+              finishedAt: task.createdAt,
+              result: { credentialId: task.credentialId },
+            }
+          : {}),
+      });
+    }),
+
+    http.post(url("serviceCredentials.pickup"), ({ params }) => {
+      if (getMockScenario() !== "default") return undefined;
+      const id = Number(params.id);
+      const pickup = credentialPickups.get(id);
+      const task = pickup ? credentialTasks.get(pickup.taskId) : undefined;
+      const actor = getMockActor();
+      const si = serviceIdentities.get(DEMO_SERVICE_IDENTITY_ID);
+      if (
+        !pickup ||
+        !task?.polled ||
+        pickup.ownerPersonId !== actor.person.id ||
+        si?.status !== "active" ||
+        si.owner?.id !== actor.person.id
+      ) {
+        return HttpResponse.json(
+          createErrorEnvelope("not_found", { message: "Service credential not available" }),
+          { status: 404 },
+        );
+      }
+      credentialPickups.delete(id);
+      const now = new Date().toISOString();
+      const list = credentialsByGrant.get(pickup.grantId);
+      if (list) {
+        credentialsByGrant.set(
+          pickup.grantId,
+          list.map((item) => (item.id === id ? { ...item, deliveredAt: now } : item)),
+        );
+      }
+      return HttpResponse.json(
+        { sealed: pickup.sealed },
+        { headers: { "Cache-Control": "no-store" } },
+      );
     }),
 
     http.get("*/api/people", async ({ request }) => {

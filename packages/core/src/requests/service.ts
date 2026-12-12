@@ -47,6 +47,7 @@ import {
   lockRequestRow,
   mayArchiveRequest,
   PERSON_COLUMNS,
+  type RequestPrincipal,
   type RequestRow,
   requireRequestPrincipal,
   requireUser,
@@ -112,13 +113,13 @@ export function mayKnowRecipientState(
   );
 }
 
-async function assertServiceIdentityAccounts(
+export async function assertServiceIdentityAccounts(
   trx: Transaction<DB>,
   beneficiaryId: string,
-  items: readonly CreateRequestItemInput[],
+  entitlementIds: readonly (number | string)[],
   systems: readonly AppConfig["systems"][number][] | undefined,
 ): Promise<void> {
-  const uniqueEntitlementIds = [...new Set(items.map((item) => String(item.entitlementId)))];
+  const uniqueEntitlementIds = [...new Set(entitlementIds.map((id) => String(id)))];
   if (uniqueEntitlementIds.length === 0) {
     return;
   }
@@ -150,8 +151,8 @@ async function assertServiceIdentityAccounts(
   const linkedSystemIds = new Set(accounts.map((row) => row.system_id));
 
   const missing: Array<{ index: number; entitlementId: number }> = [];
-  for (const [index, item] of items.entries()) {
-    const ent = byEntId.get(String(item.entitlementId));
+  for (const [index, entitlementId] of entitlementIds.entries()) {
+    const ent = byEntId.get(String(entitlementId));
     if (!ent) {
       continue;
     }
@@ -174,6 +175,90 @@ async function assertServiceIdentityAccounts(
       items: missing,
     });
   }
+}
+
+async function assertRequestForOthersAllowed(
+  trx: Transaction<DB>,
+  settings: AdminSettings,
+  principal: RequestPrincipal,
+  caller: Caller,
+): Promise<void> {
+  // Both refusals precede the recipient lock and every conflict check. While requests are
+  // visible only to participants, a refusal would reveal whether the recipient has a pending
+  // item; admins read every request in that mode, so they may still request for others.
+  if (settings.requestVisibility === "participants" && !caller.isAdmin) {
+    throw new AppError("forbidden", "Requesting for another person is closed", {
+      reason: "request_for_others_closed",
+    });
+  }
+  if (!(await getEffectiveSettings(trx, principal)).requestForOthers) {
+    throw new AppError("forbidden", "Requesting for another person is not allowed", {
+      reason: "request_for_others_off",
+    });
+  }
+}
+
+export async function lockRequestBeneficiary(
+  trx: Transaction<DB>,
+  params: {
+    principal: RequestPrincipal;
+    caller: Caller;
+    settings: AdminSettings;
+    beneficiaryId: string;
+    entitlementIds: readonly (number | string)[];
+    systems: readonly AppConfig["systems"][number][] | undefined;
+  },
+) {
+  const { principal, caller, settings, beneficiaryId, entitlementIds, systems } = params;
+  const isOther = beneficiaryId !== String(principal.personId);
+  const beneficiaryPreview = isOther
+    ? await trx
+        .selectFrom("person")
+        .select(["id", "kind", "status", "owner_id"])
+        .where("id", "=", beneficiaryId)
+        .executeTakeFirst()
+    : undefined;
+  const isOwnServiceIdentityPreview =
+    beneficiaryPreview?.kind === "service" &&
+    beneficiaryPreview.owner_id === String(principal.personId);
+  if (isOther && !isOwnServiceIdentityPreview) {
+    await assertRequestForOthersAllowed(trx, settings, principal, caller);
+  }
+  if (
+    beneficiaryPreview?.status === "active" &&
+    beneficiaryPreview.kind === "service" &&
+    beneficiaryPreview.owner_id !== null
+  ) {
+    // Reject missing service accounts and derived-account systems before acquiring row locks.
+    await assertServiceIdentityAccounts(trx, beneficiaryId, entitlementIds, systems);
+  }
+  // The recipient row lock serializes request creation for one recipient, so two
+  // concurrent submissions cannot both pass the pending-item check below.
+  const beneficiary = await trx
+    .selectFrom("person")
+    .select([...PERSON_COLUMNS, "owner_id"])
+    .where("id", "=", beneficiaryId)
+    .forUpdate()
+    .executeTakeFirst();
+  if (beneficiary?.status !== "active") {
+    throw new AppError("validation", "Request validation failed", {
+      issues: [
+        {
+          path: "beneficiaryId",
+          message: beneficiary ? "Person is not active" : "Person not found",
+        },
+      ],
+    });
+  }
+  const isOwnServiceIdentity =
+    beneficiary.kind === "service" && beneficiary.owner_id === String(principal.personId);
+  if (isOther && !isOwnServiceIdentity && isOwnServiceIdentityPreview) {
+    await assertRequestForOthersAllowed(trx, settings, principal, caller);
+  }
+  if (beneficiary.kind === "service" && beneficiary.owner_id !== null) {
+    await assertServiceIdentityAccounts(trx, beneficiaryId, entitlementIds, systems);
+  }
+  return beneficiary;
 }
 
 function auditOptions(options: RequestOptions) {
@@ -264,89 +349,14 @@ export async function createRequest(
       const now = clock.now();
       const settings = await getSettings(trx);
       const beneficiaryId = String(input.beneficiaryId ?? principal.personId);
-      const beneficiaryPreview =
-        beneficiaryId !== String(principal.personId)
-          ? await trx
-              .selectFrom("person")
-              .select(["id", "kind", "status", "owner_id"])
-              .where("id", "=", beneficiaryId)
-              .executeTakeFirst()
-          : undefined;
-      const isOwnServiceIdentityPreview =
-        beneficiaryPreview?.kind === "service" &&
-        beneficiaryPreview.owner_id === String(principal.personId);
-      if (beneficiaryId !== String(principal.personId) && !isOwnServiceIdentityPreview) {
-        // Both refusals precede the recipient lock and every conflict check. While requests are
-        // visible only to participants, a refusal would reveal whether the recipient has a pending
-        // item; admins read every request in that mode, so they may still request for others.
-        if (settings.requestVisibility === "participants" && !caller.isAdmin) {
-          throw new AppError("forbidden", "Requesting for another person is closed", {
-            reason: "request_for_others_closed",
-          });
-        }
-        if (!(await getEffectiveSettings(trx, principal)).requestForOthers) {
-          throw new AppError("forbidden", "Requesting for another person is not allowed", {
-            reason: "request_for_others_off",
-          });
-        }
-      }
-      if (
-        beneficiaryPreview?.status === "active" &&
-        beneficiaryPreview.kind === "service" &&
-        beneficiaryPreview.owner_id !== null
-      ) {
-        // Reject missing service accounts and derived-account systems before acquiring row locks.
-        await assertServiceIdentityAccounts(
-          trx,
-          beneficiaryId,
-          input.items,
-          options.config?.systems,
-        );
-      }
-      // The recipient row lock serializes request creation for one recipient, so two
-      // concurrent submissions cannot both pass the pending-item check below.
-      const beneficiary = await trx
-        .selectFrom("person")
-        .select([...PERSON_COLUMNS, "owner_id"])
-        .where("id", "=", beneficiaryId)
-        .forUpdate()
-        .executeTakeFirst();
-      if (beneficiary?.status !== "active") {
-        throw new AppError("validation", "Request validation failed", {
-          issues: [
-            {
-              path: "beneficiaryId",
-              message: beneficiary ? "Person is not active" : "Person not found",
-            },
-          ],
-        });
-      }
-      const isOwnServiceIdentity =
-        beneficiary.kind === "service" && beneficiary.owner_id === String(principal.personId);
-      if (
-        beneficiaryId !== String(principal.personId) &&
-        !isOwnServiceIdentity &&
-        isOwnServiceIdentityPreview
-      ) {
-        if (settings.requestVisibility === "participants" && !caller.isAdmin) {
-          throw new AppError("forbidden", "Requesting for another person is closed", {
-            reason: "request_for_others_closed",
-          });
-        }
-        if (!(await getEffectiveSettings(trx, principal)).requestForOthers) {
-          throw new AppError("forbidden", "Requesting for another person is not allowed", {
-            reason: "request_for_others_off",
-          });
-        }
-      }
-      if (beneficiary.kind === "service" && beneficiary.owner_id !== null) {
-        await assertServiceIdentityAccounts(
-          trx,
-          beneficiaryId,
-          input.items,
-          options.config?.systems,
-        );
-      }
+      const beneficiary = await lockRequestBeneficiary(trx, {
+        principal,
+        caller,
+        settings,
+        beneficiaryId,
+        entitlementIds: input.items.map((item) => item.entitlementId),
+        systems: options.config?.systems,
+      });
 
       // Entitlement rows are locked in id order: a concurrent retirement either completes
       // first (and the retired access is rejected here) or cancels the items created here.

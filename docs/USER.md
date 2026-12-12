@@ -139,6 +139,18 @@ When an administrator enables service identities (or when you already own one), 
 - **Request access:** open **Catalog** and choose your service identity as the recipient in the cart—you can request access for your own service identities even when requesting for other people is turned off. Because you own the identity, separation of duties prevents you from approving requests for it.
 - **Retire:** click **Retire** on the **Service identities** screen or on the identity's card (`/people/:id`) to disable it and revoke all its active access. Your own person card also lists the service identities you own.
 
+### Issue a token
+
+When a service identity holds active access in a system that issues access tokens (such as GitLab project or group access tokens), only its current owner can issue a token:
+
+1. Open the service identity's card (`/people/:id`), find **Access tokens**, and click **Issue token** next to the active access item. Browser pickup requires a current browser that supports ML-KEM-768.
+2. Confirm **Issue token**. Issuing rotates the token in the target system and immediately revokes the previous token, so anything using the old token stops working right away.
+3. Keep the dialog open until the token is ready, then click **Copy token** before closing with **Done**.
+
+The token expires at the earlier of the grant expiry date and the system's maximum token lifetime (`min(grant expiry, maxDays)`). Extending the grant does not extend a token already issued; issue a new token after extension.
+
+The token is sealed to your browser for a five-minute pickup window, shown once, and never stored in dopusk or sent by email. Keep the token private. If you close the dialog before copying—or if pickup expires—click **Issue token** again to rotate and receive a fresh token. If rotation fails because the token is no longer active in the target system, revoke or wait for the grant to close and submit a new access request, or contact an administrator.
+
 ## For resource owners
 
 If you own a system or specific access item, **Approvals** appears in your navigation and **Catalog** gains a **My resources** tab (`/catalog?tab=manage`) with a read-only list of what you own. Open **Approvals** (`/approvals`) to approve or reject pending items (rejection requires a comment). For manual decisions, only eligible people other than the requester and recipient can approve. If automatic approval of owner requests is on, dopusk can record your first approval when you request standard access you own for someone else. Administrators approve requests to grant or increase privileged access.

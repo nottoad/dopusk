@@ -557,6 +557,7 @@ async function loadPersonBundleGrants(
   personId: string,
   caller: { personId: number | null; isAdmin: boolean },
   now: Date,
+  fullView: boolean,
 ): Promise<BundleGrant[]> {
   const rows = await db
     .selectFrom("bundle_grant")
@@ -566,9 +567,8 @@ async function loadPersonBundleGrants(
     .orderBy("valid_from", "desc")
     .orderBy("id", "desc")
     .execute();
-  const grants = await loadBundleGrants(db, caller, rows, now);
-  const full = caller.isAdmin || String(caller.personId) === personId;
-  return full ? grants : grants.filter((grant) => grant.components.length > 0);
+  const grants = await loadBundleGrants(db, caller, rows, now, { fullView });
+  return fullView ? grants : grants.filter((grant) => grant.components.length > 0);
 }
 
 // The requests among `ids` that the caller may read: the same rule as the request itself.
@@ -976,23 +976,18 @@ export async function getPersonCard(
 
   const isSelf = caller.personId !== null && caller.personId === Number(person.id);
   const isServiceOwner = caller.personId !== null && person.owner_id === String(caller.personId);
-  const isSelfOrServiceOwner = isSelf || isServiceOwner;
   const isAdmin = caller.isAdmin;
+  const seesFullAccess = isSelf || isServiceOwner || isAdmin;
   const settings = await getSettings(db);
 
   const callerIsOwner =
-    !isSelfOrServiceOwner &&
-    !isAdmin &&
-    settings.accessVisibility === "owners_admins" &&
-    caller.personId !== null
+    !seesFullAccess && settings.accessVisibility === "owners_admins" && caller.personId !== null
       ? await isResourceOwner(db, caller.personId)
       : false;
 
-  const accessVisible =
-    isSelfOrServiceOwner || isAdmin || settings.accessVisibility === "all" || callerIsOwner;
-  const historyInFull = isSelfOrServiceOwner || isAdmin || settings.requestVisibility === "all";
-  const ownerScopePersonId =
-    !isSelfOrServiceOwner && !isAdmin && callerIsOwner ? caller.personId : null;
+  const accessVisible = seesFullAccess || settings.accessVisibility === "all" || callerIsOwner;
+  const historyInFull = seesFullAccess || settings.requestVisibility === "all";
+  const ownerScopePersonId = !seesFullAccess && callerIsOwner ? caller.personId : null;
 
   const relatedPersonIds = [
     ...(person.merged_into !== null ? [person.merged_into] : []),
@@ -1017,7 +1012,13 @@ export async function getPersonCard(
     isSelf || isAdmin ? loadOwnedServiceIdentities(db, person) : Promise.resolve(undefined),
     accessVisible ? loadPersonGrants(db, person.id, ownerScopePersonId) : Promise.resolve([]),
     accessVisible
-      ? loadPersonBundleGrants(db, person.id, caller, (options.clock ?? systemClock).now())
+      ? loadPersonBundleGrants(
+          db,
+          person.id,
+          caller,
+          (options.clock ?? systemClock).now(),
+          seesFullAccess,
+        )
       : Promise.resolve([]),
     historyInFull
       ? loadPersonHistory(db, person)
