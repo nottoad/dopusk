@@ -578,7 +578,7 @@ export async function checkSessionAllowed(
   clock: Clock,
 ): Promise<
   | { ok: true; personId: string | null }
-  | { ok: false; reason: "sign_in_blocked" | "person_disabled" }
+  | { ok: false; reason: "sign_in_blocked" | "person_disabled" | "service_identity" }
 > {
   const row = await db
     .selectFrom("auth_user")
@@ -587,6 +587,7 @@ export async function checkSessionAllowed(
       "auth_user.banned",
       "auth_user.ban_expires",
       "auth_user.person_id",
+      "person.kind as person_kind",
       "person.status as person_status",
     ])
     .where("auth_user.id", "=", userId)
@@ -594,6 +595,20 @@ export async function checkSessionAllowed(
 
   if (!row || isUserBanned(row.banned, row.ban_expires, clock.now())) {
     return { ok: false, reason: "sign_in_blocked" };
+  }
+  if (row.person_kind === "service" && row.person_id !== null) {
+    // The owner is read with a row lock: an owner assignment in flight holds the person row
+    // until it commits, so this read waits for it and sees the owner. An assignment that starts
+    // later finds this auth_user (committed above) and refuses.
+    const locked = await db
+      .selectFrom("person")
+      .select("owner_id")
+      .where("id", "=", row.person_id)
+      .forShare()
+      .executeTakeFirst();
+    if (locked && locked.owner_id !== null) {
+      return { ok: false, reason: "service_identity" };
+    }
   }
   if (row.person_status === "disabled") {
     return { ok: false, reason: "person_disabled" };
