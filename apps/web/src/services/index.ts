@@ -1,5 +1,6 @@
 export * from "./admin";
 export * from "./applications";
+export * from "./bundles";
 export * from "./catalog";
 export * from "./drift";
 export * from "./governance";

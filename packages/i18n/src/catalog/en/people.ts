@@ -224,4 +224,18 @@ export const people = {
   "people.admin.merge.confirm": "Merge people",
   "people.admin.merge.busy": "Merging…",
   "people.admin.merge.toast": "Merged · {person} · moved: {count}",
+  "people.bundles.title": "Access packages",
+  "people.bundles.empty": "No active access packages.",
+  "people.bundles.colOrigin": "Origin",
+  "people.bundles.originDirect": "Direct",
+  "people.bundles.originImported": "Imported",
+  "people.bundles.originVia": "Package: {name}",
+  "people.bundles.revokeAction": "Revoke package",
+  "people.bundles.revokeTitle": "Revoke “{name}” from {person}?",
+  "people.bundles.revokeDesc":
+    "Access held only by this package will be revoked right away. Rights held by direct grants or other packages remain.",
+  "people.bundles.revokeToast": "Package revoking · {name}",
+  "people.bundles.retryAction": "Retry",
+  "people.bundles.retryToast": "Retrying grant: {resource}",
+  "people.bundles.managedChangeLevelNote": "Level is controlled by an access package",
 } as const;

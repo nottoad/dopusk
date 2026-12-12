@@ -213,4 +213,18 @@ export const people = {
   "people.admin.merge.confirm": "合并人员",
   "people.admin.merge.busy": "合并中…",
   "people.admin.merge.toast": "已合并 · {person} · 已迁移：{count}",
+  "people.bundles.title": "访问包",
+  "people.bundles.empty": "暂无生效中的访问包。",
+  "people.bundles.colOrigin": "来源",
+  "people.bundles.originDirect": "直接",
+  "people.bundles.originImported": "导入",
+  "people.bundles.originVia": "访问包：{name}",
+  "people.bundles.revokeAction": "撤销访问包",
+  "people.bundles.revokeTitle": "撤销 {person} 的访问包“{name}”？",
+  "people.bundles.revokeDesc":
+    "仅由该访问包持有的权限将立即被撤销。直接授权或其他访问包持有的权限继续保留。",
+  "people.bundles.revokeToast": "正在撤销访问包 · {name}",
+  "people.bundles.retryAction": "重试",
+  "people.bundles.retryToast": "正在重试授权：{resource}",
+  "people.bundles.managedChangeLevelNote": "级别由访问包控制",
 } as const;

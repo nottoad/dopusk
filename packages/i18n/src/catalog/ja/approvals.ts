@@ -117,4 +117,13 @@ export const approvals = {
   "approvals.noApproverStep2": "2人目の管理者が必要（ステップ2/2）",
   "approvals.noApproverNoOwner": "承認できるオーナーも管理者もいません",
   "approvals.openUsers": "ユーザーとロール",
+  "approvals.bundleTag": "パッケージ：{name}",
+  "approvals.bundleDecideHint": "あなたが承認・却下する項目：{items}",
+  "approvals.bundleApproveBtn": "承認",
+  "approvals.bundleApproveTitle": "パッケージ「{name}」を承認しますか？",
+  "approvals.bundleRejectTitle": "パッケージ「{name}」を却下しますか？",
+  "approvals.bundleRejectDesc":
+    "{person}にコメント付きで通知されます。却下するとパッケージ申請#{request}全体が終了します。",
+  "approvals.bundleToastApproved": "{person}のパッケージ「{name}」を承認しました",
+  "approvals.bundleToastRejected": "{person}のパッケージ「{name}」を却下しました",
 } as const;

@@ -147,4 +147,25 @@ export const myAccess = {
     "VPNプロファイルを開けませんでした。新しいプロファイルを準備してください。",
   "myAccess.vpn.qrError":
     "QRコードを表示できませんでした。.confファイルをダウンロードしてください。",
+  "myAccess.bundles.title": "アクセスパッケージ",
+  "myAccess.bundles.extend": "延長",
+  "myAccess.bundles.giveUp": "返却",
+  "myAccess.bundles.emptyHistory": "取り消されたアクセスパッケージはありません",
+  "myAccess.bundles.viaPackage": "アクセスパッケージ「{name}」経由",
+  "myAccess.bundles.directSource": "直接付与あり",
+  "myAccess.bundles.managedHint":
+    "アクセスパッケージで管理されています。パッケージ単位で延長または返却してください。",
+  "myAccess.bundles.extendTitle": "「{name}」を延長",
+  "myAccess.bundles.extendDesc": "このパッケージ内のすべての権限に対する延長申請を作成します。",
+  "myAccess.bundles.extendConfirm": "延長を申請",
+  "myAccess.bundles.extendToast": "パッケージの延長申請を送信しました",
+  "myAccess.bundles.giveUpTitle": "「{name}」を返却しますか？",
+  "myAccess.bundles.giveUpDesc":
+    "このパッケージのみで付与されている権限は削除されます。直接付与や他のパッケージで保持されている権限は残ります。",
+  "myAccess.bundles.giveUpConfirm": "パッケージを返却",
+  "myAccess.bundles.giveUpToast": "パッケージを取り消し中 · {name}",
+  "myAccess.giveUp.bundleManagedNote":
+    "このアクセスはアクセスパッケージでも保持されています。返却しても直接付与のみが解除され、パッケージが有効な間はアクセスが残ります。",
+  "myAccess.giveUp.toastHeldBy":
+    "直接付与を削除しました。アクセスは次のパッケージにより維持されます：{bundles}",
 } as const;

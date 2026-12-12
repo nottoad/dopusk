@@ -143,4 +143,24 @@ export const myAccess = {
   "myAccess.vpn.orderError": "Couldn’t prepare the VPN profile. Try again.",
   "myAccess.vpn.pickupError": "Couldn’t open the VPN profile. Prepare a new profile.",
   "myAccess.vpn.qrError": "Couldn’t show the QR code. Download the .conf file.",
+  "myAccess.bundles.title": "Access packages",
+  "myAccess.bundles.extend": "Extend",
+  "myAccess.bundles.giveUp": "Give up",
+  "myAccess.bundles.emptyHistory": "No revoked access packages",
+  "myAccess.bundles.viaPackage": "via access package “{name}”",
+  "myAccess.bundles.directSource": "also granted directly",
+  "myAccess.bundles.managedHint":
+    "Managed by an access package — extend or give up the package instead.",
+  "myAccess.bundles.extendTitle": "Extend “{name}”",
+  "myAccess.bundles.extendDesc": "Creates an extension request for all components of this package.",
+  "myAccess.bundles.extendConfirm": "Send extension",
+  "myAccess.bundles.extendToast": "Package extension request sent",
+  "myAccess.bundles.giveUpTitle": "Give up “{name}”?",
+  "myAccess.bundles.giveUpDesc":
+    "Access held only by this package will be removed. Rights held directly or by another package stay.",
+  "myAccess.bundles.giveUpConfirm": "Give up package",
+  "myAccess.bundles.giveUpToast": "Package revoking · {name}",
+  "myAccess.giveUp.bundleManagedNote":
+    "This access is also held by an access package. Giving up removes only your direct grant; access stays while the package is active.",
+  "myAccess.giveUp.toastHeldBy": "Direct grant removed; access remains held by: {bundles}",
 } as const;

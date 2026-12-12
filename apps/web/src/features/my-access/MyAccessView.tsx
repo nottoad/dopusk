@@ -37,7 +37,9 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { grantsMineQueryOptions, meQueryOptions, useEffectiveSettings } from "../../services";
+import { MyBundlesSection } from "../bundles/MyBundlesSection";
 import { CoverageBadge } from "../catalog/CoverageBadge";
+import { ActionHint } from "../lists/ActionHint";
 import { formatCountWithMore, ShowMoreButton } from "../lists/ShowMoreButton";
 import { TableMeta } from "../lists/TableMeta";
 import { useInfiniteList } from "../lists/useInfiniteList";
@@ -182,7 +184,10 @@ export function MyAccessView({
   const withExpiryCount = allActive.length - noExpiryCount;
 
   const nowExpiringGrants = useMemo(
-    () => sortedActive.filter((g) => isGrantEligibleForExtendButton(g, serverTimeMs)),
+    () =>
+      sortedActive.filter(
+        (g) => !g.bundleManaged && isGrantEligibleForExtendButton(g, serverTimeMs),
+      ),
     [sortedActive, serverTimeMs],
   );
 
@@ -336,6 +341,20 @@ export function MyAccessView({
                 <span className="sm mu mono cut" title={subtitle}>
                   {subtitle}
                 </span>
+                {grant.sources.some((source) => source.kind === "bundle") ? (
+                  <div className="bundle-origin-list">
+                    {grant.sources
+                      .filter((source) => source.kind === "bundle" && source.bundle)
+                      .map((source) => (
+                        <span key={source.bundleGrantId} className="sm mu">
+                          {t("myAccess.bundles.viaPackage", { name: source.bundle?.name ?? "" })}
+                        </span>
+                      ))}
+                    {grant.sources.some((source) => source.kind === "direct") ? (
+                      <span className="sm mu">{t("myAccess.bundles.directSource")}</span>
+                    ) : null}
+                  </div>
+                ) : null}
                 {grant.status === "active" &&
                 grant.system.connectorType === GITHUB_CONNECTOR_TYPE ? (
                   <span className="sm mu wrap-anywhere">{t("github.invitation.hint")}</span>
@@ -498,40 +517,52 @@ export function MyAccessView({
             onSelect: () => setVpnGrantId(grant.id),
           });
         }
-        if (isGrantEligibleForEarlyExtend(grant, serverTimeMs)) {
+        if (!grant.bundleManaged && isGrantEligibleForEarlyExtend(grant, serverTimeMs)) {
           menuItems.push({
             id: "extend-early",
             label: t("myAccess.action.extendEarly"),
             onSelect: () => openExtendDialog([grant]),
           });
         }
-        if (grant.canChangeLevel) {
+        if (!grant.bundleManaged && grant.canChangeLevel) {
           menuItems.push({
             id: "change-level",
             label: t("myAccess.level.action"),
             onSelect: () => setLevelTarget(grant),
           });
         }
-        menuItems.push({
-          id: "give-up",
-          label: t("myAccess.action.giveUp"),
-          danger: true,
-          onSelect: () => setGiveUpGrant(grant),
-        });
+        const canGiveUpGrant =
+          !grant.bundleManaged || grant.sources.some((source) => source.kind === "direct");
+        if (canGiveUpGrant) {
+          menuItems.push({
+            id: "give-up",
+            label: t("myAccess.action.giveUp"),
+            danger: true,
+            onSelect: () => setGiveUpGrant(grant),
+          });
+        }
+
+        const showExtendBtn =
+          !grant.bundleManaged && isGrantEligibleForExtendButton(grant, serverTimeMs);
 
         return (
-          <span>
-            {isGrantEligibleForExtendButton(grant, serverTimeMs) ? (
+          <span className="row gap-ui-4">
+            {showExtendBtn ? (
               <Button variant="secondary" size="sm" onClick={() => openExtendDialog([grant])}>
                 {t("common.extend")}
               </Button>
             ) : null}
-            <PopoverMenu
-              triggerVariant="icon"
-              trigger={<MoreHorizontalIcon />}
-              triggerLabel={t("myAccess.rowMoreAria", { resource: grant.entitlement.name })}
-              items={menuItems}
-            />
+            {grant.bundleManaged && !canGiveUpGrant ? (
+              <ActionHint align="end" text={t("myAccess.bundles.managedHint")} />
+            ) : null}
+            {menuItems.length > 0 ? (
+              <PopoverMenu
+                triggerVariant="icon"
+                trigger={<MoreHorizontalIcon />}
+                triggerLabel={t("myAccess.rowMoreAria", { resource: grant.entitlement.name })}
+                items={menuItems}
+              />
+            ) : null}
           </span>
         );
       },
@@ -574,6 +605,20 @@ export function MyAccessView({
                 <span className="sm mu mono cut" title={subtitle}>
                   {subtitle}
                 </span>
+                {grant.sources.some((source) => source.kind === "bundle") ? (
+                  <div className="bundle-origin-list">
+                    {grant.sources
+                      .filter((source) => source.kind === "bundle" && source.bundle)
+                      .map((source) => (
+                        <span key={source.bundleGrantId} className="sm mu">
+                          {t("myAccess.bundles.viaPackage", { name: source.bundle?.name ?? "" })}
+                        </span>
+                      ))}
+                    {grant.sources.some((source) => source.kind === "direct") ? (
+                      <span className="sm mu">{t("myAccess.bundles.directSource")}</span>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             </div>
           </div>
@@ -786,6 +831,12 @@ export function MyAccessView({
           </PanelBody>
         </Panel>
       ) : null}
+
+      <MyBundlesSection
+        tab={tab}
+        queryText={queryText}
+        effectiveSettings={effectiveSettingsQuery.data}
+      />
 
       <Panel>
         <PanelHeader tools>

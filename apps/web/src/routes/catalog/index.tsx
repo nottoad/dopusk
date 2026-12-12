@@ -5,6 +5,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback, useRef } from "react";
 import { z } from "zod";
 import { ApplicationsView } from "../../features/applications/ApplicationsView";
+import { BundlesAdminView } from "../../features/bundles/BundlesAdminView";
 import { CatalogView, type CatalogViewSearchState } from "../../features/catalog/CatalogView";
 import { catalogTagSearchSchema } from "../../features/catalog/catalogTags";
 import { CatalogAdminListView } from "../../features/catalog-admin/CatalogAdminListView";
@@ -19,7 +20,7 @@ const optionalBoolParam = z
   .catch(undefined);
 
 export const catalogSearchSchema = z.object({
-  tab: z.enum(["manage", "applications"]).optional().catch(undefined),
+  tab: z.enum(["manage", "applications", "bundles"]).optional().catch(undefined),
   q: z.string().optional().catch(undefined),
   system: z.string().optional().catch(undefined),
   tag: catalogTagSearchSchema,
@@ -82,7 +83,10 @@ function CatalogRoute() {
           refocusTab.current = true;
           void navigate({
             search: (prev) => ({
-              tab: next === "manage" || next === "applications" ? next : undefined,
+              tab:
+                next === "manage" || next === "applications" || next === "bundles"
+                  ? next
+                  : undefined,
               q: prev.q,
               system: prev.system,
               tag: prev.tag,
@@ -97,11 +101,37 @@ function CatalogRoute() {
             label: t(isAdmin ? "catalog.tab.manage" : "catalog.tab.mine"),
           },
           // The application directory belongs to the catalog; only administrators manage it.
-          ...(isAdmin ? [{ value: "applications", label: t("catalog.tab.applications") }] : []),
+          ...(isAdmin
+            ? [
+                { value: "applications", label: t("catalog.tab.applications") },
+                { value: "bundles", label: t("catalog.tab.bundles") },
+              ]
+            : []),
         ]}
       />
     </div>
   ) : undefined;
+
+  if (isAdmin && search.tab === "bundles") {
+    return (
+      <BundlesAdminView
+        tabs={tabs}
+        query={search.q}
+        onQueryChange={(q, options) =>
+          void navigate({
+            search: (prev) => ({
+              tab: "bundles",
+              q,
+              system: prev.system,
+              tag: prev.tag,
+              applicationId: prev.applicationId,
+            }),
+            replace: options?.replace,
+          })
+        }
+      />
+    );
+  }
 
   // Without the right to a tab, its address shows the request catalog.
   if (isAdmin && search.tab === "applications") {

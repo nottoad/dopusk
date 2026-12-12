@@ -212,4 +212,5 @@ export const drift = {
   "drift.footerNoteMiddle": " page. Reconciliation mode is set in ",
   "drift.footerCatalogAdminLink": "Catalog management",
   "drift.footerNoteSuffix": ".",
+  "drift.missingHeldBy": "Held by access packages: {bundles}",
 } as const;

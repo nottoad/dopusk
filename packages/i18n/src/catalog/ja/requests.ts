@@ -227,4 +227,11 @@ export const requests = {
   "requests.toastRejected": "却下しました：{resource}",
   "requests.toastRetried": "付与しました：{resource}",
   "requests.toastClosed": "項目をクローズしました：{resource}",
+  "requests.bundleTag": "アクセスパッケージ：{name}",
+  "requests.aboutBundle": "アクセスパッケージ",
+  "requests.stageAwaitingBundle": "アクセスパッケージの残りの項目を待機中",
+  "requests.nowAwaitingBundle": "承認済み — アクセスパッケージの残りの項目を待機中",
+  "requests.summaryAwaitingBundle": "パッケージ待機中",
+  "requests.bundleNoItemCancelNote":
+    "これはアクセスパッケージの申請です。個別の項目はキャンセルできないため、申請全体をキャンセルしてください。",
 } as const;

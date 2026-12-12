@@ -63,4 +63,6 @@ export const requestForm = {
   "requestForm.submitErrorNetwork": "无法发送申请。您输入的内容已保留。",
   "requestForm.submitItemErrorsNote":
     "服务器未接受部分申请项。其他申请项、有效期和申请理由已保留。",
+  "requestForm.bundleNoExpiry": "此访问包为永久权限。",
+  "requestForm.bundleRecipientLabel": "为谁申请访问包",
 } as const;

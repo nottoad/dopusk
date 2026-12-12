@@ -182,6 +182,9 @@ export function ApprovalsQueueTable({
         header: () => t("approvals.colActions"),
         cell: ({ row }) => {
           const item = row.original;
+          if (item.bundle) {
+            return null;
+          }
           const own = isOwnApprovalItem(item, me);
           if (own) {
             return (
@@ -307,6 +310,14 @@ export function ApprovalsQueueTable({
             const author = (
               <PersonLink person={group.author} viewer={viewer} avatarSize={24} className="b" />
             );
+            const bundleSelectableItems = group.bundle
+              ? group.items.filter((i) => !isOwnApprovalItem(i, me))
+              : [];
+            const firstBundleTarget = bundleSelectableItems[0];
+            const bundleAnyPending = bundleSelectableItems.some((i) =>
+              pendingItemIds.has(i.itemId),
+            );
+            const bundleActionsDisabled = selectionMode || bulkBusy || bundleAnyPending;
 
             return (
               <Fragment key={group.requestId}>
@@ -326,9 +337,14 @@ export function ApprovalsQueueTable({
                           />
                         ) : null}
                         {isSelfRequest ? (
-                          <div className="flex-1 min-w-0 b">
+                          <div className="row flex-1 min-w-0 flex-wrap gap-x-ui-8 gap-y-ui-4 b">
                             {author}
                             {isOwnGroup ? <> · {t("approvals.thisIsYou")}</> : null}
+                            {group.bundle ? (
+                              <Tag tone="now">
+                                {t("approvals.bundleTag", { name: group.bundle.name })}
+                              </Tag>
+                            ) : null}
                           </div>
                         ) : (
                           <div className="row flex-1 min-w-0 flex-wrap gap-x-ui-8 gap-y-ui-4">
@@ -343,9 +359,44 @@ export function ApprovalsQueueTable({
                             {isOwnGroup ? (
                               <span className="sm mu">· {t("approvals.thisIsYou")}</span>
                             ) : null}
+                            {group.bundle ? (
+                              <Tag tone="now">
+                                {t("approvals.bundleTag", { name: group.bundle.name })}
+                              </Tag>
+                            ) : null}
                           </div>
                         )}
                         <div className="row whitespace-nowrap gap-ui-8 flex-none">
+                          {group.bundle && firstBundleTarget ? (
+                            <>
+                              <ActionHint
+                                align="end"
+                                text={t("approvals.bundleDecideHint", {
+                                  items: bundleSelectableItems
+                                    .map((i) => i.entitlement.name)
+                                    .join(", "),
+                                })}
+                              />
+                              <Button
+                                variant="tertiary"
+                                size="sm"
+                                disabled={bundleActionsDisabled}
+                                onClick={() => onReject(firstBundleTarget)}
+                              >
+                                {t("common.reject")}
+                              </Button>
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                disabled={bundleActionsDisabled && !bundleAnyPending}
+                                busy={bundleAnyPending}
+                                busyLabel={t("approvals.approving")}
+                                onClick={() => onApprove(firstBundleTarget)}
+                              >
+                                {t("approvals.bundleApproveBtn")}
+                              </Button>
+                            </>
+                          ) : null}
                           <Link
                             to={`/requests/${group.requestId}` as "/"}
                             className="nom underline"
@@ -371,7 +422,12 @@ export function ApprovalsQueueTable({
                   const own = isOwnApprovalItem(item, me);
                   const selectable = !own && !bulkBusy && !pendingItemIds.has(item.itemId);
                   const toggleSelection = () =>
-                    onToggleItem(item.itemId, !selectedIds.has(item.itemId));
+                    item.bundle
+                      ? onToggleGroup(
+                          group.selectableIds,
+                          !group.selectableIds.every((id) => selectedIds.has(id)),
+                        )
+                      : onToggleItem(item.itemId, !selectedIds.has(item.itemId));
                   return (
                     <tr
                       key={tableRow.id}
@@ -431,7 +487,11 @@ export function ApprovalsQueueTable({
                                   })}
                                   checked={selectedIds.has(item.itemId)}
                                   disabled={!selectable}
-                                  onCheckedChange={(checked) => onToggleItem(item.itemId, checked)}
+                                  onCheckedChange={(checked) =>
+                                    item.bundle
+                                      ? onToggleGroup(group.selectableIds, checked)
+                                      : onToggleItem(item.itemId, checked)
+                                  }
                                 />
                               )
                             ) : (
