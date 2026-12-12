@@ -216,4 +216,10 @@ export const requests = {
   "requests.toastRejected": "已驳回：{resource}",
   "requests.toastRetried": "已授予：{resource}",
   "requests.toastClosed": "条目已关闭：{resource}",
+  "requests.bundleTag": "访问包：{name}",
+  "requests.aboutBundle": "访问包",
+  "requests.stageAwaitingBundle": "等待访问包的其余部分",
+  "requests.nowAwaitingBundle": "已批准 — 等待访问包的其余部分",
+  "requests.summaryAwaitingBundle": "等待访问包",
+  "requests.bundleNoItemCancelNote": "这是访问包申请。不能单独取消某一项，请取消整条申请。",
 } as const;

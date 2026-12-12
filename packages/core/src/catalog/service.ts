@@ -839,6 +839,23 @@ export async function retireEntitlement(
         .returningAll()
         .executeTakeFirstOrThrow();
 
+      // Requests before their items, the order a decision takes them in.
+      await trx
+        .selectFrom("request")
+        .select("request.id")
+        .where((eb) =>
+          eb.exists(
+            eb
+              .selectFrom("request_item")
+              .select("request_item.id")
+              .whereRef("request_item.request_id", "=", "request.id")
+              .where("request_item.entitlement_id", "=", current.id)
+              .where("request_item.status", "=", "pending"),
+          ),
+        )
+        .orderBy("request.id")
+        .forUpdate()
+        .execute();
       const cancelled = await trx
         .updateTable("request_item")
         .set({ status: "cancelled", cancel_reason: "retired" })
@@ -846,12 +863,34 @@ export async function retireEntitlement(
         .where("status", "=", "pending")
         .returning(["id", "request_id", "kind", "grant_id"])
         .execute();
+      // An access package request without one of its items closes as a whole.
+      const closed =
+        cancelled.length === 0
+          ? []
+          : await trx
+              .updateTable("request_item")
+              .set({ status: "cancelled", cancel_reason: "bundle_closed" })
+              .where("status", "=", "pending")
+              .where("request_id", "in", (eb) =>
+                eb
+                  .selectFrom("request")
+                  .select("request.id")
+                  .where(
+                    "request.id",
+                    "in",
+                    cancelled.map((item) => item.request_id),
+                  )
+                  .where("request.bundle_id", "is not", null),
+              )
+              .returning("id")
+              .execute();
       await recalculateRequestStatuses(
         trx,
         cancelled.map((item) => item.request_id),
         now,
       );
       await notifyCancelledItems(options, trx, cancelled, updated.name, now);
+      const cancelledItems = cancelled.length + closed.length;
 
       const detail = await loadDetail(trx, updated, system, options);
       const receipt = await record({
@@ -863,10 +902,10 @@ export async function retireEntitlement(
           reason: "retired",
           before: auditSnapshot(current, system.code),
           after: auditSnapshot(updated, system.code),
-          cancelledItems: cancelled.length,
+          cancelledItems,
         },
       });
-      return { result: { ...detail, cancelledItems: cancelled.length }, audit: receipt };
+      return { result: { ...detail, cancelledItems }, audit: receipt };
     },
   );
 }
@@ -947,6 +986,17 @@ export async function deleteEntitlement(
     if (grant || requestItem || drift) {
       throw new AppError("conflict", "Entitlement has grants, requests or drift events", {
         reason: "has_history",
+      });
+    }
+    const bundleItem = await trx
+      .selectFrom("access_bundle_item")
+      .select("bundle_id")
+      .where("entitlement_id", "=", current.id)
+      .limit(1)
+      .executeTakeFirst();
+    if (bundleItem) {
+      throw new AppError("conflict", "Entitlement is part of an access package", {
+        reason: "entitlement_in_bundle",
       });
     }
 

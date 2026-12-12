@@ -251,9 +251,31 @@ export function ApprovalsView({ tab, onTabChange }: ApprovalsViewProps) {
     });
   };
 
-  const handleDecisionSuccess = (item: ApprovalQueueItem, decision: "approved" | "rejected") => {
-    const toastTitle =
-      decision === "rejected"
+  const handleDecisionSuccess = (
+    item: ApprovalQueueItem,
+    decision: "approved" | "rejected",
+    decidedItemIds?: readonly number[],
+  ) => {
+    const affectedIds =
+      decidedItemIds && decidedItemIds.length > 0
+        ? decidedItemIds
+        : item.bundle
+          ? queueItems
+              .filter((q) => q.requestId === item.requestId && !isOwnApprovalItem(q, me))
+              .map((q) => q.itemId)
+          : [item.itemId];
+
+    const toastTitle = item.bundle
+      ? t(
+          decision === "rejected"
+            ? "approvals.bundleToastRejected"
+            : "approvals.bundleToastApproved",
+          {
+            name: item.bundle.name,
+            person: item.beneficiary.fullName,
+          },
+        )
+      : decision === "rejected"
         ? t("approvals.toastRejected", {
             resource: item.entitlement.name,
             person: item.beneficiary.fullName,
@@ -279,8 +301,10 @@ export function ApprovalsView({ tab, onTabChange }: ApprovalsViewProps) {
     const timer = setTimeout(() => {
       removalTimersRef.current.delete(timer);
       const nextItemId = findNextRowItemId(item.itemId);
-      clearPendingItem(item.itemId);
-      removeItemsFromQueue([item.itemId]);
+      for (const id of affectedIds) {
+        clearPendingItem(id);
+      }
+      removeItemsFromQueue(affectedIds);
       void queryClient.invalidateQueries({ queryKey: requestKeys.approvals() });
       void queryClient.invalidateQueries({ queryKey: requestKeys.approvalsDecided() });
       moveFocusAfterRowRemoval(nextItemId);
@@ -308,8 +332,8 @@ export function ApprovalsView({ tab, onTabChange }: ApprovalsViewProps) {
     decideMutation.mutate(
       { id: item.itemId, body: { decision: "approved" } },
       {
-        onSuccess: () => {
-          handleDecisionSuccess(item, "approved");
+        onSuccess: (res) => {
+          handleDecisionSuccess(item, "approved", res.decidedItemIds);
         },
         onError: (err) => {
           clearPendingItem(item.itemId);
@@ -335,9 +359,9 @@ export function ApprovalsView({ tab, onTabChange }: ApprovalsViewProps) {
     decideMutation.mutate(
       { id: item.itemId, body: { decision: "rejected", comment } },
       {
-        onSuccess: () => {
+        onSuccess: (res) => {
           setRejectTarget(null);
-          handleDecisionSuccess(item, "rejected");
+          handleDecisionSuccess(item, "rejected", res.decidedItemIds);
         },
         onError: (err) => {
           clearPendingItem(item.itemId);
@@ -372,18 +396,26 @@ export function ApprovalsView({ tab, onTabChange }: ApprovalsViewProps) {
 
     const succeededIds: number[] = [];
     const conflictIds: number[] = [];
+    const handledIds = new Set<number>();
     const failures: BulkItemFailure[] = [];
 
     for (let idx = 0; idx < targets.length; idx += 1) {
       const target = targets[idx];
       if (!target) continue;
       setBulkSentCount(idx + 1);
+      if (handledIds.has(target.itemId)) {
+        continue;
+      }
       try {
-        await decideMutation.mutateAsync({
+        const res = await decideMutation.mutateAsync({
           id: target.itemId,
           body: comment ? { decision, comment } : { decision },
         });
-        succeededIds.push(target.itemId);
+        const decided = res.decidedItemIds?.length ? res.decidedItemIds : [target.itemId];
+        for (const id of decided) {
+          handledIds.add(id);
+          succeededIds.push(id);
+        }
       } catch (err) {
         if (err instanceof ApiError && err.is("conflict")) {
           conflictIds.push(target.itemId);
@@ -407,17 +439,20 @@ export function ApprovalsView({ tab, onTabChange }: ApprovalsViewProps) {
 
     setBulkSending(false);
 
+    const targetIds = new Set(targets.map((item) => item.itemId));
+    const succeededTargetCount = new Set(succeededIds.filter((id) => targetIds.has(id))).size;
+
     if (failures.length === 0) {
       setBulkMode(null);
       setBulkResult(null);
       toast.showSuccess(
         decision === "rejected"
           ? t("approvals.bulkResultRejected", {
-              ok: succeededIds.length,
+              ok: succeededTargetCount,
               total: targets.length,
             })
           : t("approvals.bulkResultApproved", {
-              ok: succeededIds.length,
+              ok: succeededTargetCount,
               total: targets.length,
             }),
       );
@@ -426,7 +461,7 @@ export function ApprovalsView({ tab, onTabChange }: ApprovalsViewProps) {
 
     setBulkResult({
       total: targets.length,
-      succeededCount: succeededIds.length,
+      succeededCount: succeededTargetCount,
       failures,
     });
   };

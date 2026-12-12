@@ -112,4 +112,13 @@ export const approvals = {
   "approvals.noApproverStep2": "需要第二位管理员（第 2 步，共 2 步）",
   "approvals.noApproverNoOwner": "没有符合条件的负责人或管理员",
   "approvals.openUsers": "用户与角色",
+  "approvals.bundleTag": "访问包：{name}",
+  "approvals.bundleDecideHint": "您负责审批：{items}",
+  "approvals.bundleApproveBtn": "批准",
+  "approvals.bundleApproveTitle": "批准访问包“{name}”？",
+  "approvals.bundleRejectTitle": "驳回访问包“{name}”？",
+  "approvals.bundleRejectDesc":
+    "将通知 {person} 并附上您的意见。驳回将关闭整条访问包申请 #{request}。",
+  "approvals.bundleToastApproved": "已批准 {person} 的访问包“{name}”",
+  "approvals.bundleToastRejected": "已驳回 {person} 的访问包“{name}”",
 } as const;

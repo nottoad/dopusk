@@ -145,4 +145,24 @@ export const myAccess = {
   "myAccess.vpn.orderError": "Не\u00a0удалось подготовить профиль VPN. Попробуйте ещё раз.",
   "myAccess.vpn.pickupError": "Не\u00a0удалось открыть профиль VPN. Подготовьте новый профиль.",
   "myAccess.vpn.qrError": "Не\u00a0удалось показать QR-код. Скачайте файл .conf.",
+  "myAccess.bundles.title": "Пакеты",
+  "myAccess.bundles.extend": "Продлить",
+  "myAccess.bundles.giveUp": "Отказаться",
+  "myAccess.bundles.emptyHistory": "Отозванных пакетов нет",
+  "myAccess.bundles.viaPackage": "через пакет «{name}»",
+  "myAccess.bundles.directSource": "есть прямая выдача",
+  "myAccess.bundles.managedHint":
+    "Управляется пакетом доступа\u00a0— продлевайте или отказывайтесь от\u00a0пакета.",
+  "myAccess.bundles.extendTitle": "Продлить пакет «{name}»",
+  "myAccess.bundles.extendDesc": "Создаст заявку на\u00a0продление всех прав этого пакета.",
+  "myAccess.bundles.extendConfirm": "Продлить пакет",
+  "myAccess.bundles.extendToast": "Заявка на\u00a0продление пакета отправлена",
+  "myAccess.bundles.giveUpTitle": "Отказаться от\u00a0пакета «{name}»?",
+  "myAccess.bundles.giveUpDesc":
+    "Права, которые держит только этот пакет, будут сняты. Права от\u00a0прямых выдач и\u00a0других пакетов останутся.",
+  "myAccess.bundles.giveUpConfirm": "Отказаться от\u00a0пакета",
+  "myAccess.bundles.giveUpToast": "Пакет отзывается\u00a0· {name}",
+  "myAccess.giveUp.bundleManagedNote":
+    "Этот доступ также держит пакет. Отказ снимет только прямую выдачу\u00a0— право останется, пока действует пакет.",
+  "myAccess.giveUp.toastHeldBy": "Прямая выдача снята; доступ остаётся через пакеты: {bundles}",
 } as const;

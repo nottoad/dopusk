@@ -51,6 +51,7 @@ const CALLER_ACCESS: Record<string, RouteAccess> = {
   "current step approver (not author, not beneficiary, not prior step)": "approver",
   "admin, owner, holder": "holder_or_owner_or_admin",
   "holder, admin": "holder_or_admin",
+  "holder, admin; others per access visibility": "holder_or_admin",
   holder: "holder",
   "holder of term grant": "holder",
   "service identity owner": "holder",
@@ -734,6 +735,7 @@ describe("Route access matrix over the contract", () => {
     await addEntitlement("entDrift", {});
     await addEntitlement("entLevelOwned", { levels: true });
     await addEntitlement("entLevelForeign", { levels: true });
+    await addEntitlement("entBundleTerm", { termPolicy: "fixed" });
     const sshEntitlement = await db
       .insertInto("entitlement")
       .values({
@@ -814,6 +816,49 @@ describe("Route access matrix over the contract", () => {
       .execute();
     await addRequest("reqLeft", "left", [], { kind: "offboarding", status: "failed" });
 
+    for (const key of ["bundleSeen", "bundleMut", "bundleDel"]) {
+      const bundle = await db
+        .insertInto("access_bundle")
+        .values({
+          code: `routes-${key.toLowerCase()}`,
+          name: `Routes ${key}`,
+          is_requestable: true,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      ids[key] = bundle.id;
+      await db
+        .insertInto("access_bundle_item")
+        .values({ bundle_id: bundle.id, entitlement_id: ids.entForeign ?? "" })
+        .execute();
+    }
+    for (const holder of ["employee", "owner", "other"]) {
+      const request = await db
+        .insertInto("request")
+        .values({
+          kind: "access",
+          author_id: ids[holder] ?? "",
+          beneficiary_id: ids[holder] ?? "",
+          justification: "Route access matrix",
+          status: "completed",
+          created_at: now,
+          bundle_id: ids.bundleSeen ?? "",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const bundleGrant = await db
+        .insertInto("bundle_grant")
+        .values({
+          person_id: ids[holder] ?? "",
+          bundle_id: ids.bundleSeen ?? "",
+          request_id: request.id,
+          valid_from: now,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      ids[`bundleGrant-${holder}`] = bundleGrant.id;
+    }
+
     const addGrant = async (
       key: string,
       person: string,
@@ -849,6 +894,65 @@ describe("Route access matrix over the contract", () => {
     await addGrant("grantLevelHolder", "employee", "entLevelForeign", { level: "developer" });
     await addGrant("grantLevelForeign", "other", "entLevelForeign", { level: "developer" });
     await addGrant("grantLevelOwned", "other", "entLevelOwned", { level: "developer" });
+    await addGrant("grantEmpBundle", "employee", "entBundleTerm", {
+      expiresAt: new Date(now.getTime() + 3 * DAY_MS),
+    });
+    for (const [key, entitlement] of [
+      ["bundleReq", "entReq"],
+      ["bundleTerm", "entBundleTerm"],
+    ] as const) {
+      const bundle = await db
+        .insertInto("access_bundle")
+        .values({
+          code: `routes-${key.toLowerCase()}`,
+          name: `Routes ${key}`,
+          is_requestable: true,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      ids[key] = bundle.id;
+      await db
+        .insertInto("access_bundle_item")
+        .values({ bundle_id: bundle.id, entitlement_id: ids[entitlement] ?? "" })
+        .execute();
+    }
+    {
+      const expiresAt = new Date(now.getTime() + 3 * DAY_MS);
+      const request = await db
+        .insertInto("request")
+        .values({
+          kind: "access",
+          author_id: ids.employee ?? "",
+          beneficiary_id: ids.employee ?? "",
+          justification: "Route access matrix",
+          status: "completed",
+          created_at: now,
+          bundle_id: ids.bundleTerm ?? "",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const bundleGrant = await db
+        .insertInto("bundle_grant")
+        .values({
+          person_id: ids.employee ?? "",
+          bundle_id: ids.bundleTerm ?? "",
+          request_id: request.id,
+          valid_from: now,
+          expires_at: expiresAt,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      ids["bundleGrantTerm-employee"] = bundleGrant.id;
+      await db
+        .insertInto("access_grant_source")
+        .values({
+          grant_id: ids.grantEmpBundle ?? "",
+          bundle_grant_id: bundleGrant.id,
+          expires_at: expiresAt,
+          created_at: now,
+        })
+        .execute();
+    }
     for (const role of ROLES) {
       await addGrant(`ssh-${role}`, role, "entSsh");
     }
@@ -1267,6 +1371,14 @@ describe("Route access matrix over the contract", () => {
           .where("id", "=", id("entMut"))
           .executeTakeFirstOrThrow()
       ).revision;
+    const bundleRevision = async () =>
+      (
+        await db
+          .selectFrom("access_bundle")
+          .select("revision")
+          .where("id", "=", id("bundleMut"))
+          .executeTakeFirstOrThrow()
+      ).revision;
     const panelRevision = async () =>
       (
         await db
@@ -1410,6 +1522,103 @@ describe("Route access matrix over the contract", () => {
       "catalog.tags": any("/api/catalog/tags"),
       "catalog.applications": any("/api/catalog/applications"),
       "catalog.get": any(`/api/catalog/${id("entOwn")}`),
+      "catalogBundles.list": any("/api/catalog/bundles"),
+      "catalogBundles.get": any(`/api/catalog/bundles/${id("bundleSeen")}`),
+      "adminBundles.list": any("/api/admin/bundles"),
+      "adminBundles.get": any(`/api/admin/bundles/${id("bundleSeen")}`),
+      "adminBundles.create": any("/api/admin/bundles", {
+        code: "routes-created-bundle",
+        name: "Routes created bundle",
+        isRequestable: true,
+        items: [{ entitlementId: Number(id("entForeign")) }],
+      }),
+      "adminBundles.update": any(`/api/admin/bundles/${id("bundleMut")}`, async () => ({
+        name: "Routes renamed bundle",
+        revision: await bundleRevision(),
+      })),
+      "adminBundles.retire": any(`/api/admin/bundles/${id("bundleMut")}/retire`, async () => ({
+        revision: await bundleRevision(),
+      })),
+      "adminBundles.restore": any(`/api/admin/bundles/${id("bundleMut")}/restore`, async () => ({
+        revision: await bundleRevision(),
+      })),
+      "adminBundles.delete": any(`/api/admin/bundles/${id("bundleDel")}`),
+      "bundleRequests.create": any("/api/bundle-requests", {
+        bundleId: Number(id("bundleReq")),
+        justification: "Route access matrix",
+        perpetual: true,
+      }),
+      "bundleGrants.mine": any("/api/bundle-grants/mine"),
+      "bundleGrants.get": {
+        employee: [
+          { kind: "mine", path: `/api/bundle-grants/${id("bundleGrant-employee")}` },
+          { kind: "foreign", path: `/api/bundle-grants/${id("bundleGrant-other")}` },
+        ],
+        owner: [
+          { kind: "mine", path: `/api/bundle-grants/${id("bundleGrant-owner")}` },
+          { kind: "foreign", path: `/api/bundle-grants/${id("bundleGrant-other")}` },
+        ],
+        admin: [{ kind: "foreign", path: `/api/bundle-grants/${id("bundleGrant-other")}` }],
+      },
+      "bundleGrants.extend": {
+        employee: [
+          {
+            kind: "mine",
+            path: `/api/bundle-grants/${id("bundleGrantTerm-employee")}/extend`,
+            body: {
+              requestedUntil: new Date(now.getTime() + 60 * DAY_MS).toISOString(),
+              justification: "Project continues",
+            },
+          },
+        ],
+        owner: [
+          {
+            kind: "foreign",
+            path: `/api/bundle-grants/${id("bundleGrantTerm-employee")}/extend`,
+            body: { requestedUntil: new Date(now.getTime() + 60 * DAY_MS).toISOString() },
+          },
+        ],
+        admin: [
+          {
+            kind: "foreign",
+            path: `/api/bundle-grants/${id("bundleGrantTerm-employee")}/extend`,
+            body: { requestedUntil: new Date(now.getTime() + 60 * DAY_MS).toISOString() },
+          },
+        ],
+      },
+      "bundleGrants.revoke": {
+        employee: [
+          {
+            kind: "foreign",
+            path: `/api/bundle-grants/${id("bundleGrant-other")}/revoke`,
+            body: { comment: "Not needed" },
+          },
+          {
+            kind: "mine",
+            path: `/api/bundle-grants/${id("bundleGrant-employee")}/revoke`,
+            body: { giveUp: true },
+          },
+        ],
+        owner: [
+          {
+            kind: "foreign",
+            path: `/api/bundle-grants/${id("bundleGrant-other")}/revoke`,
+            body: { comment: "Not needed" },
+          },
+          {
+            kind: "mine",
+            path: `/api/bundle-grants/${id("bundleGrant-owner")}/revoke`,
+            body: { giveUp: true },
+          },
+        ],
+        admin: [
+          {
+            kind: "foreign",
+            path: `/api/bundle-grants/${id("bundleGrant-other")}/revoke`,
+            body: { comment: "Not needed" },
+          },
+        ],
+      },
       "entitlements.holders": {
         employee: [{ kind: "foreign", path: `/api/entitlements/${id("entOwn")}/holders` }],
         owner: [

@@ -209,4 +209,5 @@ export const drift = {
   "drift.footerNoteMiddle": "页面回收。对账模式在",
   "drift.footerCatalogAdminLink": "权限目录管理",
   "drift.footerNoteSuffix": "中设置。",
+  "drift.missingHeldBy": "由以下访问包持有：{bundles}",
 } as const;

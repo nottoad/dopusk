@@ -234,4 +234,18 @@ export const people = {
   "people.serviceIdentities.emptyTitle": "サービスIDはありません",
   "people.serviceIdentities.emptyBody": "このメンバーが所有するサービスIDはありません。",
   "people.serviceIdentities.manageLink": "管理",
+  "people.bundles.title": "アクセスパッケージ",
+  "people.bundles.empty": "有効なアクセスパッケージはありません。",
+  "people.bundles.colOrigin": "付与元",
+  "people.bundles.originDirect": "直接",
+  "people.bundles.originImported": "インポート",
+  "people.bundles.originVia": "パッケージ：{name}",
+  "people.bundles.revokeAction": "パッケージを取り消す",
+  "people.bundles.revokeTitle": "{person}からパッケージ「{name}」を取り消しますか？",
+  "people.bundles.revokeDesc":
+    "このパッケージのみで保持されている権限はすぐに取り消されます。直接付与や他のパッケージで保持されている権限は残ります。",
+  "people.bundles.revokeToast": "パッケージを取り消し中 · {name}",
+  "people.bundles.retryAction": "再試行",
+  "people.bundles.retryToast": "付与を再試行中：{resource}",
+  "people.bundles.managedChangeLevelNote": "レベルはアクセスパッケージで管理されています",
 } as const;

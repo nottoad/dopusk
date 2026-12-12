@@ -120,4 +120,13 @@ export const approvals = {
   "approvals.noApproverStep2": "Needs a second admin (step 2 of 2)",
   "approvals.noApproverNoOwner": "No eligible owner or admin",
   "approvals.openUsers": "Users and roles",
+  "approvals.bundleTag": "Package: {name}",
+  "approvals.bundleDecideHint": "You decide on: {items}",
+  "approvals.bundleApproveBtn": "Approve",
+  "approvals.bundleApproveTitle": "Approve package “{name}”?",
+  "approvals.bundleRejectTitle": "Reject package “{name}”?",
+  "approvals.bundleRejectDesc":
+    "{person} will be notified with your comment. Rejecting closes the whole package request #{request}.",
+  "approvals.bundleToastApproved": "Approved package items: {name} for {person}",
+  "approvals.bundleToastRejected": "Rejected package: {name} for {person}",
 } as const;

@@ -33,14 +33,9 @@ import {
 import { requireAdmin, type UserActor } from "../auth";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
-import {
-  cancelPendingGrantChanges,
-  ExtensionBusyError,
-  type ExtensionNotifier,
-  waitForExtensionHolders,
-} from "../extension";
+import { ExtensionBusyError, type ExtensionNotifier, waitForExtensionHolders } from "../extension";
 import { grantChangeAuthority } from "../grants/change";
-import { cancelUndeliveredItems } from "../grants/undelivered";
+import { releaseSources } from "../grants/sources";
 import type { ListPage } from "../list";
 import type { OutboxService } from "../outbox";
 import { requireUser, toPersonSummary } from "../requests/common";
@@ -826,48 +821,26 @@ async function decideOnce(
           { reason: "recertification_peer_approval_required" },
         );
       }
-      await trx
-        .updateTable("access_grant")
-        .set({ status: "revoking", revoke_reason: "manual" })
-        .where("id", "=", row.grant_id)
-        .execute();
-      await options.outbox.enqueue(trx, {
-        operation: "sync_grant",
-        grantId: row.grant_id,
-        grantStatus: "revoking",
-        expiresAt: row.grant_expires_at,
-        requestedBy: user.personId,
-      });
-      await cancelPendingGrantChanges(trx, row.grant_id, {
-        now,
-        notify: options.notify,
-        record,
-      });
-      await cancelUndeliveredItems(trx, [row.grant_id], "grant_revoked", {
-        now,
-        record,
-        ...(note !== undefined ? { comment: note } : {}),
-      });
-      await record({
-        action: AUDIT_ACTION.GRANT_REVOKED,
-        objectType: AUDIT_OBJECT_TYPE.ACCESS_GRANT,
-        objectId: Number(row.grant_id),
-        details: {
-          systemCode: row.system_code,
-          systemName: row.system_name,
-          entitlementId: Number(row.entitlement_id),
-          entitlementCode: row.entitlement_code,
-          entitlementName: row.entitlement_name,
-          personId: Number(row.holder_id),
-          personLogin: row.holder_login,
-          personName: row.holder_full_name,
-          status: "revoking",
-          reason: "manual",
-          ...(note !== undefined ? { comment: note } : {}),
-          campaignId: Number(campaign.id),
-          recertificationItemId: Number(itemId),
+      await releaseSources(
+        trx,
+        {
+          grantId: row.grant_id,
+          scope: "all",
+          cause: {
+            reason: "manual",
+            ...(note !== undefined ? { comment: note } : {}),
+            details: { campaignId: Number(campaign.id), recertificationItemId: Number(itemId) },
+          },
         },
-      });
+        {
+          now,
+          clock,
+          record,
+          outbox: options.outbox,
+          requestedBy: user.personId,
+          notify: options.notify,
+        },
+      );
       status = "revoked";
     } else if (
       action === "confirm" &&

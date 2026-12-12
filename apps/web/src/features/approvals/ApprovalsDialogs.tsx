@@ -46,15 +46,20 @@ export function RejectItemDialog({
   }, [item, form]);
 
   const description = item
-    ? requestItemCount > 1
-      ? t("approvals.rejectDescMultiple", {
+    ? item.bundle
+      ? t("approvals.bundleRejectDesc", {
           person: item.beneficiary.fullName,
           request: formatRequestNumber(item.requestId),
         })
-      : t("approvals.rejectDescSingle", {
-          person: item.beneficiary.fullName,
-          request: formatRequestNumber(item.requestId),
-        })
+      : requestItemCount > 1
+        ? t("approvals.rejectDescMultiple", {
+            person: item.beneficiary.fullName,
+            request: formatRequestNumber(item.requestId),
+          })
+        : t("approvals.rejectDescSingle", {
+            person: item.beneficiary.fullName,
+            request: formatRequestNumber(item.requestId),
+          })
     : undefined;
 
   const handleConfirm = () => {
@@ -73,7 +78,13 @@ export function RejectItemDialog({
         if (!open && busy) return;
         onOpenChange(open);
       }}
-      title={item ? t("approvals.rejectTitle", { resource: item.entitlement.name }) : ""}
+      title={
+        item
+          ? item.bundle
+            ? t("approvals.bundleRejectTitle", { name: item.bundle.name })
+            : t("approvals.rejectTitle", { resource: item.entitlement.name })
+          : ""
+      }
       description={description}
       confirmLabel={t("approvals.rejectConfirm")}
       cancelLabel={t("common.back")}

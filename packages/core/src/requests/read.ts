@@ -155,6 +155,7 @@ function toItemDetail(
   settings: AdminSettings,
   isAuthor: boolean,
   isOpen: boolean,
+  bundled: boolean,
 ): RequestItemDetail {
   const stepsTotal = stepsTotalOf(row, settings);
   return {
@@ -177,7 +178,8 @@ function toItemDetail(
     status: row.status as RequestItemStatus,
     ...(row.cancel_reason !== null ? { cancelReason: row.cancel_reason as CancelReason } : {}),
     stepsTotal,
-    canCancel: isAuthor && isOpen && row.status === "pending" && approvals.length === 0,
+    // An access package request is cancelled as a whole.
+    canCancel: isAuthor && isOpen && !bundled && row.status === "pending" && approvals.length === 0,
     canDecide: false,
     decisions: approvals.map((approval) => ({
       step: approval.step === 2 ? 2 : 1,
@@ -198,7 +200,7 @@ export async function buildRequestDetail(
   now?: Date,
   systems?: readonly SystemConfig[],
 ): Promise<RequestDetail> {
-  const [persons, itemRows, approvals, settings] = await Promise.all([
+  const [persons, itemRows, approvals, settings, bundle] = await Promise.all([
     db
       .selectFrom("person")
       .select(PERSON_COLUMNS)
@@ -207,6 +209,13 @@ export async function buildRequestDetail(
     loadItemDetailRows(db, request.id),
     loadApprovalRows(db, request.id),
     getSettings(db),
+    request.bundle_id === null
+      ? undefined
+      : db
+          .selectFrom("access_bundle")
+          .select(["id", "code", "name"])
+          .where("id", "=", request.bundle_id)
+          .executeTakeFirst(),
   ]);
   const personById = new Map(persons.map((row) => [row.id, row]));
   const author = personById.get(request.author_id);
@@ -268,7 +277,14 @@ export async function buildRequestDetail(
         )
       : undefined;
   const items = itemRows.map((row) => {
-    const item = toItemDetail(row, approvalsByItem.get(row.id) ?? [], settings, isAuthor, isOpen);
+    const item = toItemDetail(
+      row,
+      approvalsByItem.get(row.id) ?? [],
+      settings,
+      isAuthor,
+      isOpen,
+      request.bundle_id !== null,
+    );
     if (row.status === "pending" && row.kind === "grant") {
       const candidates = coverage?.visible.get(row.entitlement_id);
       const covered = bestCoverage(
@@ -294,6 +310,9 @@ export async function buildRequestDetail(
       (await isArchivableRequest(db, request, identitySystemCode)),
     ...(accountStep !== undefined ? { accountStep } : {}),
     ...(offboarding !== undefined ? { offboarding } : {}),
+    ...(bundle !== undefined
+      ? { bundle: { id: Number(bundle.id), code: bundle.code, name: bundle.name } }
+      : {}),
     canCancel:
       isAuthor &&
       isOpen &&

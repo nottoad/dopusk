@@ -11,6 +11,31 @@ const CORR_CHAIN_AGENT_301 = "00000000-0000-4000-8000-000000000301";
 
 const FEATURED_AUDIT_EVENTS: readonly AuditEvent[] = [
   createAuditEvent({
+    id: 2066,
+    occurredAt: "2026-11-29T12:00:00Z",
+    actorKind: "system",
+    actorId: undefined,
+    actorLogin: "sync_grant",
+    action: AUDIT_ACTION.BUNDLE_GRANT_GRANTED,
+    objectType: AUDIT_OBJECT_TYPE.BUNDLE_GRANT,
+    objectId: 40,
+    correlationId: CORR_CHAIN_ACCESS_214,
+    details: {
+      bundleId: 1,
+      bundleCode: "developer-onboarding",
+      bundleName: "Developer onboarding",
+      personId: 1,
+      personLogin: "elena.sokolova",
+      personName: "Elena Sokolova",
+      requestId: 214,
+      expiresAt: "2026-12-20T23:59:59Z",
+      components: [
+        { grantId: 101, entitlementId: 10, entitlementName: "Grafana Editor" },
+        { grantId: 102, entitlementId: 11, entitlementName: "Platform developers" },
+      ],
+    },
+  }),
+  createAuditEvent({
     id: 2065,
     occurredAt: "2026-11-29T11:45:12Z",
     actorKind: "user",

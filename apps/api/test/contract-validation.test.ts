@@ -126,6 +126,19 @@ function defaultBodyFor(method: string, path: string): unknown {
       return { personId: 1 };
     case "/api/admin/settings":
       return { settings: { autoCancelDays: 7 }, revision: 1 };
+    case "/api/admin/bundles":
+      return {
+        code: "onboarding",
+        name: "Onboarding",
+        isRequestable: true,
+        items: [{ entitlementId: 1 }],
+      };
+    case "/api/admin/bundles/:id":
+    case "/api/admin/bundles/:id/retire":
+    case "/api/admin/bundles/:id/restore":
+      return { revision: 1 };
+    case "/api/bundle-grants/:id/revoke":
+      return { giveUp: true };
     default:
       return undefined;
   }
@@ -342,6 +355,41 @@ describe("API contract authentication and validation", () => {
       );
       expect(missingRescheduleDate.status).toBe(422);
       expect(errorEnvelopeSchema.parse(await missingRescheduleDate.json()).code).toBe("validation");
+
+      const emptyBundle = await app.handle(
+        new Request("http://localhost/api/admin/bundles", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            code: "onboarding",
+            name: "Onboarding",
+            isRequestable: true,
+            items: [],
+          }),
+        }),
+      );
+      expect(emptyBundle.status).toBe(422);
+      expect(errorEnvelopeSchema.parse(await emptyBundle.json()).code).toBe("validation");
+
+      const bundleWithoutRevision = await app.handle(
+        new Request("http://localhost/api/admin/bundles/1/retire", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({}),
+        }),
+      );
+      expect(bundleWithoutRevision.status).toBe(422);
+      expect(errorEnvelopeSchema.parse(await bundleWithoutRevision.json()).code).toBe("validation");
+
+      const badBundleGiveUp = await app.handle(
+        new Request("http://localhost/api/bundle-grants/1/revoke", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ giveUp: "yes" }),
+        }),
+      );
+      expect(badBundleGiveUp.status).toBe(422);
+      expect(errorEnvelopeSchema.parse(await badBundleGiveUp.json()).code).toBe("validation");
 
       const missingPreviewSystem = await app.handle(
         new Request("http://localhost/api/admin/catalog/import/preview"),

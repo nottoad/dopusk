@@ -12,6 +12,7 @@ import { externalObject } from "../catalog/external-ref";
 import { catalogAccessLevels } from "../catalog/levels";
 import { findSystemConnection } from "../connector-schemas";
 import { AppError } from "../errors";
+import { assertDirectlyManaged, setDirectTerms } from "../grants/sources";
 import { loadDriftItemById } from "./read";
 
 export interface AcceptLevelMismatchInput {
@@ -45,6 +46,7 @@ export async function acceptLevelMismatch(
       reason: "grant_not_active",
     });
   }
+  await assertDirectlyManaged(trx, grant.id);
 
   const system = await trx
     .selectFrom("target_system")
@@ -98,11 +100,7 @@ export async function acceptLevelMismatch(
     });
   }
 
-  await trx
-    .updateTable("access_grant")
-    .set({ level: level.actual })
-    .where("id", "=", grant.id)
-    .execute();
+  await setDirectTerms(trx, grant.id, { level: level.actual });
   await trx
     .updateTable("drift_event")
     .set({

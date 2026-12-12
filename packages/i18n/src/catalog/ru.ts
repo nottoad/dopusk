@@ -5,6 +5,7 @@ import { applications } from "./ru/applications";
 import { approvals } from "./ru/approvals";
 import { audit } from "./ru/audit";
 import { auth } from "./ru/auth";
+import { bundles } from "./ru/bundles";
 import { cart } from "./ru/cart";
 import { catalog } from "./ru/catalog";
 import { catalogAdmin } from "./ru/catalogAdmin";
@@ -50,6 +51,7 @@ export const ru = {
   ...approvals,
   ...audit,
   ...auth,
+  ...bundles,
   ...cart,
   ...catalog,
   ...catalogAdmin,

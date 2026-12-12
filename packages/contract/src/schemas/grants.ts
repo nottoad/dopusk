@@ -25,6 +25,15 @@ export const grantsMineQuerySchema = createListQuerySchema({
 });
 export type GrantsMineQuery = z.infer<typeof grantsMineQuerySchema>;
 
+export const grantSourceSchema = z.object({
+  kind: z.enum(["direct", "bundle"]),
+  bundleGrantId: positiveIdSchema.optional(),
+  bundle: z.object({ id: positiveIdSchema, name: z.string() }).optional(),
+  level: accessLevelSchema.optional(),
+  expiresAt: isoDatetimeSchema.optional(),
+});
+export type GrantSource = z.infer<typeof grantSourceSchema>;
+
 const myGrantSchema = z.object({
   id: positiveIdSchema,
   holder: personSummarySchema.optional(),
@@ -48,6 +57,8 @@ const myGrantSchema = z.object({
   revokeReason: revokeReasonSchema.optional(),
   lastRevokeError: connectorErrorReasonSchema.optional(),
   revokedAt: isoDatetimeSchema.optional(),
+  sources: z.array(grantSourceSchema),
+  bundleManaged: z.boolean(),
   pendingExtensionItemId: positiveIdSchema.optional(),
   pendingExtensionRequestId: positiveIdSchema.optional(),
   canExtend: z.boolean(),
@@ -74,11 +85,18 @@ export const revokeGrantBodySchema = z.object({
 });
 export type RevokeGrantBody = z.infer<typeof revokeGrantBodySchema>;
 
+export const grantBundleHolderSchema = z.object({
+  bundleGrantId: positiveIdSchema,
+  bundle: z.object({ id: positiveIdSchema, name: z.string() }),
+});
+export type GrantBundleHolder = z.infer<typeof grantBundleHolderSchema>;
+
 export const revokeGrantResponseSchema = z.object({
   id: positiveIdSchema,
   status: grantStatusSchema,
   revokeReason: revokeReasonSchema,
   requestId: positiveIdSchema.optional(),
+  heldBy: z.array(grantBundleHolderSchema).optional(),
 });
 export type RevokeGrantResponse = z.infer<typeof revokeGrantResponseSchema>;
 

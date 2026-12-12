@@ -38,6 +38,7 @@ export function createExpirySchedule(deps: ExpiryScheduleDeps): WorkerScheduleRe
         logger: deps.logger,
         secretValues: deps.secretValues,
         notify: (trx, event) => notifier.notify(trx, event),
+        systems: deps.config.systems,
       });
       await deps.onRun?.(result);
     },

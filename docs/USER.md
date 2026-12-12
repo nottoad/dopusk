@@ -96,6 +96,14 @@ Requests take three steps, and your browser keeps the draft until you send it:
 
 ![Request step 3: review](screens/en/light/05-request-review.png)
 
+### Access packages
+
+When administrators configure requestable access packages, **Catalog** shows an **Access packages** group above individual rights:
+
+- **Requesting a package.** Click **Request package** on a card to see its included rights, levels, system icons, detailed description, and how many of those rights you already hold. Pick one duration (up to the package limit) and recipient rules, add a justification if needed, and send the request. Approvers decide each component, and access is granted together once all parts are approved; individual items of a package request cannot be cancelled separately, so cancel the whole request if needed.
+- **Via access package.** In **My access** (`/access`), packages appear in **Access packages** with per-component states, and each held component grant shows `via access package “…”`. Extension and level changes on package-managed grants are handled through the package rather than individually.
+- **Extending and giving up.** When a package grant enters its extension window, click **Extend** on the package card to renew all its components together. Click **Give up** on the package card to release the package; any component access you also hold directly or through another active package stays in place.
+
 ## Tracking and cancelling requests
 
 Open **Requests** (`/requests`) to check status across **Sent by me**, **For me**, and **All** (visibility of other people's requests depends on Settings).

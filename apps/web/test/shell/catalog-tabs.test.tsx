@@ -63,7 +63,7 @@ it.each([
     ADMIN,
     "Management",
     "Catalog management",
-    ["Request access", "Management", "Applications"],
+    ["Request access", "Management", "Applications", "Access packages"],
   ],
   ["a resource owner", OWNER, "My resources", "My resources", ["Request access", "My resources"]],
 ])("gives %s a management tab on the catalog", async (_, me, manageTab, manageTitle, tabs) => {

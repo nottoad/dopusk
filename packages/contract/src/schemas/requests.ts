@@ -23,6 +23,7 @@ import {
   requestStatusSchema,
   systemSummaryRefSchema,
 } from "../common";
+import { bundleRefSchema } from "./bundles";
 
 export const createRequestItemInputSchema = z.object({
   entitlementId: positiveIdSchema,
@@ -120,6 +121,9 @@ const timelineStepSchema = z.discriminatedUnion("stage", [
     step: z.union([z.literal(1), z.literal(2)]),
     stepsTotal: z.union([z.literal(1), z.literal(2)]),
     approvers: currentApproversSchema,
+  }),
+  z.object({
+    stage: z.literal("awaiting_bundle"),
   }),
   z.object({
     stage: z.literal("approved"),
@@ -274,6 +278,7 @@ export const requestDetailSchema = z.object({
   archivedAt: isoDatetimeSchema.optional(),
   canArchive: z.boolean(),
   canCancel: z.boolean(),
+  bundle: bundleRefSchema.optional(),
   accountStep: onboardingAccountStepSchema.optional(),
   offboarding: requestOffboardingSchema.optional(),
   items: z.array(requestItemDetailSchema),
@@ -313,6 +318,7 @@ const approvalQueueItemSchema = z.object({
   step: z.union([z.literal(1), z.literal(2)]),
   stepsTotal: z.union([z.literal(1), z.literal(2)]),
   isOwn: z.boolean().optional(),
+  bundle: bundleRefSchema.optional(),
 });
 export type ApprovalQueueItem = z.infer<typeof approvalQueueItemSchema>;
 
@@ -345,5 +351,7 @@ export type ItemDecisionBody = z.infer<typeof itemDecisionBodySchema>;
 export const itemDecisionResponseSchema = z.object({
   item: requestItemDetailSchema,
   step: z.union([z.literal(1), z.literal(2)]),
+  // Items of an access package request the decision applied to.
+  decidedItemIds: z.array(positiveIdSchema).optional(),
 });
 export type ItemDecisionResponse = z.infer<typeof itemDecisionResponseSchema>;

@@ -1,4 +1,4 @@
-import type { CatalogItem } from "@dopusk/contract";
+import type { CatalogBundle, CatalogItem } from "@dopusk/contract";
 import { formatUnitDays, formatUtcDate, selectPlural } from "@dopusk/i18n";
 import {
   Button,
@@ -37,11 +37,13 @@ import {
   systemsQueryOptions,
 } from "../../services";
 import { applicationOptions } from "../applications/applicationOptions";
+import { CatalogBundlesSection } from "../bundles/CatalogBundlesSection";
 import { OwnerNames } from "../lists/OwnerNames";
 import { formatCountWithMore, ShowMoreButton } from "../lists/ShowMoreButton";
 import { useInfiniteList } from "../lists/useInfiniteList";
 import { isExpiringSoon } from "../my-access/grantDates";
 import { allowedRequestLevels } from "../request-form/accessLevel";
+import { BundleRequestDialog } from "../request-form/BundleRequestDialog";
 import { BlockErrorState, LostConnectionBanner } from "../shell/StateScreens";
 import { CartPanel, resolveCartItemStatus } from "./CartPanel";
 import {
@@ -184,6 +186,7 @@ export function CatalogView({
     setDraftUserId(userId);
   }, [userId]);
   const [recipientResetNotice, setRecipientResetNotice] = useState(false);
+  const [requestingBundle, setRequestingBundle] = useState<CatalogBundle | null>(null);
   const [searchInput, setSearchInput] = useState(search.q ?? "");
   const [groupMode, setGroupMode] = useState<CatalogGroupMode>(() =>
     readStoredGroupMode(CATALOG_GROUP_MODE_STORAGE_KEY),
@@ -1142,6 +1145,14 @@ export function CatalogView({
         />
       ) : null}
 
+      {!picker ? (
+        <CatalogBundlesSection
+          query={search.q}
+          activeRecipientId={activeRecipientId}
+          onRequestBundle={setRequestingBundle}
+        />
+      ) : null}
+
       <Panel>
         {showLabelsBar && draft.recipient ? (
           <div className="panel-h bg-sunken">
@@ -1301,6 +1312,18 @@ export function CatalogView({
               onNavigateStep2();
             }
           }}
+        />
+      ) : null}
+
+      {!picker && me ? (
+        <BundleRequestDialog
+          bundle={requestingBundle}
+          currentUser={me.person}
+          isAdmin={me.role === "admin"}
+          requestForOthers={requestForOthers}
+          effectiveSettings={effectiveSettings}
+          initialRecipient={activeRecipient}
+          onClose={() => setRequestingBundle(null)}
         />
       ) : null}
     </div>

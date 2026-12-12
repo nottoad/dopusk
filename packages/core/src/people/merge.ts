@@ -141,6 +141,20 @@ async function evaluate(
     blockers.push({ reason: "merge_open_grant_conflict", entitlementId: Number(entitlement_id) });
   }
 
+  const sharedBundles = await db
+    .selectFrom("bundle_grant as kept_bundle")
+    .innerJoin("bundle_grant as source_bundle", "source_bundle.bundle_id", "kept_bundle.bundle_id")
+    .select("kept_bundle.bundle_id")
+    .where("kept_bundle.person_id", "=", targetId)
+    .where("source_bundle.person_id", "=", sourceId)
+    .where("kept_bundle.status", "=", "active")
+    .where("source_bundle.status", "=", "active")
+    .orderBy("kept_bundle.bundle_id")
+    .execute();
+  for (const { bundle_id } of sharedBundles) {
+    blockers.push({ reason: "merge_open_bundle_conflict", bundleId: Number(bundle_id) });
+  }
+
   const signIns = await db
     .selectFrom("auth_user")
     .select("id")
@@ -324,6 +338,7 @@ async function evaluate(
   const [
     accounts,
     grants,
+    bundleGrants,
     requests,
     approvals,
     entitlementOwners,
@@ -343,6 +358,13 @@ async function evaluate(
     count(
       db
         .selectFrom("access_grant")
+        .select((eb) => eb.fn.countAll<string>().as("count"))
+        .where("person_id", "=", sourceId)
+        .executeTakeFirst(),
+    ),
+    count(
+      db
+        .selectFrom("bundle_grant")
         .select((eb) => eb.fn.countAll<string>().as("count"))
         .where("person_id", "=", sourceId)
         .executeTakeFirst(),
@@ -449,6 +471,7 @@ async function evaluate(
     moves: {
       accounts,
       grants,
+      bundleGrants,
       requests,
       approvals,
       owners:
@@ -713,6 +736,27 @@ async function moveRows(
       .where("person_id", "=", sourceId)
       .executeTakeFirst(),
   );
+  await trx
+    .selectFrom("bundle_grant")
+    .select("id")
+    .where("person_id", "=", sourceId)
+    .orderBy("id")
+    .forUpdate()
+    .execute();
+  await trx
+    .selectFrom("access_grant")
+    .select("id")
+    .where("person_id", "=", sourceId)
+    .orderBy("id")
+    .forUpdate()
+    .execute();
+  const bundleGrants = await updated(
+    trx
+      .updateTable("bundle_grant")
+      .set({ person_id: targetId })
+      .where("person_id", "=", sourceId)
+      .executeTakeFirst(),
+  );
   const grants = await updated(
     trx
       .updateTable("access_grant")
@@ -915,6 +959,7 @@ async function moveRows(
     moves: {
       accounts,
       grants,
+      bundleGrants,
       requests,
       approvals,
       owners: entitlementOwners + systemOwners + movedServiceIdentities.length,

@@ -186,6 +186,7 @@ Source: `request_item.cancel_reason` (exposed on `GET /api/requests/:id` `timeli
 | `term_passed` | requested expiry date has passed | Send a request with a new expiry date | Request progress, approver reply, audit |
 | `already_granted` | access already granted | — | Request progress, cart, approver reply, audit |
 | `grant_revoked` | access already revoked | Request access again | Request progress (grant revoked before sync or extension), audit, requester notification (extension) |
+| `bundle_closed` | access package request closed | — | Request progress (the other items of an access package request after one is rejected or its access retired), audit |
 
 ### 4.2. Access Retirement
 
@@ -446,6 +447,15 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `email_mismatch` | The account email does not match the person's email | Same |
 | `person_has_account` | The person already has an account in this system | Same |
 | `extension_pending` | An extension is already pending | My access (extend) |
+| `bundle_managed` | Managed by an access package: change the package instead | My access (extend, change level, give up), Revoke dialog, Reconciliation (accept level) |
+| `bundle_component_busy` | Another change of this access is in progress. Retry later. | Approval queue (access package) |
+| `bundle_already_granted` | The person already has this access package | Approval queue (access package) |
+| `bundle_grant_not_active` | The access package is no longer active | My access (give up a package), Revoke dialog (package) |
+| `bundle_has_history` | Cannot delete: the access package has requests or grants. Retire it instead. | Access packages admin (delete) |
+| `bundle_level_conflict` | The level is below the level of a parent group in the same package. | Access packages admin (item level) |
+| `bundle_not_requestable` | This access package cannot be requested | Request step 3 (access package) |
+| `bundle_request_item` | An access package request is cancelled as a whole | Request progress (cancel item) |
+| `entitlement_in_bundle` | Cannot delete: the access is part of an access package. Remove it from the package first. | Catalog admin (delete) |
 | `not_retryable` | Only access that failed to be granted or revoked can be retried | Request progress (retry) |
 | `not_failed` | Only access that failed to be granted can be closed | Request progress (close item) |
 | `not_offboarded` | The person is not offboarded | Person card (retry offboarding) |
@@ -472,6 +482,7 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `merge_blocked` | The two people cannot be merged. Fix the listed reasons and retry. | Person merge (confirm) |
 | `merge_same_system_account` | Both people have an account in the same system | Person merge (preview, confirm) |
 | `merge_open_grant_conflict` | Both people have the same access | Same |
+| `merge_open_bundle_conflict` | Both people have the same access package | Same |
 | `merge_source_has_sign_in` | The person being merged has a sign-in. Keep that person instead | Same |
 | `merge_in_progress` | Access changes of the person being merged are still running. Retry later. | Same |
 | `merge_open_request` | The person being merged has an open request | Same |
@@ -663,6 +674,7 @@ Canonical equivalents for UI, notifications, and docs. Only UI copy is translate
 | «Уровни ролей» | Role levels | Settings | Shared dictionary of role names by rank |
 | «Не распознано» | Not recognized | Hierarchy preview | List of skipped catalog items with reasons |
 | приложение | application | Catalog, Applications tab | Directory of applications that access items belong to; an application has no owners |
+| пакет доступа | access package | Catalog, My access, Approvals, Requests, People | Reusable set of access items requested, approved and held together (`bundle` in API IDs; short label in panel tabs/headings: `"Access packages"` / `"Пакеты"`) |
 | «Назначить приложение» | Assign application | Catalog management, access card | Links one or several access items to an application |
 | «Проверить влияние» | Check impact | Role levels | Preview of changes grouped by system |
 

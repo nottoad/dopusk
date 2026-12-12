@@ -65,4 +65,6 @@ export const requestForm = {
     "サーバーが一部の項目を受け付けませんでした。ほかの項目、期間、申請理由は保持されています。",
   "requestForm.forMyServiceIdentity": "自分のサービスID向け",
   "requestForm.chooseServiceIdentity": "サービスIDを選択",
+  "requestForm.bundleNoExpiry": "このアクセスパッケージは無期限です。",
+  "requestForm.bundleRecipientLabel": "対象者",
 } as const;

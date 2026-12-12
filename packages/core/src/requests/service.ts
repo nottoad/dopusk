@@ -98,7 +98,7 @@ interface ItemConflict {
 
 // Decided per recipient, never per conflict: if the answer depended on which conflicts exist,
 // a request mixing a known conflict with a probed item would tell hidden state apart.
-function mayKnowRecipientState(
+export function mayKnowRecipientState(
   settings: AdminSettings,
   caller: Caller,
   beneficiaryId: string,
@@ -190,22 +190,26 @@ type ResolvedUntil = { until: Date | null } | { issue: ValidationIssue };
 // Effective duration policy: `perpetual` permits no expiry (also the default when omitted);
 // a maximum, when set, bounds an explicit expiry date. Days are counted as whole elapsed
 // days, so an end-of-day date equal to the maximum passes.
-function resolveRequestedUntil(
-  item: CreateRequestItemInput,
+export function resolveRequestedUntil(
+  item: Pick<CreateRequestItemInput, "requestedUntil" | "perpetual">,
   term: CatalogTerm,
   now: Date,
   path: string,
 ): ResolvedUntil {
-  const expiryPath = `${path}.requestedUntil`;
+  const fieldPath = (field: string) => (path === "" ? field : `${path}.${field}`);
+  const expiryPath = fieldPath("requestedUntil");
   if (item.perpetual === true) {
     if (item.requestedUntil !== undefined) {
       return {
-        issue: { path: `${path}.perpetual`, message: "Choose either an expiry date or no expiry" },
+        issue: {
+          path: fieldPath("perpetual"),
+          message: "Choose either an expiry date or no expiry",
+        },
       };
     }
     if (!term.perpetual) {
       return {
-        issue: { path: `${path}.perpetual`, message: "This access requires an expiry date" },
+        issue: { path: fieldPath("perpetual"), message: "This access requires an expiry date" },
       };
     }
     return { until: null };
@@ -893,6 +897,11 @@ export async function cancelRequestItem(
       // The request is locked first, like the whole-request cancellation does.
       const request = await lockRequestRow(trx, pointer.request_id);
       assertAuthor(request, user.personId);
+      if (request.bundle_id !== null) {
+        throw new AppError("conflict", "An access package request is cancelled as a whole", {
+          reason: "bundle_request_item",
+        });
+      }
       const item = await trx
         .selectFrom("request_item")
         .selectAll()
