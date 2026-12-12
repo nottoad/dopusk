@@ -18,6 +18,7 @@ import {
 } from "../auth";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
+import { withDeadlockRetry } from "../offboarding/service";
 
 export interface MergePersonOptions {
   // Connector schemas by system code: a merge refuses a grant of the source in a system whose
@@ -329,6 +330,8 @@ async function evaluate(
     systemOwners,
     sharedEntitlements,
     sharedSystemsOwned,
+    ownedServiceIdentities,
+    activeOwnedServiceIdentities,
   ] = await Promise.all([
     count(
       db
@@ -394,6 +397,21 @@ async function evaluate(
         .where("kept_owner.person_id", "=", targetId)
         .executeTakeFirst(),
     ),
+    count(
+      db
+        .selectFrom("person")
+        .select((eb) => eb.fn.countAll<string>().as("count"))
+        .where("owner_id", "=", sourceId)
+        .executeTakeFirst(),
+    ),
+    count(
+      db
+        .selectFrom("person")
+        .select((eb) => eb.fn.countAll<string>().as("count"))
+        .where("owner_id", "=", sourceId)
+        .where("status", "!=", "disabled")
+        .executeTakeFirst(),
+    ),
   ]);
 
   if (target.status === "disabled") {
@@ -406,9 +424,19 @@ async function evaluate(
       accounts > 0 ||
       grants > 0 ||
       entitlementOwners > 0 ||
-      systemOwners > 0)
+      systemOwners > 0 ||
+      activeOwnedServiceIdentities > 0)
   ) {
     blockers.push({ reason: "merge_person_disabled", personId: Number(sourceId) });
+  }
+  const targetIsOwnedService = target.kind === "service" && target.owner_id !== null;
+  if (targetIsOwnedService) {
+    blockers.push({ reason: "merge_service_identity", personId: Number(targetId) });
+  } else if (ownedServiceIdentities > 0 && target.kind !== "employee" && target.kind !== "guest") {
+    blockers.push({ reason: "merge_service_identity", personId: Number(targetId) });
+  }
+  if (source.kind === "service" && source.owner_id !== null) {
+    blockers.push({ reason: "merge_service_identity", personId: Number(sourceId) });
   }
   for (const person of [target, source]) {
     if (actor.personId === Number(person.id)) {
@@ -423,7 +451,12 @@ async function evaluate(
       grants,
       requests,
       approvals,
-      owners: entitlementOwners + systemOwners - sharedEntitlements - sharedSystemsOwned,
+      owners:
+        entitlementOwners +
+        systemOwners -
+        sharedEntitlements -
+        sharedSystemsOwned +
+        ownedServiceIdentities,
     },
     keptEmail,
   };
@@ -539,90 +572,119 @@ export async function mergePersons(
 ): Promise<PersonMergePreviewResponse> {
   const admin = requireAdmin(actor);
   assertValidPair(targetId, sourceId);
-  return auditedTransaction(
-    db,
-    {
-      actor: admin,
-      clock: options.clock,
-      correlationId: options.correlationId,
-      logger: options.logger,
-      secretValues: options.secretValues,
-    },
-    async ({ trx, clock, audit: record }) => {
-      const { target, source } = await loadPeople(trx, targetId, sourceId, true);
-      if (
-        target.email === null &&
-        source.email !== null &&
-        canDonateEmail(source) &&
-        (target.kind === "employee" || target.kind === "guest")
-      ) {
-        const lockEmail = normalizeEmail(source.email);
-        if (lockEmail) {
-          // Match syncPersonProfiles so a concurrent snapshot cannot take the address after the check.
-          await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`person.email:${lockEmail}`}::text, 0))`.execute(
-            trx,
+  return withDeadlockRetry(() =>
+    auditedTransaction(
+      db,
+      {
+        actor: admin,
+        clock: options.clock,
+        correlationId: options.correlationId,
+        logger: options.logger,
+        secretValues: options.secretValues,
+      },
+      async ({ trx, clock, audit: record }) => {
+        const { target, source } = await loadPeople(trx, targetId, sourceId, true);
+        if (
+          target.email === null &&
+          source.email !== null &&
+          canDonateEmail(source) &&
+          (target.kind === "employee" || target.kind === "guest")
+        ) {
+          const lockEmail = normalizeEmail(source.email);
+          if (lockEmail) {
+            // Match syncPersonProfiles so a concurrent snapshot cannot take the address after the check.
+            await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`person.email:${lockEmail}`}::text, 0))`.execute(
+              trx,
+            );
+          }
+        }
+        const { blockers, keptEmail } = await evaluate(trx, admin, target, source, options);
+        if (blockers.length > 0) {
+          throw new AppError("conflict", "The two people cannot be merged", {
+            reason: "merge_blocked",
+            blockers,
+          });
+        }
+        const links = await trustedIdentityLinks(trx, options.signInSystems, target.id, source.id);
+        const { moves: moved, movedServiceIdentities } = await moveRows(
+          trx,
+          target,
+          source,
+          clock.now(),
+        );
+
+        const profile: Partial<Record<ProfileField, string>> = {};
+        if (target.email === null && keptEmail !== null) {
+          profile.email = keptEmail;
+        }
+        const title = fillEmpty(target.title, source.title);
+        if (title !== undefined) {
+          profile.title = title;
+        }
+        const team = fillEmpty(target.team, source.team);
+        if (team !== undefined) {
+          profile.team = team;
+        }
+        if (Object.keys(profile).length > 0) {
+          await trx.updateTable("person").set(profile).where("id", "=", target.id).execute();
+        }
+
+        // The kept person now holds another address than the one the link was trusted with.
+        for (const link of links) {
+          if (keptEmail !== null && keptEmail !== link.synced_email) {
+            await trx
+              .updateTable("external_account")
+              .set({ synced_email: keptEmail })
+              .where("id", "=", link.id)
+              .execute();
+          }
+        }
+
+        const ownerChangedReceipts = [];
+        for (const si of movedServiceIdentities) {
+          ownerChangedReceipts.push(
+            await record({
+              action: AUDIT_ACTION.SERVICE_IDENTITY_OWNER_CHANGED,
+              objectType: AUDIT_OBJECT_TYPE.PERSON,
+              objectId: Number(si.id),
+              details: {
+                personId: Number(si.id),
+                personLogin: si.login,
+                personName: si.full_name,
+                source: "merge",
+                before: { ownerId: Number(source.id) },
+                after: { ownerId: Number(target.id) },
+              },
+            }),
           );
         }
-      }
-      const { blockers, keptEmail } = await evaluate(trx, admin, target, source, options);
-      if (blockers.length > 0) {
-        throw new AppError("conflict", "The two people cannot be merged", {
-          reason: "merge_blocked",
-          blockers,
+
+        const receipt = await record({
+          action: AUDIT_ACTION.PERSON_MERGED,
+          objectType: AUDIT_OBJECT_TYPE.PERSON,
+          objectId: Number(target.id),
+          details: {
+            login: target.login,
+            mergedPersonId: Number(source.id),
+            mergedLogin: source.login,
+            moved,
+            ...(Object.keys(profile).length > 0
+              ? {
+                  before: Object.fromEntries(
+                    Object.keys(profile).map((field) => [field, target[field as ProfileField]]),
+                  ),
+                  after: profile,
+                }
+              : {}),
+          },
         });
-      }
-      const links = await trustedIdentityLinks(trx, options.signInSystems, target.id, source.id);
-      const moved = await moveRows(trx, target, source, clock.now());
 
-      const profile: Partial<Record<ProfileField, string>> = {};
-      if (target.email === null && keptEmail !== null) {
-        profile.email = keptEmail;
-      }
-      const title = fillEmpty(target.title, source.title);
-      if (title !== undefined) {
-        profile.title = title;
-      }
-      const team = fillEmpty(target.team, source.team);
-      if (team !== undefined) {
-        profile.team = team;
-      }
-      if (Object.keys(profile).length > 0) {
-        await trx.updateTable("person").set(profile).where("id", "=", target.id).execute();
-      }
-
-      // The kept person now holds another address than the one the link was trusted with.
-      for (const link of links) {
-        if (keptEmail !== null && keptEmail !== link.synced_email) {
-          await trx
-            .updateTable("external_account")
-            .set({ synced_email: keptEmail })
-            .where("id", "=", link.id)
-            .execute();
-        }
-      }
-
-      const receipt = await record({
-        action: AUDIT_ACTION.PERSON_MERGED,
-        objectType: AUDIT_OBJECT_TYPE.PERSON,
-        objectId: Number(target.id),
-        details: {
-          login: target.login,
-          mergedPersonId: Number(source.id),
-          mergedLogin: source.login,
-          moved,
-          ...(Object.keys(profile).length > 0
-            ? {
-                before: Object.fromEntries(
-                  Object.keys(profile).map((field) => [field, target[field as ProfileField]]),
-                ),
-                after: profile,
-              }
-            : {}),
-        },
-      });
-
-      return { result: { canMerge: true, blockers: [], moves: moved }, audit: receipt };
-    },
+        return {
+          result: { canMerge: true, blockers: [], moves: moved },
+          audits: [receipt, ...ownerChangedReceipts] as const,
+        };
+      },
+    ),
   );
 }
 
@@ -633,7 +695,10 @@ async function moveRows(
   target: MergePerson,
   source: MergePerson,
   now: Date,
-): Promise<PersonMergeMoves> {
+): Promise<{
+  moves: PersonMergeMoves;
+  movedServiceIdentities: ReadonlyArray<{ id: string; login: string; full_name: string }>;
+}> {
   const targetId = target.id;
   const sourceId = source.id;
   const count = async (query: Promise<{ count: string | number | bigint } | undefined>) =>
@@ -810,6 +875,35 @@ async function moveRows(
     .where("decided_by", "=", sourceId)
     .execute();
 
+  const movedServiceIdentities = await trx
+    .selectFrom("person")
+    .select(["id", "login", "full_name"])
+    .where("owner_id", "=", sourceId)
+    .orderBy("id", "asc")
+    .forUpdate()
+    .execute();
+  if (movedServiceIdentities.length > 0) {
+    await trx
+      .updateTable("person")
+      .set({ owner_id: targetId })
+      .where(
+        "id",
+        "in",
+        movedServiceIdentities.map((si) => si.id),
+      )
+      .execute();
+  }
+  await trx
+    .updateTable("service_credential")
+    .set({ issued_by: targetId })
+    .where("issued_by", "=", sourceId)
+    .execute();
+  await trx
+    .updateTable("credential_pickup")
+    .set({ owner_person_id: targetId })
+    .where("owner_person_id", "=", sourceId)
+    .execute();
+
   // The address goes first, so the kept person can take it under person_email_uq.
   await trx
     .updateTable("person")
@@ -818,10 +912,13 @@ async function moveRows(
     .execute();
 
   return {
-    accounts,
-    grants,
-    requests,
-    approvals,
-    owners: entitlementOwners + systemOwners,
+    moves: {
+      accounts,
+      grants,
+      requests,
+      approvals,
+      owners: entitlementOwners + systemOwners + movedServiceIdentities.length,
+    },
+    movedServiceIdentities,
   };
 }

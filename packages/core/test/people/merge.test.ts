@@ -8,6 +8,7 @@ import { sql } from "kysely";
 import {
   type Actor,
   type AppError,
+  AUDIT_ACTION,
   evaluateOidcSignIn,
   getPersonCard,
   listPeople,
@@ -1680,5 +1681,65 @@ describe("admin merges one person into another", () => {
 
     const keptCard = await getPersonCard(tdb.appDb, admin, Number(kept), { clock });
     expect(keptCard.person.mergedInto).toBeUndefined();
+  });
+
+  it("transfers owned service identities on merge and rejects merging an owned service identity with merge_service_identity", async () => {
+    const kept = await seedPerson("merge.si.kept", { email: "merge.si.kept@example.com" });
+    const source = await seedPerson("merge.si.source");
+    const serviceIdentity = (
+      await db
+        .insertInto("person")
+        .values({
+          login: "merge.si.bot",
+          full_name: "Merge CI Bot",
+          kind: "service",
+          status: "active",
+          owner_id: source,
+          purpose: "CI deployments",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+
+    // Merging an owned service identity (either as source or as kept target) is refused.
+    await expectRefused({ target: kept, source: serviceIdentity }, [
+      { reason: "merge_service_identity", personId: Number(serviceIdentity) },
+    ]);
+    await expectRefused({ target: serviceIdentity, source: kept }, [
+      { reason: "merge_service_identity", personId: Number(serviceIdentity) },
+    ]);
+
+    // Merging source into kept moves owner_id and records service_identity.owner_changed.
+    const preview = await previewPersonMerge(
+      tdb.appDb,
+      admin,
+      Number(kept),
+      Number(source),
+      options(),
+    );
+    expect(preview).toMatchObject({ canMerge: true, blockers: [], moves: { owners: 1 } });
+
+    const merged = await mergePersons(tdb.appDb, admin, Number(kept), Number(source), options());
+    expect(merged).toMatchObject({ canMerge: true, blockers: [], moves: { owners: 1 } });
+
+    const updatedSi = await db
+      .selectFrom("person")
+      .select(["owner_id", "status"])
+      .where("id", "=", serviceIdentity)
+      .executeTakeFirstOrThrow();
+    expect(updatedSi).toEqual({ owner_id: kept, status: "active" });
+
+    const ownerChanged = await db
+      .selectFrom("audit_event")
+      .select("details")
+      .where("action", "=", AUDIT_ACTION.SERVICE_IDENTITY_OWNER_CHANGED)
+      .where("object_id", "=", serviceIdentity)
+      .executeTakeFirstOrThrow();
+    expect(ownerChanged.details).toMatchObject({
+      personId: Number(serviceIdentity),
+      source: "merge",
+      before: { ownerId: Number(source) },
+      after: { ownerId: Number(kept) },
+    });
   });
 });
