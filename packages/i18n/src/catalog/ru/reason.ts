@@ -1,6 +1,10 @@
 export const reason = {
   "reason.auth.last_group_owner":
     "Единственный владелец корневой группы: сначала добавьте в GitLab ещё одного владельца",
+  "reason.auth.yandex_mdb_iam_subject_missing":
+    "У\u00a0держателя нет пригодного ID субъекта IAM: заполните его в\u00a0системе входа и\u00a0обновите её снимок, затем повторите",
+  "reason.auth.yandex_mdb_iam_subject_conflict":
+    "ID субъекта IAM держателя расходится с\u00a0привязанной учёткой кластера: сначала перенесите старую учётную запись, затем повторите",
   "reason.connector.last_group_owner": "единственный владелец корневой группы",
   "reason.connector.last_group_owner.action":
     "Добавьте в GitLab ещё одного владельца и обновите снимок, затем повторите",
