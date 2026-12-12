@@ -4,7 +4,7 @@ export const reason = {
   "reason.connector.last_group_owner": "トップレベルグループの唯一のオーナーです",
   "reason.connector.last_group_owner.action":
     "GitLab で別のオーナーを追加してスナップショットを更新し、再試行してください",
-  "reason.auth.archive_not_allowed": "申請者、受取人、管理者のみアーカイブできます",
+  "reason.auth.archive_not_allowed": "申請者、対象者、管理者のみアーカイブできます",
   "reason.auth.not_archivable": "この申請はアーカイブできません",
   "reason.approval.no_other_owner": "決定できる他のリソースオーナーがいません",
   "reason.approval.owner_request_auto_approved": "自動承認：オーナーによる申請",
