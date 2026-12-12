@@ -396,14 +396,25 @@ describe("service identities HTTP API (R1)", () => {
       items: [{ entitlementId: Number(kcEntId), perpetual: true }],
     });
     expect(reqRes.status).toBe(201);
-    const reqDetail = (await reqRes.json()) as {
+    const reqDetail = (await reqRes.json()) as { id: number };
+    const cancelRes = await panel("POST", `/api/requests/${reqDetail.id}/cancel`, "owner", {});
+    expect(cancelRes.status).toBe(200);
+
+    // Third party (admin) submits the request so owner is neither author nor beneficiary — only S's owner.
+    const sodReqRes = await panel("POST", "/api/requests", "admin", {
+      beneficiaryId: svc.id,
+      justification: "Third party opens request for S",
+      items: [{ entitlementId: Number(kcEntId), perpetual: true }],
+    });
+    expect(sodReqRes.status).toBe(201);
+    const sodReqDetail = (await sodReqRes.json()) as {
       id: number;
       items: Array<{ id: number }>;
     };
-    const itemId = reqDetail.items[0]?.id;
+    const itemId = sodReqDetail.items[0]?.id;
     expect(itemId).toBeNumber();
 
-    // Owner cannot decide own S item via HTTP.
+    // Owner cannot decide own S item via HTTP (custodian SoD, independent of author check).
     const httpDecide = await panel("POST", `/api/request-items/${itemId}/decision`, "owner", {
       decision: "approved",
     });

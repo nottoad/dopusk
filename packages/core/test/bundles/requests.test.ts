@@ -982,6 +982,15 @@ describe("access package requests", () => {
             .returning("id")
             .executeTakeFirstOrThrow()
         ).id;
+        await tdb.ownerDb
+          .insertInto("external_account")
+          .values({
+            system_id: vpnSystemId,
+            external_id: `vpn-svc-${serviceIdentity.id}`,
+            login: serviceIdentity.login,
+            person_id: String(serviceIdentity.id),
+          })
+          .execute();
         const vpnEntId = (
           await tdb.ownerDb
             .insertInto("entitlement")
