@@ -205,7 +205,7 @@ auth:
         anyOf: [dopusk.member]
   ```
 
-**GitHub 登录。** `type: github` 的提供方通过 GitHub OAuth 登录，适用于团队以 GitHub 为中心的场景。该类型需包含 `id`、`name`、`clientId` 与 `clientSecretEnv`。请在您自建的 GitHub App 或 OAuth 应用上登记精确的回调地址 `{app.baseUrl}/api/auth/callback/{id}`；该应用须独立于 GitHub 连接器所用的 App（后者的私钥归 `worker` 持有）。请放行到 `api.github.com` 的 API 出站流量。
+**GitHub 登录。** `type: github` 的提供方通过 GitHub OAuth 登录，适用于团队以 GitHub 为中心的场景。该类型需包含 `id`、`name`、`clientId` 与 `clientSecretEnv`。请在您自建的 GitHub App 或 OAuth 应用上登记精确的回调地址 `{app.baseUrl}/api/auth/callback/{id}`；该应用须独立于 GitHub 连接器所用的 App（后者的私钥归 `worker` 持有）。请放行 API 到 `github.com`（用于 `/login/oauth/access_token` 的 OAuth 授权码交换）与 `api.github.com`（或 `baseUrl` 指定的 GitHub Enterprise Server 主机）的出站流量。
 
 ```yaml
     - id: github
@@ -512,7 +512,7 @@ NetworkPolicy 必须明确配置数据库与 IdP 的访问目标：`networkPolic
 ### 6. 容器镜像
 
 - 当 `image.tag` 为空时，chart 默认运行与其 `appVersion` 对应的 `ghcr.io/nottoad/dopusk` 镜像。OCI 发布版本中 chart 与镜像采用相同版本号。检出目录中 `Chart.yaml` 的 `appVersion` 不会随发布更新，可能指向旧镜像；若从 `main` 部署未发布改动，请将 `image.tag` 设为从该提交构建的镜像标签，必要时设置 `image.repository`。
-- 版本号采用不带 `v` 前缀的 CalVer 格式 `YYYY.M.MICRO`（例如 `2026.12.1`），列于 GitHub Releases。可通过以下命令校验镜像与 chart 是否由官方仓库工作流构建：`gh attestation verify oci://ghcr.io/nottoad/dopusk:<version> --repo Nottoad/dopusk --signer-workflow Nottoad/dopusk/.github/workflows/image.yml` 与 `gh attestation verify oci://ghcr.io/nottoad/charts/dopusk:<version> --repo Nottoad/dopusk --signer-workflow Nottoad/dopusk/.github/workflows/release.yml`。
+- 版本号采用不带 `v` 前缀的 CalVer 格式 `YYYY.M.MICRO`（例如 `2026.12.1`），列于 GitHub Releases。可通过以下命令校验镜像与 chart 是否由官方仓库工作流构建：`gh attestation verify oci://ghcr.io/nottoad/dopusk:<version> --repo Nottoad/dopusk --signer-workflow Nottoad/dopusk/.github/workflows/image.yml --source-ref refs/heads/main` 与 `gh attestation verify oci://ghcr.io/nottoad/charts/dopusk:<version> --repo Nottoad/dopusk --signer-workflow Nottoad/dopusk/.github/workflows/release.yml --source-ref refs/heads/main`（针对从发布分支切出的补丁版本，请将 `refs/heads/main` 替换为 `refs/heads/release/YYYY.M`）。
 - 通过私有镜像拉取缓存代理部署时：将 `image.repository` 设为缓存代理中的镜像路径。
 - 当缓存代理或私有镜像仓库需要认证拉取时，在发布命名空间创建一个类型为 `kubernetes.io/dockerconfigjson` 的 Secret，并在 `imagePullSecrets` 中引用。
 
@@ -724,7 +724,7 @@ dopusk 通过从 Keycloak 登录系统（`auth.identitySystem`）到组织的 SA
      --subject serviceAccount:<service-account-id>
    ```
 
-   Yandex Cloud 无法将此角色限定在单个联合。它对整个组织生效，并允许凭据持有者删除联合用户、删除联合用户和本地用户的 MFA 因素以及结束其会话。
+   Yandex Cloud 无法将此角色限定在单个联合。它对整个组织生效，并允许凭据持有者删除联合用户、删除联合用户和本地用户的 MFA 因素以及结束其会话。在 `organization-manager.federations.userAdmin` 权限下实际执行 `suspendUserAccounts` 与 `reactivateUserAccounts` 尚未在真实 Yandex Cloud 环境中验证；由于每次联合模式授权都会调用恢复激活，在生产环境启用联合前请先验证测试授权、IAM 登录与暂停功能。
 
 **Keycloak**
 
@@ -759,7 +759,7 @@ systems:
         # organizationEndpoint: https://organization-manager.api.cloud.yandex.net
 ```
 
-若 `yandex_mdb` 系统配置了 `federationId`，而登录系统未配置 `federationNameId`，启动时将报告配置错误。人员没有启用的 Keycloak 账号时返回 `yandex_mdb_iam_subject_missing`。ID 已用于关联其他人员的账号时返回 `yandex_mdb_iam_subject_conflict`。若现有部署从属性读取 ID，请按[迁移步骤](./ADMIN.md#yandex-managed-postgresql迁移到身份联合)切换。
+若 `yandex_mdb` 系统配置了 `federationId`，而登录系统未配置 `federationNameId`，启动时将报告配置错误。在联合模式下，授权同步会跳过检查 `yandexIamSubjectId` 属性。人员没有启用的 Keycloak 账号时返回 `yandex_mdb_iam_subject_missing`。ID 已用于关联其他人员的账号时返回 `yandex_mdb_iam_subject_conflict`。若现有部署从属性读取 ID，请按[迁移步骤](./ADMIN.md#yandex-managed-postgresql迁移到身份联合)切换。
 
 **用户**
 
@@ -929,7 +929,7 @@ systems:
 - `connection.baseUrl` 为实例的 HTTPS 根地址；本地检查允许使用 HTTP 回环地址。连接器不跟随重定向。使用 Sentry SaaS 时，请设置区域主机（`https://us.sentry.io` 或 `https://de.sentry.io`）。`connection.caCert` 存放私有证书颁发机构的 PEM 证书包。
 - 权限项指定组织角色（`object: "orgRole"`）或某个团队（`object: "team:<slug>"`）。`orgRole` 带有默认 `level` 与可选的 `maxLevel`，取值从 `member` 起，依次经 `admin`、`manager` 到 `owner`；未指定角色时授予 `member`。与 GitLab 群组一样，每个对象只保留一个权限项。
 - 团队成员关系需要基础组织角色。向组织外人员授予团队时，会先将其添加为 `member`：在 `connection.createAccounts: true` 时通过邀请完成（`connection.sendInvite: false` 仅创建邀请而不发送邮件），否则授予以 `account_missing` 失败。`dopusk` 按小写邮箱关联人员与成员。仍处于待处理状态的邀请同样按其邮箱关联，不会被重复邀请。
-- **回收与离职回收：** 回收 `orgRole` 授权时，若该成员仍保留团队则降为 `member`，否则将其移出组织。回收最后一个团队会保留基础角色；该角色由 `orgRole` 权限项在 `enforce` 下移除，或在对已报告的多余权限执行 **Enforce** 后移除。离职回收会将成员连同其所有团队（包括没有权限项的团队）一并移出组织；`offboardingUnmanagedAccess: keep` 不会保留它们。
+- **回收与离职回收：** 回收 `orgRole` 授权时，若该成员仍保留团队则降为 `member`，否则将其移出组织。回收最后一个团队会保留基础角色；该角色由 `orgRole` 权限项在 `enforce` 下移除，或在对已报告的多余权限执行 **Enforce** 后移除。若未将 `orgRole` 添加到权限目录，这一残留的 `member` 角色不会显现，也不会被对账追踪。离职回收会将成员连同其所有团队（包括没有权限项的团队）一并移出组织；`offboardingUnmanagedAccess: keep` 不会保留它们。
 - **受保护账号：** 处于活跃状态的 `dopusk` 管理员以及 `connection.protectedAccounts`（邮箱或成员 ID）不能通过 `dopusk` 禁用；对 `connection.protectedAccounts`，连接器还会以 `protected_account` 拒绝对组织角色的任何修改或移除，但其团队成员关系仍可授予。对账不会跳过这些账号。请将角色在 `dopusk` 之外管理的每个账号（例如用户令牌所属的服务账号，或没有授权的管理员）列入 `connection.import.excludeAccounts`；否则 `orgRole` 权限项会将该账号报告为多余权限，对该权限项执行 `enforce` 会降级或移除每个被报告的账号，唯独 `connection.protectedAccounts` 中的账号除外，其项会保持打开并显示 `protected_account`。在所有对账模式下，连接器都不会降级或移除在某个活跃用户名下接受了邀请的最后一位 owner，此类变更以 `protected_account` 结束。
 - `connection.import.excludeGroups` 接受 `team:backend-core` 这类对象；`excludeAccounts`、`serviceAccounts`、`legacyAccounts` 与 `externalAccounts` 的用法与 GitLab 相同。
 - 内部集成令牌不会自行过期。请将轮换日期写入 `secretExpiresAt`。
@@ -1453,4 +1453,4 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 - **备份：** 必须保持每日数据库备份并完成恢复演练；详见[运维手册要求](../runbooks/index.md#requirements)。
 - **从备份恢复：** 按照 [database-restore.md](../runbooks/database-restore.md) 执行恢复流程。
 
-[//]: # (dopusk-en-source: 91de1e0c45af4f8ec1a0aa2b42735a9a7e0937ac389fbdd9f6cb57fcbbf97380)
+[//]: # (dopusk-en-source: 540f3de7fa2b7f5438ff5efe05ac148992ba795301eef6f69293b3f5a41056e0)

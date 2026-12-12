@@ -185,7 +185,7 @@ GitLab или другую систему с OIDC можно добавить р
         anyOf: [dopusk.member]
   ```
 
-**Вход через GitHub.** Провайдер с `type: github` выполняет вход через OAuth GitHub — для команд, которые живут в GitHub. Обязательны `id`, `name`, `clientId` и `clientSecretEnv`. Зарегистрируйте точный redirect URI `{app.baseUrl}/api/auth/callback/{id}` в собственном GitHub App или OAuth-приложении, отдельном от App коннектора GitHub (закрытый ключ того App принадлежит `worker`). Разрешите исходящие запросы API к `api.github.com`.
+**Вход через GitHub.** Провайдер с `type: github` выполняет вход через OAuth GitHub — для команд, которые живут в GitHub. Обязательны `id`, `name`, `clientId` и `clientSecretEnv`. Зарегистрируйте точный redirect URI `{app.baseUrl}/api/auth/callback/{id}` в собственном GitHub App или OAuth-приложении, отдельном от App коннектора GitHub (закрытый ключ того App принадлежит `worker`). Разрешите исходящие запросы API к `github.com` (для обмена OAuth-кода на `/login/oauth/access_token`) и к `api.github.com` (или к хосту GitHub Enterprise Server из `baseUrl`).
 
 ```yaml
     - id: github
@@ -519,7 +519,7 @@ NetworkPolicy должна знать базу и IdP: `networkPolicy.api.databa
 ### 6. Образ
 
 - При пустом `image.tag` chart запускает `ghcr.io/nottoad/dopusk` с тегом из `appVersion`. В OCI-релизе версии chart и образа совпадают. `appVersion` в `Chart.yaml` рабочего дерева при выпуске не обновляется и может указывать на старый образ. При развёртывании изменений из `main` задайте в `image.tag` тег образа, собранного из той же ревизии, и при необходимости укажите `image.repository`.
-- Версии — CalVer `YYYY.M.MICRO` без `v`, например `2026.12.1`; они перечислены в GitHub Releases. Убедитесь, что образ и chart собраны этим репозиторием: `gh attestation verify oci://ghcr.io/nottoad/dopusk:<version> --repo Nottoad/dopusk --signer-workflow Nottoad/dopusk/.github/workflows/image.yml` и `gh attestation verify oci://ghcr.io/nottoad/charts/dopusk:<version> --repo Nottoad/dopusk --signer-workflow Nottoad/dopusk/.github/workflows/release.yml`.
+- Версии — CalVer `YYYY.M.MICRO` без `v`, например `2026.12.1`; они перечислены в GitHub Releases. Убедитесь, что образ и chart собраны этим репозиторием: `gh attestation verify oci://ghcr.io/nottoad/dopusk:<version> --repo Nottoad/dopusk --signer-workflow Nottoad/dopusk/.github/workflows/image.yml --source-ref refs/heads/main` и `gh attestation verify oci://ghcr.io/nottoad/charts/dopusk:<version> --repo Nottoad/dopusk --signer-workflow Nottoad/dopusk/.github/workflows/release.yml --source-ref refs/heads/main` (для патч-релиза из ветки релиза замените `refs/heads/main` на `refs/heads/release/YYYY.M`).
 - Через pull-through cache реестра: задайте `image.repository` как путь образа в кэше.
 - Когда для скачивания через кэш или другое частное зеркало нужен вход, создайте Secret типа `kubernetes.io/dockerconfigjson` в namespace релиза и укажите его в `imagePullSecrets`.
 
@@ -731,7 +731,7 @@ dopusk управляет учёткой человека в Yandex Cloud чер
      --subject serviceAccount:<service-account-id>
    ```
 
-   Yandex Cloud не позволяет ограничить эту роль одной федерацией. Она действует на всю организацию и также позволяет удалять федеративных пользователей, сбрасывать факторы MFA локальных и федеративных пользователей и завершать их сессии.
+   Yandex Cloud не позволяет ограничить эту роль одной федерацией. Она действует на всю организацию и также позволяет удалять федеративных пользователей, сбрасывать факторы MFA локальных и федеративных пользователей и завершать их сессии. Работа `suspendUserAccounts` и `reactivateUserAccounts` под ролью `organization-manager.federations.userAdmin` ещё не проверялась на живом Yandex Cloud; так как в режиме федерации возобновление вызывается при каждой выдаче, проверьте тестовую выдачу, вход по IAM и приостановку до включения федерации в продакшене.
 
 **Keycloak**
 
@@ -766,7 +766,7 @@ systems:
         # organizationEndpoint: https://organization-manager.api.cloud.yandex.net
 ```
 
-Если у системы `yandex_mdb` есть `federationId`, а у системы входа нет `federationNameId`, конфигурация отклоняется при запуске. Человек без включённой учётки Keycloak получает `yandex_mdb_iam_subject_missing`. ID, под которым уже связана учётка другого человека, даёт `yandex_mdb_iam_subject_conflict`. Чтобы перейти на федерацию с атрибутного пути, см. [порядок миграции](./ADMIN.md#yandex-managed-postgresql-переход-на-федерацию-удостоверений).
+Если у системы `yandex_mdb` есть `federationId`, а у системы входа нет `federationNameId`, конфигурация отклоняется при запуске. В режиме федерации синхронизация выдач пропускает проверку атрибута `yandexIamSubjectId`. Человек без включённой учётки Keycloak получает `yandex_mdb_iam_subject_missing`. ID, под которым уже связана учётка другого человека, даёт `yandex_mdb_iam_subject_conflict`. Чтобы перейти на федерацию с атрибутного пути, см. [порядок миграции](./ADMIN.md#yandex-managed-postgresql-переход-на-федерацию-удостоверений).
 
 **Пользователи**
 
@@ -967,7 +967,7 @@ dopusk подключается к одной организации self-hosted
 - `connection.baseUrl` — корень инстанса по HTTPS; HTTP-адрес loopback допускается для локальной проверки. Коннектор не следует за перенаправлениями. Для Sentry SaaS укажите хост региона (`https://us.sentry.io` или `https://de.sentry.io`). `connection.caCert` содержит PEM-пачку частного центра сертификации.
 - Позиция каталога называет роль в организации (`object: "orgRole"`) или одну команду (`object: "team:<slug>"`). Для `orgRole` задаются `level` по умолчанию и необязательный `maxLevel` — от `member` через `admin` и `manager` до `owner`; без роли выдаётся `member`. Держите одну позицию каталога на объект, как для группы GitLab.
 - Членство в команде требует базовой роли в организации. Выдача команды человеку вне организации сначала добавляет его как `member`: при `connection.createAccounts: true` — приглашением (`connection.sendInvite: false` создаёт приглашение без письма), иначе выдача завершается ошибкой `account_missing`. dopusk сопоставляет людей и участников по email в нижнем регистре. Ожидающее приглашение связывается так же, и dopusk не приглашает повторно участника, чьё приглашение уже ожидает.
-- **Снятие и офбординг**: отзыв выдачи на `orgRole` понижает участника до `member`, пока он остаётся в команде, иначе удаляет его из организации. Отзыв последней команды оставляет базовую роль; позиция `orgRole` снимает её в режиме `enforce` или после **«Привести»** по отмеченному лишнему доступу. Офбординг удаляет участника из организации вместе со всеми командами, включая команды без позиции каталога; `offboardingUnmanagedAccess: keep` их не сохраняет.
+- **Снятие и офбординг**: отзыв выдачи на `orgRole` понижает участника до `member`, пока он остаётся в команде, иначе удаляет его из организации. Отзыв последней команды оставляет базовую роль; позиция `orgRole` снимает её в режиме `enforce` или после **«Привести»** по отмеченному лишнему доступу. Если позиция `orgRole` не добавлена в каталог, эта остаточная роль `member` не видна и не отслеживается сверкой. Офбординг удаляет участника из организации вместе со всеми командами, включая команды без позиции каталога; `offboardingUnmanagedAccess: keep` их не сохраняет.
 - **Защищённые учётные записи**: активные администраторы dopusk и `connection.protectedAccounts` (email или идентификаторы участников) не отключаются через dopusk; для `connection.protectedAccounts` коннектор дополнительно отклоняет любое изменение или снятие роли в организации с ошибкой `protected_account`; членства в командах им выдаются. Сверка эти учётные записи не пропускает. Перечислите в `connection.import.excludeAccounts` каждую учётную запись, чья роль ведётся вне dopusk, — например, сервисную учётную запись пользовательского токена или администратора без выдачи: иначе позиция `orgRole` покажет её как лишний доступ, а `enforce` на этой позиции понизит или удалит каждую показанную учётную запись, кроме входящих в `connection.protectedAccounts` (их элемент остаётся открытым с ошибкой `protected_account`). Коннектор никогда не понижает и не удаляет последнего `owner`, принявшего приглашение под активной учётной записью, в любом режиме сверки; такое изменение завершается ошибкой `protected_account`.
 - `connection.import.excludeGroups` принимает объекты вида `team:backend-core`; `excludeAccounts`, `serviceAccounts`, `legacyAccounts` и `externalAccounts` работают как для GitLab.
 - Токены внутренних интеграций не истекают сами. Укажите дату ротации в `secretExpiresAt`.
@@ -1510,4 +1510,4 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 - **Резервные копии**: обязательны ежедневные копии базы и проверенное восстановление; см. [runbooks](../runbooks/index.md#requirements).
 - **Восстановление из копии**: следуйте [database-restore.md](../runbooks/database-restore.md).
 
-[//]: # (dopusk-en-source: 91de1e0c45af4f8ec1a0aa2b42735a9a7e0937ac389fbdd9f6cb57fcbbf97380)
+[//]: # (dopusk-en-source: 540f3de7fa2b7f5438ff5efe05ac148992ba795301eef6f69293b3f5a41056e0)

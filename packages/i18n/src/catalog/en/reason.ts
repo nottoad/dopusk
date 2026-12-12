@@ -1,6 +1,10 @@
 export const reason = {
   "reason.auth.last_group_owner":
     "This is the only owner of the top-level group: add another owner in GitLab first",
+  "reason.auth.yandex_mdb_iam_subject_missing":
+    "The holder has no usable IAM subject ID: set it in the sign-in system, refresh its snapshot, then retry",
+  "reason.auth.yandex_mdb_iam_subject_conflict":
+    "The holder's IAM subject ID differs from the linked cluster account: move the old account first, then retry",
   "reason.connector.last_group_owner": "the account is the only owner of the top-level group",
   "reason.connector.last_group_owner.action":
     "Add another owner in GitLab and refresh the snapshot, then retry",

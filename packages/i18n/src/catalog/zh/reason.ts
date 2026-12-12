@@ -1,5 +1,9 @@
 export const reason = {
   "reason.auth.last_group_owner": "这是顶级群组的唯一所有者：请先在 GitLab 中添加另一位所有者",
+  "reason.auth.yandex_mdb_iam_subject_missing":
+    "持有人缺少可用的 IAM 主体 ID：请先在登录系统中填写并刷新快照，然后重试",
+  "reason.auth.yandex_mdb_iam_subject_conflict":
+    "持有人的 IAM 主体 ID 与已关联的集群账号不一致：请先迁移旧账号，然后重试",
   "reason.connector.last_group_owner": "该账号是顶级群组的唯一所有者",
   "reason.connector.last_group_owner.action": "在 GitLab 中添加另一位所有者并刷新快照，然后重试",
   "reason.auth.archive_not_allowed": "只有申请人、接收人或管理员可以归档",

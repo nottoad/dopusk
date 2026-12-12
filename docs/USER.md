@@ -15,6 +15,8 @@ Sign in through your organization's identity provider (**Sign in with SSO**): do
 
 Open the account menu in the header and choose **My sessions** to see your devices, IP addresses, sign-in times, and expiry times. You can end an individual session or end all other sessions after confirmation; your current session remains active.
 
+The same dialog lists your **Sign-in methods**. Click **Connect** next to another configured provider to link it to your active session without comparing email addresses (this is how you attach a provider with `emailTrust: never`, such as GitHub), or **Unlink** after confirmation to remove a method; the last working method of a configured provider cannot be unlinked.
+
 Choose **Agent keys** in the same account menu to manage scoped credentials for MCP agents acting on your behalf ([MCP.md](./MCP.md)). When agent access is enabled by an administrator, click **Issue key**, optionally set a label (up to 64 characters), pick scopes and a lifetime (1–90 days), and copy the key once before closing the dialog—it is not shown again. You can revoke any active key at any time, including while agent access is turned off.
 
 ## Home
@@ -74,7 +76,7 @@ The **VPN profile** dialog also lists active devices for that grant. To revoke a
 
 ## Requesting access
 
-Open **Catalog** (`/catalog`) to browse requestable access items across connected systems. Click an item's name to open its access card (properties, owners, and holders if visibility allows).
+Open **Catalog** (`/catalog`) to browse requestable access items across connected systems. Access is requested only through items or packages in the catalog—there are no free-text or off-catalog requests. Click an item's name to open its access card (properties, owners, and holders if visibility allows).
 
 Access items can belong to an application. The catalog lists them under the application's name, the **Application** filter shows the access items of one application, and the access card names the application of the item.
 
@@ -84,7 +86,7 @@ Owners and administrators can follow links between access items in **Relationshi
 
 Requests take three steps, and your browser keeps the draft until you send it:
 
-1. **Who and what (`/catalog`):** search or filter by system, click **Add** on one or more items, then click **Continue to request** in the selection bar. In the cart, choose **For me** or **For someone else** (if enabled in Settings). Items with a direct grant or a pending request are marked and excluded from submission. **Already granted via** names a different item that covers this access when you can see that item's holders. You can still request a separate grant if the requested level is available.
+1. **Who and what (`/catalog`):** search or filter by system, click **Add** on one or more items, then click **Continue to request** in the selection bar. In the cart, choose **For me** or **For someone else** (if enabled in Settings; while **Request visibility** is set to **Request participants and admins**, non-administrators cannot submit requests for someone else regardless of **Who can request for someone else**). Items with a direct grant or a pending request are marked and excluded from submission. **Already granted via** names a different item that covers this access when you can see that item's holders. You can still request a separate grant if the requested level is available.
 
 ![Catalog and request cart](screens/en/light/03-catalog.png)
 

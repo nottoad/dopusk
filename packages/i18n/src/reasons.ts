@@ -152,6 +152,8 @@ export const WRITING_REASON_CODES = {
     "own_role",
     "last_admin",
     "last_group_owner",
+    "yandex_mdb_iam_subject_missing",
+    "yandex_mdb_iam_subject_conflict",
     "own_account",
     "author_only",
     "archive_not_allowed",
