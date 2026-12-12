@@ -550,6 +550,7 @@ describe("OffboardingPlanBanner", () => {
         ownershipTransfer: {
           defaultToPersonId: 9,
           systems: [{ systemCode: "gitlab", toPersonId: 9 }],
+          serviceIdentities: [{ personId: 91, toPersonId: 9 }],
         },
         blockedReason: "successor_disabled",
         blockedPerson: { id: 9, login: "timur.akhmetov", fullName: "Timur Akhmetov" },
@@ -588,6 +589,7 @@ describe("OffboardingPlanBanner", () => {
     expect(body?.ownershipTransfer).toEqual({
       defaultToPersonId: 7,
       systems: [{ systemCode: "gitlab", toPersonId: 7 }],
+      serviceIdentities: [{ personId: 91, toPersonId: 7 }],
     });
   });
 

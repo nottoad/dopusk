@@ -27,5 +27,13 @@ export function replaceTransferRecipient(
           })),
         }
       : {}),
+    ...(transfer.serviceIdentities
+      ? {
+          serviceIdentities: transfer.serviceIdentities.map((entry) => ({
+            ...entry,
+            toPersonId: swap(entry.toPersonId),
+          })),
+        }
+      : {}),
   };
 }

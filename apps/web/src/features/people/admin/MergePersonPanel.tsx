@@ -150,7 +150,8 @@ function BlockerObjectLink({
       if (!account) return null;
       return <SystemLink system={account.system} viewer={viewer} variant="inline" />;
     }
-    case "merge_person_disabled": {
+    case "merge_person_disabled":
+    case "merge_service_identity": {
       const target =
         blocker.personId === card.person.id
           ? card.person

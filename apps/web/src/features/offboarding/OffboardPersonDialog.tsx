@@ -1,6 +1,7 @@
 import type { PersonCard } from "@dopusk/contract";
 import { selectPlural } from "@dopusk/i18n";
 import {
+  Avatar,
   Button,
   FilterSelect,
   FormDialog,
@@ -75,6 +76,9 @@ export function OffboardPersonDialog({
   const [discardPromptOpen, setDiscardPromptOpen] = useState(false);
   const [systemRecipients, setSystemRecipients] = useState<Record<string, string>>({});
   const [entitlementRecipients, setEntitlementRecipients] = useState<Record<number, string>>({});
+  const [serviceIdentityRecipients, setServiceIdentityRecipients] = useState<
+    Record<number, string>
+  >({});
 
   const { person } = card;
   const consequences = useMemo(() => computeOffboardingConsequences(card), [card]);
@@ -96,6 +100,11 @@ export function OffboardPersonDialog({
     [peopleQuery.data?.items, person.id],
   );
 
+  const serviceIdentityCandidates = useMemo(
+    () => candidatePeople.filter((item) => item.kind === "employee" || item.kind === "guest"),
+    [candidatePeople],
+  );
+
   const recipientOptions = useMemo<SelectOption[]>(
     () => [
       { value: OWNERSHIP_NONE_VALUE, label: t("offboarding.dialog.ownershipDoNotTransfer") },
@@ -107,15 +116,61 @@ export function OffboardPersonDialog({
     [candidatePeople, t],
   );
 
+  const serviceIdentityRecipientOptions = useMemo<SelectOption[]>(
+    () => [
+      {
+        value: OWNERSHIP_NONE_VALUE,
+        label: t("offboarding.dialog.ownershipRetireServiceIdentity"),
+      },
+      ...serviceIdentityCandidates.map((candidate) => ({
+        value: String(candidate.id),
+        label: `${candidate.fullName} (${candidate.login})`,
+      })),
+    ],
+    [serviceIdentityCandidates, t],
+  );
+
+  const bulkBaseOptions = useMemo<SelectOption[]>(() => {
+    const bulkCandidates =
+      ownership.serviceIdentities.length > 0 ? serviceIdentityCandidates : candidatePeople;
+    const noneLabel =
+      ownership.systems.length === 0 && ownership.directEntitlements.length === 0
+        ? t("offboarding.dialog.ownershipRetireServiceIdentity")
+        : t("offboarding.dialog.ownershipDoNotTransfer");
+    return [
+      { value: OWNERSHIP_NONE_VALUE, label: noneLabel },
+      ...bulkCandidates.map((candidate) => ({
+        value: String(candidate.id),
+        label: `${candidate.fullName} (${candidate.login})`,
+      })),
+    ];
+  }, [
+    candidatePeople,
+    ownership.directEntitlements.length,
+    ownership.serviceIdentities.length,
+    ownership.systems.length,
+    serviceIdentityCandidates,
+    t,
+  ]);
+
   const bulkValue = useMemo(
     () =>
       computeUniformTransferSelection(
         ownership.systems,
         ownership.directEntitlements,
+        ownership.serviceIdentities,
         systemRecipients,
         entitlementRecipients,
+        serviceIdentityRecipients,
       ),
-    [ownership.systems, ownership.directEntitlements, systemRecipients, entitlementRecipients],
+    [
+      ownership.systems,
+      ownership.directEntitlements,
+      ownership.serviceIdentities,
+      systemRecipients,
+      entitlementRecipients,
+      serviceIdentityRecipients,
+    ],
   );
 
   const bulkOptions = useMemo<SelectOption[]>(
@@ -123,10 +178,10 @@ export function OffboardPersonDialog({
       bulkValue === OWNERSHIP_MIXED_VALUE
         ? [
             { value: OWNERSHIP_MIXED_VALUE, label: t("offboarding.dialog.ownershipMixed") },
-            ...recipientOptions,
+            ...bulkBaseOptions,
           ]
-        : recipientOptions,
-    [bulkValue, recipientOptions, t],
+        : bulkBaseOptions,
+    [bulkBaseOptions, bulkValue, t],
   );
 
   const handleTransferAllChange = (next: string) => {
@@ -140,8 +195,13 @@ export function OffboardPersonDialog({
     for (const ent of ownership.directEntitlements) {
       nextEntitlements[ent.id] = next;
     }
+    const nextServiceIdentities: Record<number, string> = {};
+    for (const si of ownership.serviceIdentities) {
+      nextServiceIdentities[si.id] = next;
+    }
     setSystemRecipients(nextSystems);
     setEntitlementRecipients(nextEntitlements);
+    setServiceIdentityRecipients(nextServiceIdentities);
   };
 
   const formSchema = useMemo(
@@ -198,8 +258,10 @@ export function OffboardPersonDialog({
         const ownershipTransfer = buildOffboardingOwnershipTransfer(
           ownership.systems,
           ownership.directEntitlements,
+          ownership.serviceIdentities,
           systemRecipients,
           entitlementRecipients,
+          serviceIdentityRecipients,
         );
         const scheduledAt = value.timing === "scheduled" ? parseScheduleAt(value.scheduleAt) : null;
         const result = await offboardMutation.mutateAsync({
@@ -245,6 +307,7 @@ export function OffboardPersonDialog({
       form.reset(EMPTY_FORM);
       setSystemRecipients({});
       setEntitlementRecipients({});
+      setServiceIdentityRecipients({});
       setServerError(null);
       setDiscardPromptOpen(false);
     }
@@ -257,7 +320,11 @@ export function OffboardPersonDialog({
       values.justification.trim().length > 0 ||
       values.confirmLogin.length > 0 ||
       values.scheduleAt.length > 0 ||
-      hasOwnershipTransferSelections(systemRecipients, entitlementRecipients);
+      hasOwnershipTransferSelections(
+        systemRecipients,
+        entitlementRecipients,
+        serviceIdentityRecipients,
+      );
     if (isDirty) {
       setDiscardPromptOpen(true);
       return;
@@ -270,6 +337,7 @@ export function OffboardPersonDialog({
     form.reset(EMPTY_FORM);
     setSystemRecipients({});
     setEntitlementRecipients({});
+    setServiceIdentityRecipients({});
     setServerError(null);
     onOpenChange(false);
   };
@@ -433,6 +501,37 @@ export function OffboardPersonDialog({
                           onValueChange={(next) => {
                             setDiscardPromptOpen(false);
                             setEntitlementRecipients((prev) => ({ ...prev, [ent.id]: next }));
+                          }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+
+                {ownership.serviceIdentities.length > 0 ? (
+                  <div className="col gap-ui-8">
+                    <span className="lab">
+                      {t("offboarding.dialog.ownershipServiceIdentitiesHeading")}
+                    </span>
+                    {ownership.serviceIdentities.map((si) => (
+                      <div key={si.id} className="row gap-ui-8 justify-between flex-wrap">
+                        <div className="row gap-ui-8 min-w-0 flex-1">
+                          <Avatar seed={si.login} kind="service" size={24} />
+                          <div className="col min-w-0 flex-1">
+                            <span className="b cut">{si.fullName}</span>
+                            <span className="sm mu mono cut">{si.login}</span>
+                          </div>
+                        </div>
+                        <FilterSelect
+                          id={`offboard-transfer-service-identity-${si.id}`}
+                          ariaLabel={t("offboarding.dialog.ownershipRecipientAria", {
+                            item: si.fullName,
+                          })}
+                          options={serviceIdentityRecipientOptions}
+                          value={serviceIdentityRecipients[si.id] ?? OWNERSHIP_NONE_VALUE}
+                          onValueChange={(next) => {
+                            setDiscardPromptOpen(false);
+                            setServiceIdentityRecipients((prev) => ({ ...prev, [si.id]: next }));
                           }}
                         />
                       </div>
