@@ -65,6 +65,7 @@ export async function createBundleRequest(
         beneficiaryId,
         entitlementIds: previewEntitlementIds,
         systems: options.config?.systems,
+        scope: "bundle",
       });
 
       // The package and its access items are read under share locks: a concurrent change or
@@ -114,6 +115,7 @@ export async function createBundleRequest(
           beneficiaryId,
           components.map((component) => component.entitlement_id),
           options.config?.systems,
+          "bundle",
         );
       }
 
