@@ -1492,13 +1492,17 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
       await recalculate(personId);
       expect(await status()).toBe("in_progress");
       await finishDisable(personId, glSystemId, "system_denied");
+      await finishDisable(personId, kcSystemId);
       await recalculate(personId);
       expect(await status()).toBe("failed");
 
       const second = await card(secondId);
       expect(
         second.detail.offboarding?.accounts.map((a) => [a.system.code, a.status, a.error]),
-      ).toEqual([["gitlab", "failed", "system_denied"]]);
+      ).toEqual([
+        ["gitlab", "failed", "system_denied"],
+        ["keycloak", "done", undefined],
+      ]);
       expect(second.raw).not.toContain("/first-period-group");
       expect(second.detail.offboarding?.grants.map((g) => [g.grantId, g.status])).toEqual([
         [Number(early), "revoked"],
