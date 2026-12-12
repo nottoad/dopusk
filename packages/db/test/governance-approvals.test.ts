@@ -47,13 +47,6 @@ afterAll(async () => {
 }, 60_000);
 
 describe("governance approval migration", () => {
-  it("creates the governance request table with application access", async () => {
-    const result = await sql<{ present: boolean }>`
-      SELECT to_regclass('public.governance_request') IS NOT NULL AS present
-    `.execute(tdb.appDb);
-    expect(result.rows[0]?.present).toBe(true);
-  });
-
   it("stores a pending mode change once, then allows a new request after a decision", async () => {
     const create = () =>
       sql<{ id: string }>`

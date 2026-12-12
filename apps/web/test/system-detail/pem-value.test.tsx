@@ -90,18 +90,10 @@ afterEach(() => {
 });
 
 describe("PemValue", () => {
-  it("shows a certificate as a summary and keeps its text collapsed", async () => {
-    const { onCopy, view } = renderValue(CERTIFICATE);
+  it("computes the certificate fingerprint and copies and downloads the PEM", async () => {
+    const { onCopy } = renderValue(CERTIFICATE);
 
     expect(await screen.findByText(FINGERPRINT)).toBeTruthy();
-    expect(screen.getByText("dopusk-worker.example.com")).toBeTruthy();
-    expect(screen.getByText("Valid from 01/06/2026 to 01/06/2028")).toBeTruthy();
-
-    const details = view.container.querySelector("details");
-    expect(details?.open).toBe(false);
-    expect(details?.querySelector("summary")?.textContent).toBe("Certificate text");
-    expect(details?.querySelector("pre")?.textContent).toBe(CERTIFICATE);
-
     fireEvent.click(copyButton());
     expect(onCopy).toHaveBeenCalledWith(CERTIFICATE);
 

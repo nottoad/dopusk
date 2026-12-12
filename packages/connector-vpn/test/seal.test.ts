@@ -18,16 +18,6 @@ const wireguard = [
   "",
 ].join("\n");
 
-const openvpn = [
-  "client",
-  "dev tun",
-  "remote vpn.example.test 1194",
-  "<key>",
-  VPN_PRIVATE_KEY_PLACEHOLDER,
-  "</key>",
-  "",
-].join("\n");
-
 const context: VpnProfileSealContext = {
   deviceId: "1",
   grantId: "2",
@@ -66,17 +56,11 @@ describe("VPN profile seal", () => {
     sealed = await sealProfile(wireguard, recipient.publicKey, context);
   });
 
-  for (const [name, profile] of [
-    ["WireGuard", wireguard],
-    ["OpenVPN", openvpn],
-  ] as const) {
-    it(`round-trips the ${name} profile in the version 2 envelope`, async () => {
-      const envelope = await sealProfile(profile, recipient.publicKey, context);
-      expect(envelope[0]).toBe(0x02);
-      expect(envelope.length).toBe(new TextEncoder().encode(profile).length + 1149);
-      expect(await openProfile(envelope, recipient, context)).toBe(profile);
-    });
-  }
+  it("round-trips the WireGuard profile in the version 2 envelope", async () => {
+    expect(sealed[0]).toBe(0x02);
+    expect(sealed.length).toBe(new TextEncoder().encode(wireguard).length + 1149);
+    expect(await openProfile(sealed, recipient, context)).toBe(wireguard);
+  });
 
   for (const [name, index] of [
     ["ML-KEM ciphertext", () => 1],

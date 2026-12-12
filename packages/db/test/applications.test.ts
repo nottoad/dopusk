@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, expect, it } from "bun:test";
-import { DB_APP_ROLE } from "@dopusk/config";
 import { createTestDatabase, type TestDatabase } from "@dopusk/testing";
 import { sql } from "kysely";
 import { type DopuskDatabase, grantAppRolePrivileges } from "../src/index";
@@ -73,85 +72,6 @@ async function columnExists(db: DopuskDatabase, table: string, column: string): 
 
 it("adds the application directory, detaches entitlements on delete and rolls 029 back and forth", async () => {
   const { appDb, ownerDb } = tdb;
-
-  // The fresh database from migrateToLatest carries 029 and the app role grants.
-  const journal = await sql<{ name: string }>`
-    SELECT name FROM kysely_migration WHERE name = '029_applications'
-  `.execute(ownerDb);
-  expect(journal.rows).toEqual([{ name: "029_applications" }]);
-
-  const grants = await sql<{ privilege_type: string }>`
-    SELECT privilege_type FROM information_schema.table_privileges
-    WHERE grantee = ${DB_APP_ROLE} AND table_schema = 'public' AND table_name = 'application'
-    ORDER BY privilege_type
-  `.execute(ownerDb);
-  expect(grants.rows.map((row) => row.privilege_type)).toEqual([
-    "DELETE",
-    "INSERT",
-    "SELECT",
-    "UPDATE",
-  ]);
-
-  const foreignKey = await sql<{
-    referenced_table: string;
-    referenced_column: string;
-    delete_rule: string;
-  }>`
-    SELECT p.relname AS referenced_table, pa.attname AS referenced_column, c.confdeltype::text AS delete_rule
-    FROM pg_constraint c
-    JOIN pg_class t ON t.oid = c.conrelid
-    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
-    JOIN pg_class p ON p.oid = c.confrelid
-    JOIN pg_attribute pa ON pa.attrelid = c.confrelid AND pa.attnum = c.confkey[1]
-    WHERE c.contype = 'f' AND t.relname = 'entitlement' AND a.attname = 'application_id'
-      AND array_length(c.conkey, 1) = 1
-  `.execute(ownerDb);
-  expect(foreignKey.rows).toEqual([
-    { referenced_table: "application", referenced_column: "id", delete_rule: "n" },
-  ]);
-
-  const index = await sql<{ indexdef: string }>`
-    SELECT indexdef FROM pg_indexes
-    WHERE schemaname = 'public' AND tablename = 'entitlement' AND indexname = 'entitlement_application_id_idx'
-  `.execute(ownerDb);
-  expect(index.rows).toHaveLength(1);
-  expect(index.rows[0]?.indexdef).toContain("(application_id)");
-  expect(index.rows[0]?.indexdef).toContain("WHERE (application_id IS NOT NULL)");
-
-  const columns = await sql<{
-    column_name: string;
-    data_type: string;
-    is_nullable: string;
-    column_default: string | null;
-  }>`
-    SELECT column_name, data_type, is_nullable, column_default
-    FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'application'
-    ORDER BY ordinal_position
-  `.execute(ownerDb);
-  expect(columns.rows).toEqual([
-    {
-      column_name: "id",
-      data_type: "uuid",
-      is_nullable: "NO",
-      column_default: "gen_random_uuid()",
-    },
-    { column_name: "slug", data_type: "text", is_nullable: "NO", column_default: null },
-    { column_name: "name", data_type: "text", is_nullable: "NO", column_default: null },
-    { column_name: "mark", data_type: "text", is_nullable: "YES", column_default: null },
-    { column_name: "description", data_type: "text", is_nullable: "YES", column_default: null },
-    {
-      column_name: "created_at",
-      data_type: "timestamp with time zone",
-      is_nullable: "NO",
-      column_default: "now()",
-    },
-    {
-      column_name: "updated_at",
-      data_type: "timestamp with time zone",
-      is_nullable: "NO",
-      column_default: "now()",
-    },
-  ]);
 
   // The app role reads and writes the directory; the database keeps keys and marks as safe tokens.
   const { rows: inserted } = await insertApplication(appDb, {

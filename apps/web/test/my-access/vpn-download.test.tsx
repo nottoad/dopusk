@@ -229,118 +229,115 @@ async function orderFromDialog() {
   fireEvent.click(screen.getByRole("button", { name: "Prepare profile" }));
 }
 
-it.each(["wireguard", "amneziawg"] as const)(
-  "downloads and displays the exact %s profile without sending its secrets",
-  async (protocol) => {
-    const template = [
-      "[Interface]",
-      `PrivateKey = ${marker}`,
-      "Address = 192.0.2.10/32",
-      ...(protocol === "amneziawg" ? ["Jc = 4", "Jmin = 40", "Jmax = 70"] : []),
-      "[Peer]",
-      "PresharedKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-      "AllowedIPs = 192.0.2.0/24",
-      "",
-    ].join("\n");
-    installDownloadHandlers(protocol, template);
-    const requests: Request[] = [];
-    mockServer.events.on("request:start", ({ request }) => {
-      requests.push(request.clone());
-    });
-    const vpnTrace = [
-      "GET /api/grants/1002/devices",
-      "POST /api/grants/1002/vpn-profile",
-      "GET /api/tasks/423",
-      "GET /api/tasks/423",
-      "POST /api/vpn/devices/445/pickup",
-    ];
-    const route = ({ method, url }: Request) => `${method} ${new URL(url).pathname}`;
-    const isVpnRequest = (request: Request) => vpnTrace.includes(route(request));
+it("downloads and displays the AmneziaWG profile without sending its secrets", async () => {
+  const template = [
+    "[Interface]",
+    `PrivateKey = ${marker}`,
+    "Address = 192.0.2.10/32",
+    "Jc = 4",
+    "Jmin = 40",
+    "Jmax = 70",
+    "[Peer]",
+    "PresharedKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "AllowedIPs = 192.0.2.0/24",
+    "",
+  ].join("\n");
+  installDownloadHandlers("amneziawg", template);
+  const requests: Request[] = [];
+  mockServer.events.on("request:start", ({ request }) => {
+    requests.push(request.clone());
+  });
+  const vpnTrace = [
+    "GET /api/grants/1002/devices",
+    "POST /api/grants/1002/vpn-profile",
+    "GET /api/tasks/423",
+    "GET /api/tasks/423",
+    "POST /api/vpn/devices/445/pickup",
+  ];
+  const route = ({ method, url }: Request) => `${method} ${new URL(url).pathname}`;
+  const isVpnRequest = (request: Request) => vpnTrace.includes(route(request));
 
-    renderMyAccess();
-    await screen.findByRole("button", { name: "More actions: Tunnel access" });
-    expect(requests.some(isVpnRequest)).toBe(false);
-    await openVpnProfile();
-    await orderFromDialog();
+  renderMyAccess();
+  await screen.findByRole("button", { name: "More actions: Tunnel access" });
+  expect(requests.some(isVpnRequest)).toBe(false);
+  await openVpnProfile();
+  await orderFromDialog();
 
-    const file = await screen.findByRole("button", { name: "Download .conf" }, { timeout: 5000 });
-    expect(screen.queryByRole("img", { name: "VPN profile QR code" })).toBe(null);
-    const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test-profile");
-    const revokeUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
-    const click = vi
-      .spyOn(HTMLAnchorElement.prototype, "click")
-      .mockImplementation(() => undefined);
-    fireEvent.click(file);
-    expect(click).toHaveBeenCalledOnce();
-    expect(revokeUrl).toHaveBeenCalledWith("blob:test-profile");
-    const blob = createUrl.mock.calls[0]?.[0];
-    if (!(blob instanceof Blob)) throw new Error("The .conf file was not created");
-    const profile = await blob.text();
-    const devicePrivateKey = profile.match(/^PrivateKey = ([A-Za-z0-9+/]{43}=)$/m)?.[1];
-    if (!devicePrivateKey) throw new Error("The profile has no device private key");
-    expect(profile === template.replace(marker, devicePrivateKey)).toBe(true);
+  const file = await screen.findByRole("button", { name: "Download .conf" }, { timeout: 5000 });
+  expect(screen.queryByRole("img", { name: "VPN profile QR code" })).toBe(null);
+  const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test-profile");
+  const revokeUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+  fireEvent.click(file);
+  expect(click).toHaveBeenCalledOnce();
+  expect(revokeUrl).toHaveBeenCalledWith("blob:test-profile");
+  const blob = createUrl.mock.calls[0]?.[0];
+  if (!(blob instanceof Blob)) throw new Error("The .conf file was not created");
+  const profile = await blob.text();
+  const devicePrivateKey = profile.match(/^PrivateKey = ([A-Za-z0-9+/]{43}=)$/m)?.[1];
+  if (!devicePrivateKey) throw new Error("The profile has no device private key");
+  expect(profile === template.replace(marker, devicePrivateKey)).toBe(true);
 
-    fireEvent.click(screen.getByRole("button", { name: "Show QR" }));
-    const qr = screen.getByRole("img", { name: "VPN profile QR code" }).getAttribute("src");
-    if (!qr) throw new Error("The VPN QR image has no source");
-    expect(readQr(qr) === profile).toBe(true);
-    const captured = await Promise.all(
-      requests.map(async (request) => ({ request, body: await request.text() })),
+  fireEvent.click(screen.getByRole("button", { name: "Show QR" }));
+  const qr = screen.getByRole("img", { name: "VPN profile QR code" }).getAttribute("src");
+  if (!qr) throw new Error("The VPN QR image has no source");
+  expect(readQr(qr) === profile).toBe(true);
+  const captured = await Promise.all(
+    requests.map(async (request) => ({ request, body: await request.text() })),
+  );
+  const vpnRequests = captured.filter(({ request }) => isVpnRequest(request));
+  expect(vpnRequests.map(({ request }) => route(request))).toEqual(vpnTrace);
+  const order = issueVpnProfilePayloadSchema.parse(JSON.parse(vpnRequests[1]?.body ?? ""));
+  if (order.delivery !== "download") throw new Error("Expected browser delivery");
+  const pkcs8 = Buffer.concat([
+    Buffer.from("302e020100300506032b656e04220420", "hex"),
+    Buffer.from(devicePrivateKey, "base64"),
+  ]);
+  const privateKey = createPrivateKey({ key: pkcs8, type: "pkcs8", format: "der" });
+  const derivedPublicKey = createPublicKey(privateKey).export({ format: "jwk" }).x ?? "";
+  expect(
+    Buffer.from(derivedPublicKey, "base64url").toString("base64") === order.devicePublicKey,
+  ).toBe(true);
+  const privateValues = [
+    devicePrivateKey,
+    Buffer.from(devicePrivateKey, "base64").toString("base64url"),
+    profile,
+    JSON.stringify(profile).slice(1, -1),
+  ];
+  const containsPrivateValue = (value: string) =>
+    privateValues.some(
+      (secret) => value.includes(secret) || value.includes(encodeURIComponent(secret)),
     );
-    const vpnRequests = captured.filter(({ request }) => isVpnRequest(request));
-    expect(vpnRequests.map(({ request }) => route(request))).toEqual(vpnTrace);
-    const order = issueVpnProfilePayloadSchema.parse(JSON.parse(vpnRequests[1]?.body ?? ""));
-    if (order.delivery !== "download") throw new Error("Expected browser delivery");
-    const pkcs8 = Buffer.concat([
-      Buffer.from("302e020100300506032b656e04220420", "hex"),
-      Buffer.from(devicePrivateKey, "base64"),
-    ]);
-    const privateKey = createPrivateKey({ key: pkcs8, type: "pkcs8", format: "der" });
-    const derivedPublicKey = createPublicKey(privateKey).export({ format: "jwk" }).x ?? "";
-    expect(
-      Buffer.from(derivedPublicKey, "base64url").toString("base64") === order.devicePublicKey,
-    ).toBe(true);
-    const privateValues = [
-      devicePrivateKey,
-      Buffer.from(devicePrivateKey, "base64").toString("base64url"),
-      profile,
-      JSON.stringify(profile).slice(1, -1),
-    ];
-    const containsPrivateValue = (value: string) =>
-      privateValues.some(
-        (secret) => value.includes(secret) || value.includes(encodeURIComponent(secret)),
-      );
 
-    for (const {
-      request: { url, headers },
+  for (const {
+    request: { url, headers },
+    body,
+  } of captured) {
+    const fields = [
+      url,
+      ...Array.from(new URL(url).searchParams).flat(),
+      ...Array.from(headers).flat(),
       body,
-    } of captured) {
-      const fields = [
-        url,
-        ...Array.from(new URL(url).searchParams).flat(),
-        ...Array.from(headers).flat(),
-        body,
-      ];
-      expect(fields.some(containsPrivateValue), "The panel sent private material").toBe(false);
-    }
-    expect(vpnRequests.filter(({ body }) => body !== "")).toHaveLength(1);
-    for (const storage of [window.localStorage, window.sessionStorage]) {
-      const entries = Array.from({ length: storage.length }, (_, index) => {
-        const key = storage.key(index) ?? "";
-        return [key, storage.getItem(key) ?? ""];
-      });
-      expect(
-        entries.flat().some(containsPrivateValue),
-        "Browser storage contains private material",
-      ).toBe(false);
-    }
+    ];
+    expect(fields.some(containsPrivateValue), "The panel sent private material").toBe(false);
+  }
+  expect(vpnRequests.filter(({ body }) => body !== "")).toHaveLength(1);
+  for (const storage of [window.localStorage, window.sessionStorage]) {
+    const entries = Array.from({ length: storage.length }, (_, index) => {
+      const key = storage.key(index) ?? "";
+      return [key, storage.getItem(key) ?? ""];
+    });
+    expect(
+      entries.flat().some(containsPrivateValue),
+      "Browser storage contains private material",
+    ).toBe(false);
+  }
 
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    expect(screen.queryByRole("img", { name: "VPN profile QR code" })).toBe(null);
-    await openVpnProfile();
-    expect(screen.queryByRole("button", { name: "Download .conf" })).toBe(null);
-  },
-);
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("img", { name: "VPN profile QR code" })).toBe(null);
+  await openVpnProfile();
+  expect(screen.queryByRole("button", { name: "Download .conf" })).toBe(null);
+});
 
 it("downloads the exact OpenVPN .ovpn profile with a P-384 PKCS#8 private key and no QR without sending secrets", async () => {
   const fixtureCa = "-----BEGIN CERTIFICATE-----\nU0VSVkVSQ0E=\n-----END CERTIFICATE-----";

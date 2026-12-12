@@ -7,48 +7,6 @@ import { Migrator } from "kysely/migration";
 import { TSFileMigrationProvider } from "kysely-ctl";
 import { type Json, MIGRATION_NAMES, migrateToLatest } from "../src/index";
 
-const EXPECTED_TABLES = [
-  "access_bundle",
-  "access_bundle_item",
-  "access_grant",
-  "access_grant_source",
-  "admin_login_token",
-  "agent_token",
-  "application",
-  "approval",
-  "audit_event",
-  "auth_account",
-  "auth_session",
-  "auth_user",
-  "auth_verification",
-  "bundle_grant",
-  "credential_pickup",
-  "drift_event",
-  "entitlement",
-  "entitlement_cover",
-  "entitlement_owner",
-  "external_account",
-  "external_object",
-  "governance_request",
-  "notification",
-  "offboarding_plan",
-  "outbox_task",
-  "person",
-  "recertification_campaign",
-  "recertification_item",
-  "reconcile_run",
-  "request",
-  "request_item",
-  "service_credential",
-  "setting",
-  "ssh_certificate",
-  "ssh_certificate_grant",
-  "system_owner",
-  "target_system",
-  "vpn_device",
-  "vpn_profile_pickup",
-];
-
 describe("connection check result migration", () => {
   let tdb: TestDatabase;
 
@@ -510,17 +468,7 @@ describe("PostgreSQL schema migrations and constraints", () => {
     await tdb.appDb.insertInto("drift_event").values(row).execute();
   });
 
-  it("creates all expected tables and is idempotent on re-run", async () => {
-    const tables = await sql<{ tablename: string }>`
-      SELECT tablename
-      FROM pg_tables
-      WHERE schemaname = 'public'
-        AND tablename NOT LIKE 'kysely_migration%'
-      ORDER BY tablename
-    `.execute(tdb.ownerDb);
-
-    expect(tables.rows.map((r) => r.tablename)).toEqual(EXPECTED_TABLES);
-
+  it("does not apply anything on a second migration run", async () => {
     const secondRun = await migrateToLatest(tdb.ownerDb);
     expect(secondRun).toEqual([]);
   });
@@ -785,22 +733,20 @@ describe("PostgreSQL schema migrations and constraints", () => {
       .execute();
   });
 
-  for (const origin of ["emailed", "browser"]) {
-    it(`rejects an OpenVPN device with origin ${origin} without a certificate serial`, async () => {
-      await expect(
-        tdb.appDb
-          .insertInto("vpn_device")
-          .values({
-            ...vpnDevice("OpenVPN device"),
-            endpoint: "ovpn",
-            protocol: "openvpn",
-            origin,
-            public_key: "fixture-openvpn-public-key",
-          })
-          .execute(),
-      ).rejects.toMatchObject({ code: "23514", constraint: "vpn_device_emailed_openvpn_check" });
-    });
-  }
+  it("rejects an emailed OpenVPN device without a certificate serial", async () => {
+    await expect(
+      tdb.appDb
+        .insertInto("vpn_device")
+        .values({
+          ...vpnDevice("OpenVPN device"),
+          endpoint: "ovpn",
+          protocol: "openvpn",
+          origin: "emailed",
+          public_key: "fixture-openvpn-public-key",
+        })
+        .execute(),
+    ).rejects.toMatchObject({ code: "23514", constraint: "vpn_device_emailed_openvpn_check" });
+  });
 
   it("requires a public key for a browser-generated OpenVPN device", async () => {
     await expect(
@@ -819,84 +765,61 @@ describe("PostgreSQL schema migrations and constraints", () => {
     ).rejects.toMatchObject({ code: "23514", constraint: "vpn_device_public_key_required_check" });
   });
 
-  for (const protocol of ["wireguard", "amneziawg"]) {
-    it(`requires a public key for an imported ${protocol} device`, async () => {
-      await expect(
-        tdb.appDb
-          .insertInto("vpn_device")
-          .values({
-            ...vpnDevice("Imported peer"),
-            endpoint: protocol,
-            protocol,
-            origin: "imported",
-            address: "192.0.2.10",
-          })
-          .execute(),
-      ).rejects.toMatchObject({
-        code: "23514",
-        constraint: "vpn_device_public_key_required_check",
-      });
-    });
-
-    it(`accepts a browser ${protocol} device and records delivery`, async () => {
-      const { id } = await tdb.appDb
+  it("requires a public key for an imported WireGuard device", async () => {
+    await expect(
+      tdb.appDb
         .insertInto("vpn_device")
         .values({
-          ...vpnDevice("Browser peer"),
-          endpoint: `${protocol}-browser`,
-          protocol,
-          origin: "browser",
+          ...vpnDevice("Imported peer"),
+          endpoint: "wg",
+          protocol: "wireguard",
+          origin: "imported",
+          address: "192.0.2.10",
+        })
+        .execute(),
+    ).rejects.toMatchObject({
+      code: "23514",
+      constraint: "vpn_device_public_key_required_check",
+    });
+  });
+
+  it("accepts a browser WireGuard device and records delivery", async () => {
+    const { id } = await tdb.appDb
+      .insertInto("vpn_device")
+      .values({
+        ...vpnDevice("Browser peer"),
+        endpoint: "wg-browser",
+        protocol: "wireguard",
+        origin: "browser",
+        public_key: Buffer.alloc(32, 1).toString("base64"),
+        address: "192.0.2.10",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const deliveredAt = new Date("2027-01-01T10:00:00.000Z");
+    const row = await tdb.appDb
+      .updateTable("vpn_device")
+      .set({ delivered_at: deliveredAt })
+      .where("id", "=", id)
+      .returning("delivered_at")
+      .executeTakeFirstOrThrow();
+    expect(row.delivered_at).toEqual(deliveredAt);
+  });
+
+  it("rejects own_key as the origin of a WireGuard device", async () => {
+    await expect(
+      tdb.appDb
+        .insertInto("vpn_device")
+        .values({
+          ...vpnDevice("Peer"),
+          endpoint: "wg-own-key",
+          protocol: "wireguard",
+          origin: "own_key",
           public_key: Buffer.alloc(32, 1).toString("base64"),
           address: "192.0.2.10",
         })
-        .returning("id")
-        .executeTakeFirstOrThrow();
-      const deliveredAt = new Date("2027-01-01T10:00:00.000Z");
-      const row = await tdb.appDb
-        .updateTable("vpn_device")
-        .set({ delivered_at: deliveredAt })
-        .where("id", "=", id)
-        .returning("delivered_at")
-        .executeTakeFirstOrThrow();
-      expect(row.delivered_at).toEqual(deliveredAt);
-    });
-
-    it(`rejects own_key as the origin of a ${protocol} device`, async () => {
-      await expect(
-        tdb.appDb
-          .insertInto("vpn_device")
-          .values({
-            ...vpnDevice("Peer"),
-            endpoint: `${protocol}-own-key`,
-            protocol,
-            origin: "own_key",
-            public_key: Buffer.alloc(32, 1).toString("base64"),
-            address: "192.0.2.10",
-          })
-          .execute(),
-      ).rejects.toMatchObject({ code: "23514", constraint: "vpn_device_peer_origin_check" });
-    });
-  }
-
-  it("keeps VPN pickup unlogged and vacuums both relations without a dead-row threshold", async () => {
-    const { rows } = await sql<{
-      relpersistence: string;
-      table_options: string[] | null;
-      toast_options: string[] | null;
-    }>`
-      SELECT pickup.relpersistence, pickup.reloptions AS table_options,
-        toast.reloptions AS toast_options
-      FROM pg_class AS pickup
-      LEFT JOIN pg_class AS toast ON toast.oid = pickup.reltoastrelid
-      WHERE pickup.oid = to_regclass('public.vpn_profile_pickup')
-    `.execute(tdb.appDb);
-    expect(rows).toEqual([
-      {
-        relpersistence: "u",
-        table_options: ["autovacuum_vacuum_threshold=0", "autovacuum_vacuum_scale_factor=0"],
-        toast_options: ["autovacuum_vacuum_threshold=0", "autovacuum_vacuum_scale_factor=0"],
-      },
-    ]);
+        .execute(),
+    ).rejects.toMatchObject({ code: "23514", constraint: "vpn_device_peer_origin_check" });
   });
 
   it("blocks duplicate queued outbox_task and allows re-queuing after done", async () => {

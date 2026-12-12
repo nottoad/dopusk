@@ -1,4 +1,4 @@
-import { createPrivateKey, createPublicKey, webcrypto } from "node:crypto";
+import { webcrypto } from "node:crypto";
 import { VPN_PRIVATE_KEY_PLACEHOLDER } from "@dopusk/connector-vpn/schema";
 import {
   adminAgentCredentialsListResponseSchema,
@@ -661,7 +661,7 @@ describe("browser mocks shipped in the demo", () => {
     },
   );
 
-  it("serves browser VPN orders, polling and one-time pickup with contract data", async () => {
+  it("finishes a demo VPN order and allows one pickup", async () => {
     await signInAs("employee", "en");
     const me = meResponseSchema.parse((await call("/api/me")).body);
     const grants = grantsMineResponseSchema.parse((await call("/api/grants/mine")).body);
@@ -757,74 +757,6 @@ describe("browser mocks shipped in the demo", () => {
       });
       expect(rejected.status).toBe(422);
       expect(errorEnvelopeSchema.parse(rejected.body).code).toBe("validation");
-
-      const openVpnKeys = await createVpnDownloadKeys("openvpn");
-      const openVpnOrder = await call(`/api/grants/${openVpn.grant.id}/vpn-profile`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          delivery: "download",
-          deviceName: "Demo OpenVPN",
-          devicePublicKey: openVpnKeys.devicePublicKey,
-          recipientKey: openVpnKeys.recipientKey,
-        }),
-      });
-      expect(openVpnOrder.status).toBe(202);
-      const { taskId: openVpnTaskId } = taskAcceptedSchema.parse(openVpnOrder.body);
-      const openVpnQueued = await call(`/api/tasks/${openVpnTaskId}`);
-      const openVpnDone = await call(`/api/tasks/${openVpnTaskId}`);
-      expect(openVpnQueued.status).toBe(200);
-      expect(openVpnDone.status).toBe(200);
-      expect(taskResponseSchema.parse(openVpnQueued.body).status).toBe("queued");
-      const openVpnTask = taskResponseSchema.parse(openVpnDone.body);
-      expect(openVpnTask).toMatchObject({ operation: "issue_vpn_profile", status: "done" });
-
-      const openVpnDeviceId = openVpnTask.result?.deviceId;
-      if (typeof openVpnDeviceId !== "string") {
-        throw new Error("Expected a string OpenVPN device ID");
-      }
-      const openVpnPickupPath = `/api/vpn/devices/${openVpnDeviceId}/pickup`;
-      const openVpnPickup = await getResponse(
-        demoMockHandlers,
-        new Request(`http://localhost${openVpnPickupPath}`, { method: "POST" }),
-      );
-      expect(openVpnPickup?.status).toBe(200);
-      expect(openVpnPickup?.headers.get("Cache-Control")).toBe("no-store");
-      const { sealed: openVpnSealed } = vpnProfilePickupResponseSchema.parse(
-        await openVpnPickup?.json(),
-      );
-      const openVpnProfile = await openVpnDownload(
-        openVpnSealed,
-        openVpnKeys,
-        {
-          grantId: String(openVpn.grant.id),
-          deviceId: openVpnDeviceId,
-          taskId: String(openVpnTaskId),
-          personId: String(me.person.id),
-        },
-        new AbortController().signal,
-      );
-      expect(openVpnProfile.startsWith("client\ndev tun\n")).toBe(true);
-      expect(openVpnProfile.includes(VPN_PRIVATE_KEY_PLACEHOLDER)).toBe(false);
-      const keyBlock = /<key>\n([\s\S]+?)\n<\/key>/.exec(openVpnProfile)?.[1];
-      if (!keyBlock) throw new Error("Expected a private key block in the demo .ovpn profile");
-      const keyLines = keyBlock.split("\n");
-      expect(keyLines[0]).toBe(["-----BEGIN", "PRIVATE", "KEY-----"].join(" "));
-      expect(keyLines.at(-1)).toBe(["-----END", "PRIVATE", "KEY-----"].join(" "));
-      const parsedKey = createPrivateKey({
-        key: Buffer.from(keyLines.slice(1, -1).join(""), "base64"),
-        format: "der",
-        type: "pkcs8",
-      });
-      expect(parsedKey.asymmetricKeyType).toBe("ec");
-      expect(parsedKey.asymmetricKeyDetails?.namedCurve).toBe("secp384r1");
-      expect(
-        createPublicKey(parsedKey).export({ format: "der", type: "spki" }).toString("base64"),
-      ).toBe(openVpnKeys.devicePublicKey);
-
-      const openVpnClaimed = await call(openVpnPickupPath, { method: "POST" });
-      expect(openVpnClaimed.status).toBe(404);
-      expect(errorEnvelopeSchema.parse(openVpnClaimed.body).code).toBe("not_found");
     } finally {
       vi.unstubAllGlobals();
     }

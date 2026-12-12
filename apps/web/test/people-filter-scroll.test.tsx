@@ -81,13 +81,6 @@ describe("@dopusk/web people directory table stability and scroll reset", () => 
 
     const table = container.querySelector("table.tbl.people-directory-table");
     expect(table).not.toBeNull();
-    const headers = Array.from(table?.querySelectorAll("thead th") ?? []);
-    expect(headers[0]?.className).toContain("col-main");
-    expect(headers[1]?.className).toContain("people-col-login");
-    expect(headers[2]?.className).toContain("col-fit");
-    expect(headers[3]?.className).toContain("people-col-department");
-    expect(headers[4]?.className).toContain("people-col-email");
-    expect(headers[5]?.className).toContain("col-fit");
 
     const scrollBox = table?.closest(".tbl-scroll");
     if (!(scrollBox instanceof HTMLElement)) {

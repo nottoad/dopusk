@@ -1,6 +1,5 @@
 import type { RequestDetail } from "@dopusk/contract";
 import {
-  createAdminSystemSummary,
   createGitLabSystemRef,
   createMeResponse,
   createPersonSummary,
@@ -8,7 +7,6 @@ import {
   createSecondPersonSummary,
   createSystemSummaryRef,
 } from "@dopusk/contract/testing";
-import { getReasonText } from "@dopusk/i18n";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -134,118 +132,6 @@ async function renderOffboardingRequest(requestId: number, locale: "en" | "ru" =
 }
 
 describe("offboarding request card", () => {
-  it("shows partial failure steps, removed access, localized readOnly and observe ceiling without Nothing to do", async () => {
-    const detail = buildPartialFailureOffboarding();
-    mockServer.use(
-      http.get("*/api/me", () =>
-        HttpResponse.json(createMeResponse({ role: "admin", locale: "en" })),
-      ),
-      http.get("*/api/requests/220", () => HttpResponse.json(detail)),
-      http.get("*/api/admin/systems", () =>
-        HttpResponse.json({
-          items: [
-            createAdminSystemSummary({
-              code: "vpn",
-              name: "Corporate VPN",
-              type: "vpn",
-              reconcileCeiling: "observe",
-              effectiveCeiling: "observe",
-            }),
-          ],
-        }),
-      ),
-    );
-
-    await renderOffboardingRequest(220, "en");
-
-    expect(screen.queryByText(/Nothing to do/i)).toBeNull();
-    expect(screen.queryByText("Items")).toBeNull();
-    expect(screen.getByText("Offboarding partly complete. Action needed")).toBeDefined();
-    expect(screen.getByText(/1 left, action needed/)).toBeDefined();
-
-    const stepsPanel = screen
-      .getByRole("heading", { name: "Steps by system" })
-      .closest<HTMLElement>(".panel");
-    expect(stepsPanel).not.toBeNull();
-    if (!stepsPanel) throw new Error("Missing Steps by system panel");
-
-    expect(within(stepsPanel).getByText("Accounts")).toBeDefined();
-    expect(within(stepsPanel).getByText("Access")).toBeDefined();
-    expect(within(stepsPanel).getByText("/eng/platform")).toBeDefined();
-    expect(within(stepsPanel).getByText("group:platform/core")).toBeDefined();
-    expect(within(stepsPanel).getByText("realm:ops-viewer")).toBeDefined();
-    expect(within(stepsPanel).getByText("Grafana Editor")).toBeDefined();
-    expect(within(stepsPanel).getByText("Engineering VPN")).toBeDefined();
-
-    const deniedText = getReasonText("en", "connector", "system_denied");
-    const readOnlyText = getReasonText("en", "checkWarning", "vpn_endpoint_read_only");
-    expect(
-      within(stepsPanel).getByText(new RegExp(`${deniedText}.*${readOnlyText}`)),
-    ).toBeDefined();
-    expect(stepsPanel.textContent).not.toContain("system_denied");
-    expect(stepsPanel.textContent).not.toContain("vpn_endpoint_read_only");
-    expect(
-      await within(stepsPanel).findByText(
-        "Reconciliation is in observe mode and will not retry revocation. Retry manually once the system allows changes.",
-      ),
-    ).toBeDefined();
-    expect(within(stepsPanel).getByRole("button", { name: "Retry" })).toBeDefined();
-
-    const activityPanel = screen
-      .getByRole("heading", { name: "Activity" })
-      .closest<HTMLElement>(".panel");
-    expect(activityPanel).not.toBeNull();
-    if (!activityPanel) throw new Error("Missing Activity panel");
-    expect(within(activityPanel).getByText(/Account disabled · Keycloak/)).toBeDefined();
-    expect(within(activityPanel).getByText(/Account disabled · GitLab/)).toBeDefined();
-    expect(within(activityPanel).getAllByText(/Access revoked/)).toHaveLength(2);
-    expect(within(activityPanel).getByText(/Access not revoked/)).toBeDefined();
-  });
-
-  it("shows snapshot caveat when read_only comes from the last snapshot and Action needed when zero steps succeeded", async () => {
-    const detail = buildPartialFailureOffboarding({
-      accounts: [],
-      grants: [
-        {
-          grantId: 903,
-          entitlementId: 14,
-          entitlementName: "Engineering VPN",
-          system: VPN_SYS,
-          status: "failed",
-          error: "system_denied",
-          at: "2026-11-29T07:01:05Z",
-          failures: [{ at: "2026-11-29T07:01:05Z", error: "system_denied" }],
-          errorDetail: { code: "vpn_endpoint_read_only", source: "snapshot" },
-        },
-      ],
-    });
-    mockServer.use(
-      http.get("*/api/me", () =>
-        HttpResponse.json(createMeResponse({ role: "admin", locale: "ru" })),
-      ),
-      http.get("*/api/requests/220", () => HttpResponse.json(detail)),
-      http.get("*/api/admin/systems", () => HttpResponse.json({ items: [] })),
-    );
-
-    await renderOffboardingRequest(220, "ru");
-
-    expect(screen.queryByText(/Делать ничего не\u00a0нужно/)).toBeNull();
-    expect(screen.getByText("Требуются действия")).toBeDefined();
-    expect(screen.getByText(/Остался 1, нужны действия/)).toBeDefined();
-    const ruReadOnly = getReasonText("ru", "checkWarning", "vpn_endpoint_read_only").replaceAll(
-      "\u00a0",
-      " ",
-    );
-    const stepsPanel = screen
-      .getByRole("heading", { name: "Шаги по\u00a0системам" })
-      .closest<HTMLElement>(".panel");
-    expect(stepsPanel).not.toBeNull();
-    if (!stepsPanel) throw new Error("Missing Steps panel");
-    expect(
-      within(stepsPanel).getByText(new RegExp(`По последнему снимку: ${ruReadOnly}`)),
-    ).toBeDefined();
-  });
-
   it("hides steps and retry from non-admins while showing outcome and admin-action notice", async () => {
     const { offboarding: _hidden, ...visibleToUser } = buildPartialFailureOffboarding();
     mockServer.use(

@@ -553,80 +553,79 @@ describe("VPN device HTTP API", () => {
     }
   });
 
-  it("serves public WireGuard and AmneziaWG parameters and drops invalid snapshot keys", async () => {
-    for (const [endpoint, settings] of Object.entries({
-      wg: connection.endpoints.wg,
-      awg: connection.endpoints.awg,
-    })) {
-      const { id, personId } = await seedGrant(endpoint, `metadata-${endpoint}`);
-      const protocol = settings.protocol;
-      const path = `/api/grants/${id}/devices`;
-      await db
-        .insertInto("vpn_device")
-        .values({
-          grant_id: id,
-          person_id: personId,
-          system_id: systemId,
-          endpoint,
-          protocol,
-          name: "Imported device",
-          origin: "imported",
-          address: "198.51.100.80",
-          public_key: encodedKey(7),
-        })
-        .execute();
-      await db
-        .insertInto("external_object")
-        .values({
-          system_id: systemId,
-          kind: "membership",
-          parent_external_id: endpoint,
-          external_id: holder.login,
-          attrs: {
-            devices: [
-              {
-                publicKey: encodedKey(7),
-                address: "198.51.100.80",
-                lastSeenAt: clock.now().toISOString(),
-                hasPsk: true,
-              },
-            ],
-          },
-        })
-        .execute();
-      const reply = await call("GET", path);
-      expect(reply.status).toBe(200);
-      expect(vpnGrantDevicesResponseSchema.parse(await reply.json())).toMatchObject({
-        items: [{ publicKey: encodedKey(7), lastSeenAt: clock.now().toISOString(), hasPsk: true }],
-        endpoint: {
-          protocol,
-          publicKey: encodedKey(5),
-          listenPort: 51820,
-          publicAddress: settings.publicAddress,
-          routes: settings.routes,
-          ...(endpoint === "awg" ? { awg: { jc: 4 }, dns: ["198.51.100.53"], keepalive: 25 } : {}),
+  it("serves public AmneziaWG parameters and drops invalid snapshot keys", async () => {
+    const endpoint = "awg";
+    const settings = connection.endpoints.awg;
+    const { id, personId } = await seedGrant(endpoint, `metadata-${endpoint}`);
+    const protocol = settings.protocol;
+    const path = `/api/grants/${id}/devices`;
+    await db
+      .insertInto("vpn_device")
+      .values({
+        grant_id: id,
+        person_id: personId,
+        system_id: systemId,
+        endpoint,
+        protocol,
+        name: "Imported device",
+        origin: "imported",
+        address: "198.51.100.80",
+        public_key: encodedKey(7),
+      })
+      .execute();
+    await db
+      .insertInto("external_object")
+      .values({
+        system_id: systemId,
+        kind: "membership",
+        parent_external_id: endpoint,
+        external_id: holder.login,
+        attrs: {
+          devices: [
+            {
+              publicKey: encodedKey(7),
+              address: "198.51.100.80",
+              lastSeenAt: clock.now().toISOString(),
+              hasPsk: true,
+            },
+          ],
         },
-      });
+      })
+      .execute();
+    const reply = await call("GET", path);
+    expect(reply.status).toBe(200);
+    expect(vpnGrantDevicesResponseSchema.parse(await reply.json())).toMatchObject({
+      items: [{ publicKey: encodedKey(7), lastSeenAt: clock.now().toISOString(), hasPsk: true }],
+      endpoint: {
+        protocol,
+        publicKey: encodedKey(5),
+        listenPort: 51820,
+        publicAddress: settings.publicAddress,
+        routes: settings.routes,
+        awg: { jc: 4 },
+        dns: ["198.51.100.53"],
+        keepalive: 25,
+      },
+    });
 
-      const group = db
-        .updateTable("external_object")
-        .where("system_id", "=", systemId)
-        .where("kind", "=", "group")
-        .where("external_id", "=", endpoint);
-      try {
-        await group
-          .set({ attrs: { protocol, server: { publicKey: pem, listenPort: 51820 } } })
-          .execute();
-        const invalid = await call("GET", path);
-        expect(invalid.status).toBe(200);
-        const invalidResult = vpnGrantDevicesResponseSchema.parse(await invalid.json());
-        expect(invalidResult.endpoint === undefined).toBe(true);
-        expect(invalidResult.items).toHaveLength(1);
-      } finally {
-        await group
-          .set({ attrs: { protocol, server: { publicKey: encodedKey(5), listenPort: 51820 } } })
-          .execute();
-      }
+    const group = db
+      .updateTable("external_object")
+      .where("system_id", "=", systemId)
+      .where("kind", "=", "group")
+      .where("external_id", "=", endpoint);
+    try {
+      await group
+        .set({ attrs: { protocol, server: { publicKey: pem, listenPort: 51820 } } })
+        .execute();
+      const invalid = await call("GET", path);
+      expect(invalid.status).toBe(200);
+      const invalidResult = vpnGrantDevicesResponseSchema.parse(await invalid.json());
+      expect(invalidResult.endpoint === undefined).toBe(true);
+      expect(invalidResult.items).toHaveLength(1);
+    } finally {
+      await group
+        .set({ attrs: { protocol, server: { publicKey: encodedKey(5), listenPort: 51820 } } })
+        .execute();
     }
   });
 

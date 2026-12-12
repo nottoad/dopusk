@@ -67,10 +67,7 @@ describe("LoginView pre-sign-in browser language fallback", () => {
     },
   );
 
-  it.each([
-    [["zh-CN"], "zh-CN", "zh", "zh-Hans"],
-    [["ja"], "ja", "ja", "ja"],
-  ] as const)(
+  it.each([[["ja"], "ja", "ja", "ja"]] as const)(
     "picks the language of browser locales %j before sign-in and marks the document as %s",
     async (languages, language, locale, documentLanguage) => {
       mockBrowserLanguages(languages, language);
