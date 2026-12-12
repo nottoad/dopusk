@@ -5,6 +5,7 @@ import { applications } from "./ja/applications";
 import { approvals } from "./ja/approvals";
 import { audit } from "./ja/audit";
 import { auth } from "./ja/auth";
+import { bundles } from "./ja/bundles";
 import { cart } from "./ja/cart";
 import { catalog } from "./ja/catalog";
 import { catalogAdmin } from "./ja/catalogAdmin";
@@ -49,6 +50,7 @@ export const ja = {
   ...approvals,
   ...audit,
   ...auth,
+  ...bundles,
   ...cart,
   ...catalog,
   ...catalogAdmin,

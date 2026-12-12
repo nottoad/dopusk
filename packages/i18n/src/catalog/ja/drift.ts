@@ -213,4 +213,5 @@ export const drift = {
   "drift.footerNoteMiddle": "のページで取り上げてください。リコンサイルのモードは",
   "drift.footerCatalogAdminLink": "カタログ管理",
   "drift.footerNoteSuffix": "で設定します。",
+  "drift.missingHeldBy": "保持しているアクセスパッケージ：{bundles}",
 } as const;

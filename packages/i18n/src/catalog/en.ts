@@ -3,6 +3,7 @@ import { applications } from "./en/applications";
 import { approvals } from "./en/approvals";
 import { audit } from "./en/audit";
 import { auth } from "./en/auth";
+import { bundles } from "./en/bundles";
 import { cart } from "./en/cart";
 import { catalog } from "./en/catalog";
 import { catalogAdmin } from "./en/catalogAdmin";
@@ -47,6 +48,7 @@ export const en = {
   ...approvals,
   ...audit,
   ...auth,
+  ...bundles,
   ...cart,
   ...catalog,
   ...catalogAdmin,

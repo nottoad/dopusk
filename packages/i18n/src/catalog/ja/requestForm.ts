@@ -63,4 +63,6 @@ export const requestForm = {
   "requestForm.submitErrorNetwork": "申請を送信できませんでした。入力内容は保持されています。",
   "requestForm.submitItemErrorsNote":
     "サーバーが一部の項目を受け付けませんでした。ほかの項目、期間、申請理由は保持されています。",
+  "requestForm.bundleNoExpiry": "このアクセスパッケージは無期限です。",
+  "requestForm.bundleRecipientLabel": "対象者",
 } as const;
