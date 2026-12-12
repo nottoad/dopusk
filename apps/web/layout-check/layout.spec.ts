@@ -27,11 +27,11 @@ const routes = {
   "/people/import": "/people/import",
   "/people/import/$system": "/people/import/keycloak",
   "/recertification": "/recertification",
-  "/service-identities": "/service-identities",
   "/requests": "/requests",
   "/requests/$id": "/requests/214",
   "/requests/new": "/requests/new",
   "/requests/new/review": "/requests/new/review",
+  "/service-identities": "/service-identities",
   "/systems/$code": "/systems/keycloak",
 } satisfies Record<Exclude<FileRouteTypes["to"], "/__kit" | "/login">, string>;
 

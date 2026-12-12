@@ -1079,7 +1079,8 @@ export function PersonCardView({
   const isOwnPage = meQuery.data?.person.id === person.id;
   const isMerged = Boolean(person.mergedInto);
   const isServiceIdentity = person.kind === "service";
-  const isServiceIdentityOwner = isServiceIdentity && person.owner?.id === meQuery.data?.person.id;
+  const isServiceIdentityOwner =
+    isServiceIdentity && Boolean(person.owner?.id && person.owner.id === meQuery.data?.person.id);
   const canRetireServiceIdentity =
     isServiceIdentity &&
     person.status === "active" &&
