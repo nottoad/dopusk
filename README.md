@@ -46,7 +46,7 @@ dopusk is never in the sign-in path of your tools: if it is down, granted access
 ## Features
 
 - **Home** — open work tools from active grants with links in one launcher, pin frequent tiles in the browser and jump to waiting approvals or expiring access from **Now**.
-- **Access catalog & requests** — systems, owners, applications, tags, approval classes, coverage links and expiry rules in one place; add multiple items to a request, for yourself or someone else.
+- **Access catalog & requests** — systems, owners, applications, access packages, tags, approval classes, coverage links and expiry rules in one place; add multiple items or request a composite package in one step, for yourself or someone else.
 - **Approvals & auto-approval** — one or two steps with separation of duties and email or messenger notifications; optionally auto-approve step one when an owner requests their standard item for someone else.
 - **Expiry & revocation** — extension reminders, early give-up and grant level changes; expiry queues external revocation in effective `enforce` and closes the grant locally in `observe` or `off`, while onboarding and offboarding run in one flow.
 - **Drift reconciliation** — dopusk is the source of truth; scheduled checks detect extra and missing access, plus Keycloak group settings, recording drift in `observe` or fixing it in `enforce`.

@@ -151,7 +151,7 @@ export function CatalogBundlesSection({
                       : "";
                     return (
                       <Tag key={component.entitlement.id}>
-                        {`${component.entitlement.name}${levelSuffix}`}
+                        {`${component.entitlement.system.name} · ${component.entitlement.name}${levelSuffix}`}
                       </Tag>
                     );
                   })}

@@ -668,6 +668,7 @@ Canonical equivalents for UI, notifications, and docs. Only UI copy is translate
 | «Уровни ролей» | Role levels | Settings | Shared dictionary of role names by rank |
 | «Не распознано» | Not recognized | Hierarchy preview | List of skipped catalog items with reasons |
 | приложение | application | Catalog, Applications tab | Directory of applications that access items belong to; an application has no owners |
+| пакет доступа | access package | Catalog, My access, Approvals, Requests, People | Reusable set of access items requested, approved and held together (`bundle` in API IDs; short label in panel tabs/headings: `"Access packages"` / `"Пакеты"`) |
 | «Назначить приложение» | Assign application | Catalog management, access card | Links one or several access items to an application |
 | «Проверить влияние» | Check impact | Role levels | Preview of changes grouped by system |
 

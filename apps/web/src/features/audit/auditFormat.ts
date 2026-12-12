@@ -587,12 +587,7 @@ const FIELD_LABELS: Readonly<Record<string, TranslationKey>> = {
   fullName: "audit.field.fullName",
   title: "audit.field.title",
   team: "audit.field.team",
-  name: "bundles.form.name",
-  code: "bundles.form.code",
-  description: "bundles.form.description",
-  details: "bundles.form.details",
   isRequestable: "bundles.form.requestable",
-  items: "bundles.admin.colComponents",
 };
 
 function detailRecord(value: unknown): Record<string, unknown> | undefined {
