@@ -565,9 +565,7 @@ async function toBundleGrants(
         ...toSummary(row, bundle),
         state: bundleGrantState(
           row.status,
-          all.map((source) =>
-            componentState({ released: source.released_at !== null }, source.grant_status),
-          ),
+          components.map((component) => component.state),
         ),
         components,
         canExtend:

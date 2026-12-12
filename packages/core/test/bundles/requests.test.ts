@@ -26,6 +26,7 @@ import {
   type OutboxTaskFor,
   requestBundleExtension,
   retryGrant,
+  revokeBundleGrant,
   updateAdminSettings,
 } from "../../src/index";
 import { TaskError } from "../../src/outbox";
@@ -695,6 +696,160 @@ describe("access package requests", () => {
       expect(audited).toHaveLength(1);
       await assertSourceInvariants(tdb.ownerDb, LADDER);
     });
+
+    it("cancels passed extension terms on approval and cancels open package extensions on closeBundleGrant", async () => {
+      const holder = await createUser("ext-edge");
+      const entShared = await createEntitlement({ owner: ownerA });
+      const entSole = await createEntitlement({ owner: ownerB });
+      const primaryBundle = await newBundle([entShared, entSole]);
+      const secondaryBundle = await newBundle([entShared]);
+      const start = clock.now().getTime();
+
+      const grant = await request(holder, primaryBundle);
+      await decide(ownerA, itemOf(grant, entShared), { decision: "approved" });
+      await decide(ownerB, itemOf(grant, entSole), { decision: "approved" });
+      const other = await request(holder, secondaryBundle);
+      await decide(ownerA, itemOf(other, entShared), { decision: "approved" });
+
+      const grants = await bundleGrantsOf(holder);
+      const primaryGrant = grants.find((row) => row.bundle_id === String(primaryBundle));
+      const secondaryGrant = grants.find((row) => row.bundle_id === String(secondaryBundle));
+      if (!primaryGrant || !secondaryGrant) throw new Error("Package grants were not created");
+
+      await tdb.ownerDb
+        .updateTable("access_grant")
+        .set({ status: "active" })
+        .where("person_id", "=", String(holder.personId))
+        .execute();
+      const keptExpiry = new Date(start + 10 * DAY);
+      const laterExpiry = new Date(start + 15 * DAY);
+      await tdb.ownerDb
+        .updateTable("bundle_grant")
+        .set({ expires_at: keptExpiry })
+        .where("id", "=", primaryGrant.id)
+        .execute();
+      await tdb.ownerDb
+        .updateTable("bundle_grant")
+        .set({ expires_at: laterExpiry })
+        .where("id", "=", secondaryGrant.id)
+        .execute();
+
+      try {
+        // An extension approved after its requested_until passed cancels with term_passed and keeps the grant expiry.
+        const passedUntil = new Date(start + 5 * DAY);
+        const passedExt = await requestBundleExtension(
+          tdb.appDb,
+          holder,
+          Number(primaryGrant.id),
+          { requestedUntil: passedUntil.toISOString(), justification: JUSTIFICATION },
+          { clock, notify, outbox },
+        );
+        clock.set(new Date(start + 6 * DAY).toISOString());
+        await decide(ownerA, itemOf(passedExt, entShared), { decision: "approved" });
+        const lastPassed = await decide(ownerB, itemOf(passedExt, entSole), {
+          decision: "approved",
+        });
+        expect(lastPassed.decidedItemIds).toEqual([]);
+        expect(
+          (await itemsOf(passedExt.id)).map((item) => [item.status, item.cancel_reason]),
+        ).toEqual([
+          ["cancelled", "term_passed"],
+          ["cancelled", "term_passed"],
+        ]);
+        const primaryAfterPassed = await tdb.ownerDb
+          .selectFrom("bundle_grant")
+          .select("expires_at")
+          .where("id", "=", primaryGrant.id)
+          .executeTakeFirstOrThrow();
+        expect(primaryAfterPassed.expires_at?.toISOString()).toBe(keptExpiry.toISOString());
+
+        // Closing a package cancels its own pending extension items (including on shared grants),
+        // without touching a pending extension of another active package on the same shared grant.
+        const otherExt = await requestBundleExtension(
+          tdb.appDb,
+          holder,
+          Number(secondaryGrant.id),
+          {
+            requestedUntil: new Date(start + 25 * DAY).toISOString(),
+            justification: JUSTIFICATION,
+          },
+          { clock, notify, outbox },
+        );
+        await revokeBundleGrant(
+          tdb.appDb,
+          admin,
+          Number(primaryGrant.id),
+          { comment: "Closing primary package" },
+          { clock, outbox, notify },
+        );
+        expect((await itemsOf(otherExt.id)).map((item) => item.status)).toEqual(["pending"]);
+        await decide(ownerA, itemOf(otherExt, entShared), {
+          decision: "rejected",
+          comment: "Cancel other",
+        });
+
+        // Finish the sole grant's revocation so primary can be re-granted for the shared cancellation check.
+        await tdb.ownerDb
+          .updateTable("access_grant")
+          .set({ status: "revoked", revoked_at: clock.now(), revoke_reason: "manual" })
+          .where("person_id", "=", String(holder.personId))
+          .where("entitlement_id", "=", entSole)
+          .where("status", "=", "revoking")
+          .execute();
+
+        // Re-grant primary and verify closing it cancels its own pending extension on the shared grant.
+        const primaryAgain = await request(holder, primaryBundle);
+        await decide(ownerA, itemOf(primaryAgain, entShared), { decision: "approved" });
+        await decide(ownerB, itemOf(primaryAgain, entSole), { decision: "approved" });
+        const activeAgain = (await bundleGrantsOf(holder)).find(
+          (row) => row.bundle_id === String(primaryBundle) && row.status === "active",
+        );
+        if (!activeAgain) throw new Error("Primary package was not re-granted");
+        await tdb.ownerDb
+          .updateTable("access_grant")
+          .set({ status: "active" })
+          .where("person_id", "=", String(holder.personId))
+          .where("status", "=", "pending")
+          .execute();
+        await tdb.ownerDb
+          .updateTable("bundle_grant")
+          .set({ expires_at: keptExpiry })
+          .where("id", "=", activeAgain.id)
+          .execute();
+        const primaryExt = await requestBundleExtension(
+          tdb.appDb,
+          holder,
+          Number(activeAgain.id),
+          {
+            requestedUntil: new Date(start + 25 * DAY).toISOString(),
+            justification: JUSTIFICATION,
+          },
+          { clock, notify, outbox },
+        );
+        await revokeBundleGrant(
+          tdb.appDb,
+          admin,
+          Number(activeAgain.id),
+          { comment: "Closing active package with extension" },
+          { clock, outbox, notify },
+        );
+        expect(
+          (await itemsOf(primaryExt.id)).map((item) => [item.status, item.cancel_reason]),
+        ).toEqual([
+          ["cancelled", "grant_revoked"],
+          ["cancelled", "grant_revoked"],
+        ]);
+        const closedReq = await tdb.ownerDb
+          .selectFrom("request")
+          .select("status")
+          .where("id", "=", String(primaryExt.id))
+          .executeTakeFirstOrThrow();
+        expect(closedReq.status).toBe("cancelled");
+        await assertSourceInvariants(tdb.ownerDb, LADDER);
+      } finally {
+        clock.set(new Date(start).toISOString());
+      }
+    });
   });
 
   describe("T13 recipient state", () => {
@@ -740,6 +895,49 @@ describe("access package requests", () => {
         ownCatalog.items.find((item) => item.id === bundleId)?.heldBundleGrantId,
       ).toBeDefined();
       await configure({ accessVisibility: "all", requestVisibility: "all" });
+    });
+
+    it("derives package grant state from visible components for a non-holder non-admin viewer", async () => {
+      const holder = await createUser("vis-state");
+      const entVisible = await createEntitlement({ owner: ownerA });
+      const entHidden = await createEntitlement({ owner: ownerB });
+      const bundleId = await newBundle([entVisible, entHidden]);
+      const detail = await request(holder, bundleId);
+      await decide(ownerA, itemOf(detail, entVisible), { decision: "approved" });
+      await decide(ownerB, itemOf(detail, entHidden), { decision: "approved" });
+      const [bundleGrant] = await bundleGrantsOf(holder);
+      if (!bundleGrant) throw new Error("The package was not granted");
+
+      await tdb.ownerDb
+        .updateTable("access_grant")
+        .set({ status: "active" })
+        .where("person_id", "=", String(holder.personId))
+        .where("entitlement_id", "=", entVisible)
+        .execute();
+      await tdb.ownerDb
+        .updateTable("access_grant")
+        .set({ status: "failed" })
+        .where("person_id", "=", String(holder.personId))
+        .where("entitlement_id", "=", entHidden)
+        .execute();
+
+      await configure({ accessVisibility: "owners_admins" });
+      try {
+        const viewerRead = await getBundleGrant(tdb.appDb, ownerA, Number(bundleGrant.id), {
+          clock,
+        });
+        expect(viewerRead.components.map((component) => component.entitlement.id)).toEqual([
+          Number(entVisible),
+        ]);
+        expect(viewerRead.state).toBe("active");
+
+        const holderRead = await getBundleGrant(tdb.appDb, holder, Number(bundleGrant.id), {
+          clock,
+        });
+        expect(holderRead.state).toBe("partial_failed");
+      } finally {
+        await configure({ accessVisibility: "all" });
+      }
     });
   });
 });
