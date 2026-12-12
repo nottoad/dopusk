@@ -83,7 +83,7 @@ export const offboarding = {
   "offboarding.plan.blocked.successor_merged":
     "{status}：{person} 已合并到其他人员，无法接手所有权。请选择其他接手人并重新预约。",
   "offboarding.plan.blocked.transfer_invalid":
-    "{status}：该人员已不再拥有计划移交的对象。请为其全部对象选择一位新的接手人并重新预约。",
+    "{status}：原定的所有权移交已不再有效。请为其全部对象选择一位新的接手人并重新预约。",
   "offboarding.plan.approve": "批准",
   "offboarding.plan.reject": "驳回",
   "offboarding.plan.cancel": "取消离职回收",

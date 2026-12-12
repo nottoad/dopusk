@@ -136,33 +136,6 @@ export function createServiceIdentitiesMockHandlers() {
     });
 
   return [
-    http.get("*/api/settings/effective", () => {
-      if (getMockScenario() !== "default") return undefined;
-      return HttpResponse.json({
-        requestForOthers: true,
-        justificationRequired: {
-          standard: false,
-          privileged: true,
-        },
-        terms: {
-          standard: {
-            perpetualDefault: false,
-            defaultDays: 90,
-            maxDays: 180,
-          },
-          privileged: {
-            perpetualDefault: false,
-            defaultDays: 30,
-            maxDays: 90,
-          },
-        },
-        accessVisibility: "all",
-        requestVisibility: "all",
-        serviceIdentitiesEnabled: true,
-        agentsEnabled: true,
-      });
-    }),
-
     http.get("*/api/me/service-identities", () => {
       if (getMockScenario() !== "default") return undefined;
       const actor = getMockActor();

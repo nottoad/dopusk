@@ -654,6 +654,8 @@ export function createMyAccessMock(
         },
         accessVisibility: "all",
         requestVisibility: "all",
+        serviceIdentitiesEnabled: true,
+        agentsEnabled: true,
       });
     }),
   ];

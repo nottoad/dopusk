@@ -88,7 +88,7 @@ export const offboarding = {
   "offboarding.plan.blocked.successor_merged":
     "{status}：{person}は別のメンバーに統合されており、オーナー権を引き継げません。別のオーナーを選んで、日時を変更してください。",
   "offboarding.plan.blocked.transfer_invalid":
-    "{status}：メンバーは引き継ぐ予定だったものをすでに所有していません。所有するすべてを引き継ぐ新しいオーナーを1人選んで、日時を変更してください。",
+    "{status}：予定されていたオーナー権の引き継ぎが有効ではなくなりました。所有するすべてを引き継ぐ新しいオーナーを1人選んで、日時を変更してください。",
   "offboarding.plan.approve": "承認",
   "offboarding.plan.reject": "却下",
   "offboarding.plan.cancel": "オフボーディングをキャンセル",
