@@ -256,7 +256,7 @@ For PostgreSQL targets in `jit` mode, set a fixed duration in days. The first gr
 
 ### Yandex Managed PostgreSQL: moving old accounts to IAM subject IDs
 
-An account that dopusk created for `yandex_mdb` before it used IAM subject IDs is named by the lowercased login, so its owner cannot sign in with an IAM token. Until you move it, a new grant or re-enabling for that person fails: with `yandex_mdb_iam_subject_missing` while the person's attribute has no usable value, and with `yandex_mdb_iam_subject_conflict` once it holds an ID that differs from the stored name. Existing access stays in place, and revocation and disabling keep working on the stored name. dopusk does not rename or move accounts by itself. For each person:
+An account that dopusk created for `yandex_mdb` before it used IAM subject IDs is named by the lowercased login, so its owner cannot sign in with an IAM token. Until you move it, a new grant or re-enabling for that person fails, and extending an existing grant refuses at submission: with `yandex_mdb_iam_subject_missing` while the person's attribute has no usable value, and with `yandex_mdb_iam_subject_conflict` once it holds an ID that differs from the stored name. Existing access stays in place, and revocation and disabling keep working on the stored name. dopusk does not rename or move accounts by itself. For each person:
 
 1. Find the person: on the card, **Accounts** tab, the account of the system is named by the login instead of the IAM subject ID.
 2. Fill the person's attribute in the sign-in system and refresh its snapshot, as in [Yandex IAM subject ID of a person](INSTALL.md#yandex-iam-subject-id-of-a-person).

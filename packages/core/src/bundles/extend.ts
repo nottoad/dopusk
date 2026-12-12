@@ -5,6 +5,7 @@ import type { Actor } from "../actor";
 import { AUDIT_ACTION, AUDIT_OBJECT_TYPE, auditedTransaction } from "../audit";
 import { toTerm } from "../catalog/service";
 import { AppError, type ValidationIssue } from "../errors";
+import { assertExtensionIamSubject } from "../extension/iam-subject";
 import { assertNoOpenGrantChange } from "../grants/change";
 import { recomputeGrant, type SourcesContext } from "../grants/sources";
 import { callerOf, PERSON_COLUMNS, requireUser } from "../requests/common";
@@ -33,6 +34,7 @@ async function lockLiveComponents(trx: Transaction<DB>, bundleGrantId: string) {
       "access_grant.id",
       "access_grant.entitlement_id",
       "access_grant.level",
+      "entitlement.system_id",
       "entitlement.name",
       "entitlement.term_policy",
       "entitlement.default_term_days",
@@ -159,6 +161,12 @@ export async function requestBundleExtension(
       if ("issue" in term || issues.length > 0) {
         throw new AppError("validation", "Request validation failed", { issues });
       }
+      await assertExtensionIamSubject(trx, {
+        personId: bundleGrant.person_id,
+        systemIds: components.map((component) => component.system_id),
+        systems: options.config?.systems,
+        identitySystemCode: options.identitySystemCode,
+      });
       for (const component of components) {
         await assertNoOpenGrantChange(trx, component.id);
       }

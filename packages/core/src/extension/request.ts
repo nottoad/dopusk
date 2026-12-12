@@ -1,3 +1,4 @@
+import type { SystemConfig } from "@dopusk/config";
 import type { ExtendGrantBody, RequestDetail } from "@dopusk/contract";
 import type { DopuskDatabase } from "@dopusk/db";
 import type { Actor } from "../actor";
@@ -13,12 +14,15 @@ import { callerOf, PERSON_COLUMNS, requireUser } from "../requests/common";
 import { notifyAwaitingApproval, type RequestNotifier } from "../requests/notifications";
 import { buildRequestDetail, stepsTotalOf } from "../requests/read";
 import { getSettings } from "../settings";
+import { assertExtensionIamSubject } from "./iam-subject";
 
 export interface ExtensionRequestOptions {
   clock?: Clock;
   correlationId?: string;
   logger?: AuditLogger;
   secretValues?: readonly string[];
+  systems?: readonly SystemConfig[];
+  identitySystemCode?: string;
   notify: RequestNotifier;
 }
 
@@ -124,6 +128,12 @@ export async function requestExtension(
       }
 
       await assertKeepsGitLabGroupOwner(trx, grant);
+      await assertExtensionIamSubject(trx, {
+        personId: grant.person_id,
+        systemIds: [entitlement.system_id],
+        systems: options.systems,
+        identitySystemCode: options.identitySystemCode,
+      });
       await assertNoOpenGrantChange(trx, grant.id);
 
       const request = await trx

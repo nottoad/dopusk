@@ -34,6 +34,8 @@ export function createExtensionHandlers(
         clock: deps.clock,
         correlationId: getAuditCorrelationId(),
         secretValues: deps.secretValues,
+        systems: deps.config.systems,
+        identitySystemCode: deps.config.auth.identitySystem,
         notify: async (trx, event) => {
           if (!(await deps.bossReady())) {
             throw new AppError("internal", "Queue is unavailable");
