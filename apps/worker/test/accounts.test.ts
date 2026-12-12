@@ -4668,14 +4668,33 @@ describe("worker ensure_account and disable_account handlers", () => {
         grants: [],
         authMethod: "AUTH_METHOD_PASSWORD",
       });
+      const disabledLink = await addPerson("ymdb.disabledlink", "DisabledLinkSubject");
+      await tdb.appDb
+        .updateTable("external_account")
+        .set({ disabled_at: clock.now() })
+        .where("system_id", "=", idpSystemId)
+        .where("external_id", "=", "kc-ymdb.disabledlink")
+        .execute();
+      const disabledSnap = await addPerson("ymdb.disabledsnap", "DisabledSnapSubject");
+      await tdb.appDb
+        .updateTable("external_object")
+        .set({
+          attrs: JSON.stringify({ enabled: false, yandexIamSubjectId: "DisabledSnapSubject" }),
+        })
+        .where("system_id", "=", idpSystemId)
+        .where("external_id", "=", "kc-ymdb.disabledsnap")
+        .execute();
       const before = [...writes];
 
       expect(await runAccountTask("ensure_account", noId)).toMatchObject(refused(missing));
       expect(await runAccountTask("ensure_account", taken)).toMatchObject(refused(conflict));
       expect(await runAccountTask("ensure_account", password)).toMatchObject(refused(conflict));
+      expect(await runAccountTask("ensure_account", disabledLink)).toMatchObject(refused(missing));
+      expect(await runAccountTask("ensure_account", disabledSnap)).toMatchObject(refused(missing));
 
       expect(writes).toEqual(before);
-      for (const personId of [noId, taken, password]) expect(await links(personId)).toEqual([]);
+      for (const personId of [noId, taken, password, disabledLink, disabledSnap])
+        expect(await links(personId)).toEqual([]);
       expect(await links(holder)).toEqual([{ external_id: "TakenSubject", login: null }]);
     }, 30_000);
 

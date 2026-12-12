@@ -31,7 +31,7 @@ import {
   retryGrant,
   retryOffboarding,
 } from "../../src/index";
-import { grantLocksHeldBy, openNamedDb, waitForLockWait } from "../locks";
+import { grantLocksHeldBy, holdTransaction, openNamedDb, waitForLockWait } from "../locks";
 
 describe("offboarding core service", () => {
   let tdb: TestDatabase;
@@ -2554,44 +2554,114 @@ systems:
       .returning("id")
       .executeTakeFirstOrThrow();
 
-    // Race two owner offboardings and a direct owner retirement of siWithGrant simultaneously.
-    const [offboardA, offboardB, retireDirect] = await Promise.allSettled([
-      offboardPerson(
-        db,
-        adminActor,
-        Number(owner.personId),
-        { justification: "Owner left A" },
-        { clock, outbox, connectorSchemas },
-      ),
-      offboardPerson(
-        db,
-        adminActor,
-        Number(owner.personId),
-        { justification: "Owner left B" },
-        { clock, outbox, connectorSchemas },
-      ),
-      retireMyServiceIdentity(
-        db,
-        ownerActor,
-        Number(siWithGrant),
-        { justification: "Direct retire race" },
-        { clock, outbox, connectorSchemas },
-      ),
-    ]);
+    // Hold FOR UPDATE on siWithGrant so offboardA must block on runOffboarding's
+    // ownedServiceIdentities FOR UPDATE lock before mutating owner/request, and offboardB
+    // queues behind offboardA on the owner lock.
+    const siBlockerDb = openNamedDb(tdb.appUrl, "si-blocker");
+    const offboardADb = openNamedDb(tdb.appUrl, "si-offboard-a");
+    const offboardBDb = openNamedDb(tdb.appUrl, "si-offboard-b");
 
-    const fulfilledOffboards = [offboardA, offboardB].filter((r) => r.status === "fulfilled");
-    const rejectedOffboards = [offboardA, offboardB].filter((r) => r.status === "rejected");
-    expect(fulfilledOffboards).toHaveLength(1);
-    expect(rejectedOffboards).toHaveLength(1);
-    expect(rejectedOffboards[0]?.reason).toMatchObject({
-      code: "conflict",
-      details: { reason: "person_disabled" },
+    const heldSi = holdTransaction(siBlockerDb, async (trx) => {
+      await trx
+        .selectFrom("person")
+        .select("id")
+        .where("id", "=", siWithGrant)
+        .forUpdate()
+        .executeTakeFirstOrThrow();
     });
-    if (retireDirect.status === "rejected") {
-      expect(retireDirect.reason).toMatchObject({
+
+    let offboardASettled = false;
+    let offboardBSettled = false;
+    let offboardAPromise:
+      | Promise<PromiseSettledResult<Awaited<ReturnType<typeof offboardPerson>>>>
+      | undefined;
+    let offboardBPromise:
+      | Promise<PromiseSettledResult<Awaited<ReturnType<typeof offboardPerson>>>>
+      | undefined;
+
+    try {
+      await heldSi.held;
+
+      offboardAPromise = Promise.allSettled([
+        offboardPerson(
+          offboardADb,
+          adminActor,
+          Number(owner.personId),
+          { justification: "Owner left A" },
+          { clock, outbox, connectorSchemas },
+        ),
+      ]).then(([outcome]) => outcome);
+      void offboardAPromise.then(() => {
+        offboardASettled = true;
+      });
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "si-offboard-a",
+          blocker: "si-blocker",
+          settled: () => offboardASettled,
+        }),
+      ).toBe("waited");
+      const requestLocks = await sql<{ mode: string }>`
+        SELECT l.mode
+        FROM pg_locks l
+        JOIN pg_stat_activity a ON a.pid = l.pid
+        WHERE a.application_name = 'si-offboard-a'
+          AND l.granted
+          AND l.relation = 'request'::regclass
+      `.execute(tdb.ownerDb);
+      expect(requestLocks.rows).toEqual([]);
+
+      offboardBPromise = Promise.allSettled([
+        offboardPerson(
+          offboardBDb,
+          adminActor,
+          Number(owner.personId),
+          { justification: "Owner left B" },
+          { clock, outbox, connectorSchemas },
+        ),
+      ]).then(([outcome]) => outcome);
+      void offboardBPromise.then(() => {
+        offboardBSettled = true;
+      });
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "si-offboard-b",
+          blocker: "si-offboard-a",
+          settled: () => offboardBSettled,
+        }),
+      ).toBe("waited");
+
+      heldSi.release();
+      await heldSi.done;
+
+      const [offboardA, offboardB] = await Promise.all([offboardAPromise, offboardBPromise]);
+
+      expect(offboardA.status).toBe("fulfilled");
+      expect(offboardB.status).toBe("rejected");
+      if (offboardB.status === "rejected") {
+        expect(offboardB.reason).toMatchObject({
+          code: "conflict",
+          details: { reason: "person_disabled" },
+        });
+      }
+      await expect(
+        retireMyServiceIdentity(
+          db,
+          ownerActor,
+          Number(siWithGrant),
+          { justification: "Direct retire after race" },
+          { clock, outbox, connectorSchemas },
+        ),
+      ).rejects.toMatchObject({
         code: "conflict",
         details: { reason: "person_disabled" },
       });
+    } finally {
+      heldSi.release();
+      await Promise.allSettled([heldSi.done, offboardAPromise, offboardBPromise]);
+      await Promise.all([siBlockerDb.destroy(), offboardADb.destroy(), offboardBDb.destroy()]);
     }
 
     const states = await db

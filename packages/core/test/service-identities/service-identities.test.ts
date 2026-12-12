@@ -21,6 +21,7 @@ import {
   decideRequestItemWithExtension,
   evaluateOidcSignIn,
   getPersonCard,
+  getRequestDetail,
   listAdminServiceIdentities,
   listMyGrants,
   listMyServiceIdentities,
@@ -339,6 +340,14 @@ describe("service identities (R1 core)", () => {
     expect(listedOwnerless).toBeDefined();
     expect(listedOwnerless?.owner).toBeUndefined();
 
+    const yearZeroCursor = Buffer.from(
+      JSON.stringify({ createdAt: "0000-01-01T00:00:00.000000Z", id: "1" }),
+      "utf8",
+    ).toString("base64url");
+    await expect(
+      listAdminServiceIdentities(db, admin, { cursor: yearZeroCursor }),
+    ).rejects.toMatchObject({ code: "validation" });
+
     const anotherSvc = await db
       .insertInto("person")
       .values({ login: "another-svc", full_name: "Another Svc", kind: "service", status: "active" })
@@ -526,13 +535,22 @@ describe("service identities (R1 core)", () => {
     );
     await db
       .insertInto("external_account")
-      .values({
-        system_id: gitlabSystemId,
-        external_id: "gl-bot-1",
-        login: "req-bot",
-        person_id: String(svc.id),
-        created_by_dopusk: false,
-      })
+      .values([
+        {
+          system_id: gitlabSystemId,
+          external_id: "gl-bot-1",
+          login: "req-bot",
+          person_id: String(svc.id),
+          created_by_dopusk: false,
+        },
+        {
+          system_id: k8sSystemId,
+          external_id: "k8s-bot-1",
+          login: "req-bot",
+          person_id: String(svc.id),
+          created_by_dopusk: false,
+        },
+      ])
       .execute();
 
     // System without linked account (postgres) and derived system (k8s) are rejected BEFORE row locks or writes.
@@ -592,18 +610,26 @@ describe("service identities (R1 core)", () => {
     expect(requestsAfterRefusal).toBe(requestsBefore);
 
     // Owner submits request for own S on a system where S has a linked account even with requestForOthers=admins & participants visibility.
-    const createdReq = await createRequest(
-      db,
-      ownerA,
-      {
-        beneficiaryId: svc.id,
-        justification: "Need GitLab repo",
-        items: [{ entitlementId: gitlabEntId }],
-      },
-      { clock, notify: noopNotify },
-    );
+    // Even with autoApproveOwnerRequests enabled and ownerA owning gitlabEntId, auto-approval is skipped for own S.
+    await saveSettings({ approvals: { autoApproveOwnerRequests: true } });
+    let createdReq: Awaited<ReturnType<typeof createRequest>>;
+    try {
+      createdReq = await createRequest(
+        db,
+        ownerA,
+        {
+          beneficiaryId: svc.id,
+          justification: "Need GitLab repo",
+          items: [{ entitlementId: gitlabEntId }],
+        },
+        { clock, outbox, notify: noopNotify },
+      );
+    } finally {
+      await saveSettings({ approvals: { autoApproveOwnerRequests: false } });
+    }
     expect(createdReq.beneficiary.id).toBe(svc.id);
     expect(createdReq.items).toHaveLength(1);
+    expect(createdReq.items[0]?.status).toBe("pending");
   });
 
   it("criterion 6: excludes owner from approval pool and blocks owner from deciding own S items via HTTP and MCP (own_request)", async () => {
@@ -689,23 +715,32 @@ describe("service identities (R1 core)", () => {
     );
     await db
       .insertInto("external_account")
-      .values({
-        system_id: gitlabSystemId,
-        external_id: "gl-vis-bot",
-        login: "vis-bot",
-        person_id: String(svc.id),
-        created_by_dopusk: false,
-      })
+      .values([
+        {
+          system_id: gitlabSystemId,
+          external_id: "gl-vis-bot",
+          login: "vis-bot",
+          person_id: String(svc.id),
+          created_by_dopusk: false,
+        },
+        {
+          system_id: postgresSystemId,
+          external_id: "pg-vis-bot",
+          login: "vis-bot",
+          person_id: String(svc.id),
+          created_by_dopusk: false,
+        },
+      ])
       .execute();
 
-    // Admin creates a request for S so ownerA is not the author.
+    // Admin creates a request for S on an entitlement ownerA does NOT own, so visibility relies strictly on owner_id.
     const req = await createRequest(
       db,
       admin,
       {
         beneficiaryId: svc.id,
         justification: "Admin request for visibility test",
-        items: [{ entitlementId: gitlabEntId }],
+        items: [{ entitlementId: postgresEntId }],
       },
       { clock, notify: noopNotify },
     );
@@ -749,6 +784,9 @@ describe("service identities (R1 core)", () => {
     expect(ownerCard.grants.map((g) => g.id)).toContain(Number(grant.id));
     const ownerReqs = await listRequests(db, ownerA, {});
     expect(ownerReqs.items.map((r) => r.id)).toContain(req.id);
+    const ownerReqDetail = await getRequestDetail(db, ownerA, req.id, "keycloak", clock);
+    expect(ownerReqDetail.id).toBe(req.id);
+    expect(ownerReqDetail.beneficiary.id).toBe(svc.id);
 
     // Outsider gets the exact restricted responses as before.
     expect(await canPersonSee(db, outsider.personId, { grantId: grant.id }, clock.now())).toBe(
@@ -757,6 +795,10 @@ describe("service identities (R1 core)", () => {
     expect(await canPersonSee(db, outsider.personId, { requestId: req.id }, clock.now())).toBe(
       false,
     );
+    await expect(getRequestDetail(db, outsider, req.id, "keycloak", clock)).rejects.toMatchObject({
+      code: "forbidden",
+      details: { reason: "visibility" },
+    });
     const outsiderCard = await getPersonCard(db, outsider, svc.id, { clock });
     expect(outsiderCard.accessVisible).toBe(false);
     expect(outsiderCard.grants).toEqual([]);
