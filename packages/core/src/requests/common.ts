@@ -1,4 +1,9 @@
-import type { PersonKind, PersonStatus, PersonSummary } from "@dopusk/contract";
+import type {
+  OnboardingAccountStep,
+  PersonKind,
+  PersonStatus,
+  PersonSummary,
+} from "@dopusk/contract";
 import type { DB, DopuskDatabase, Person, Request } from "@dopusk/db";
 import type { Selectable, Transaction } from "kysely";
 import type { Actor, UserRole } from "../actor";
@@ -74,23 +79,72 @@ export function mayArchiveRequest(request: RequestRow, caller: Caller): boolean 
   );
 }
 
-export async function isArchivableRequest(
+const FINAL_ITEM_STATUSES: ReadonlySet<string> = new Set([
+  "failed",
+  "cancelled",
+  "rejected",
+  "provisioned",
+]);
+
+export interface RequestArchiveEvaluation {
+  archivable: boolean;
+  commentRequired: boolean;
+}
+
+export function evaluateRequestArchivability(
+  request: Pick<RequestRow, "kind" | "status" | "closed_at" | "archived_at">,
+  items: readonly Pick<{ status: string }, "status">[],
+  accountStep: Pick<OnboardingAccountStep, "status"> | undefined,
+): RequestArchiveEvaluation {
+  if (request.archived_at !== null) {
+    return { archivable: false, commentRequired: false };
+  }
+  if (request.kind === "offboarding") {
+    return {
+      archivable: request.status === "completed" && request.closed_at !== null,
+      commentRequired: false,
+    };
+  }
+  if (request.kind !== "access" && request.kind !== "onboarding") {
+    return { archivable: false, commentRequired: false };
+  }
+  if (items.length === 0 || !items.every((item) => FINAL_ITEM_STATUSES.has(item.status))) {
+    return { archivable: false, commentRequired: false };
+  }
+  if (request.kind === "onboarding") {
+    if (accountStep === undefined || accountStep.status === "creating") {
+      return { archivable: false, commentRequired: false };
+    }
+    if (
+      accountStep.status === "awaiting_approval" &&
+      items.some((item) => item.status === "provisioned")
+    ) {
+      return { archivable: false, commentRequired: false };
+    }
+  }
+  const hasFailed =
+    items.some((item) => item.status === "failed") || accountStep?.status === "failed";
+  return { archivable: true, commentRequired: hasFailed };
+}
+
+export async function resolveRequestArchivability(
   db: RequestsDb,
   request: RequestRow,
-  identitySystemCode: string,
-): Promise<boolean> {
-  if (request.archived_at !== null) return false;
+  identitySystemCode: string | undefined,
+): Promise<RequestArchiveEvaluation> {
+  if (request.archived_at !== null) {
+    return { archivable: false, commentRequired: false };
+  }
+  if (request.kind === "offboarding") {
+    return evaluateRequestArchivability(request, [], undefined);
+  }
   const [items, accountStep] = await Promise.all([
     db.selectFrom("request_item").select("status").where("request_id", "=", request.id).execute(),
-    resolveOnboardingAccountStep(db, request, identitySystemCode),
+    request.kind === "onboarding" && identitySystemCode !== undefined
+      ? resolveOnboardingAccountStep(db, request, identitySystemCode)
+      : undefined,
   ]);
-  return (
-    items.some((item) => item.status === "failed") &&
-    items.every((item) =>
-      ["failed", "cancelled", "rejected", "provisioned"].includes(item.status),
-    ) &&
-    accountStep?.status !== "creating"
-  );
+  return evaluateRequestArchivability(request, items, accountStep);
 }
 
 export function toPersonSummary(row: PersonSummaryRow): PersonSummary {

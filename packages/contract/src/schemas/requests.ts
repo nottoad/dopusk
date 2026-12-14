@@ -291,7 +291,7 @@ export const cancelCommentBodySchema = z.object({
 export type CancelCommentBody = z.infer<typeof cancelCommentBodySchema>;
 
 export const archiveRequestBodySchema = z.object({
-  comment: pgTextSchema.trim().min(1),
+  comment: pgTextSchema.optional(),
 });
 export type ArchiveRequestBody = z.infer<typeof archiveRequestBodySchema>;
 

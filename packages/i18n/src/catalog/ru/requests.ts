@@ -6,6 +6,7 @@ export const requests = {
   "requests.archiveDescription": "Заявка исчезнет из рабочих списков, а её история сохранится.",
   "requests.archiveComment": "Комментарий",
   "requests.archiveCommentRequired": "Введите комментарий.",
+  "requests.archiveCommentOptional": "Необязательно.",
   "requests.archiveSuccess": "Заявка архивирована",
   // Заявки и ход заявки
   "requests.title": "Заявки",

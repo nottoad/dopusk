@@ -31,7 +31,7 @@ import { getSettings } from "../settings";
 import {
   type Caller,
   callerOf,
-  isArchivableRequest,
+  evaluateRequestArchivability,
   loadRequestRow,
   mayArchiveRequest,
   PERSON_COLUMNS,
@@ -305,9 +305,8 @@ export async function buildRequestDetail(
     ...(request.closed_at !== null ? { closedAt: request.closed_at.toISOString() } : {}),
     ...(request.archived_at !== null ? { archivedAt: request.archived_at.toISOString() } : {}),
     canArchive:
-      identitySystemCode !== undefined &&
       mayArchiveRequest(request, caller) &&
-      (await isArchivableRequest(db, request, identitySystemCode)),
+      evaluateRequestArchivability(request, itemRows, accountStep).archivable,
     ...(accountStep !== undefined ? { accountStep } : {}),
     ...(offboarding !== undefined ? { offboarding } : {}),
     ...(bundle !== undefined
