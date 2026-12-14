@@ -1,4 +1,5 @@
 import type {
+  AdminEntitlementDetail,
   ApplicationDetail,
   ApplicationSummary,
   BulkAssignApplicationBody,
@@ -16,6 +17,7 @@ import { type HttpHandler, HttpResponse, http } from "msw";
 import type { ZodError } from "zod";
 import { applicationDirectory } from "./applicationData";
 import type { CatalogAdminMockController } from "./catalogAdmin";
+import { BASE_CATALOG_ITEMS } from "./catalogHandlers";
 import { getMockScenario } from "./controller";
 import { getMockActor } from "./sessionHandlers";
 
@@ -75,6 +77,30 @@ function namesApplication(key: string, item: ApplicationSummary): boolean {
   );
 }
 
+function visibleSystemCodes(
+  applicationId: string,
+  entitlements: readonly AdminEntitlementDetail[],
+): string[] {
+  const actor = getMockActor();
+  const codes = new Set<string>();
+  const adminIds = new Set(entitlements.map((row) => row.id));
+  for (const item of BASE_CATALOG_ITEMS) {
+    if (!adminIds.has(item.id) && item.application?.id === applicationId) {
+      codes.add(item.system.code);
+    }
+  }
+  for (const row of entitlements) {
+    if (row.application?.id !== applicationId) continue;
+    const visible =
+      actor.role === "admin" ||
+      (row.isRequestable && !row.retired) ||
+      actor.owns.includes(row.id) ||
+      row.owners.some((owner) => owner.id === actor.person.id);
+    if (visible) codes.add(row.system.code);
+  }
+  return [...codes].sort();
+}
+
 export function createApplicationsMock(
   catalog: Pick<
     CatalogAdminMockController,
@@ -104,7 +130,13 @@ export function createApplicationsMock(
   const handlers: HttpHandler[] = [
     http.get("*/api/catalog/applications", () => {
       if (getMockScenario() !== "default") return undefined;
-      return HttpResponse.json({ items: ordered().map(summary) });
+      const entitlements = catalog.listEntitlements();
+      return HttpResponse.json({
+        items: ordered().map((item) => ({
+          ...summary(item),
+          systemCodes: visibleSystemCodes(item.id, entitlements),
+        })),
+      });
     }),
 
     http.get("*/api/admin/applications/match", ({ request }) => {
