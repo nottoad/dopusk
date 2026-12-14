@@ -213,8 +213,10 @@ Issueとプルリクエストを歓迎します。メンテナーがすべての
 
 参加は[行動規範](CODE_OF_CONDUCT.md)に基づきます。セキュリティの脆弱性は、[SECURITY.md](SECURITY.md)の説明に従ってGitHubのプライベートな脆弱性報告から知らせてください。公開Issueでは開示しないでください。
 
+[![Repobeats の分析：コミット、プルリクエスト、Issue、主なコントリビューター](https://repobeats.axiom.co/api/embed/d7613c73c35ed3085cf35b680bf7a6579d380e44.svg "Repobeats analytics image")](https://github.com/nottoad/dopusk/graphs/contributors)
+
 ## ライセンス
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: e6e63ae0ab4711ce2f850e95fbf96842aeace45f5637aa08158720d30f2312f6)
+[//]: # (dopusk-en-source: d8609f403e2889451b7775d9bb96d7f9c1447371c0b6c5c7824e580c0604cee5)

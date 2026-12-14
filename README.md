@@ -215,6 +215,8 @@ Participation is governed by the [Code of Conduct](CODE_OF_CONDUCT.md). Report s
 vulnerabilities privately through GitHub private vulnerability reporting, as described in
 [SECURITY.md](SECURITY.md); do not open a public issue for them.
 
+[![Repobeats analytics: commits, pull requests, issues and top contributors](https://repobeats.axiom.co/api/embed/d7613c73c35ed3085cf35b680bf7a6579d380e44.svg "Repobeats analytics image")](https://github.com/nottoad/dopusk/graphs/contributors)
+
 ## License
 
 [Apache License 2.0](LICENSE).

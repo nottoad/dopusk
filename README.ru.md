@@ -217,8 +217,10 @@ sign-off DCO (`git commit -s`, без CLA). Чтобы поднять рабоч
 сообщайте приватно через GitHub private vulnerability reporting, как описано в
 [SECURITY.md](SECURITY.md); не открывайте по ним публичный issue.
 
+[![Аналитика Repobeats: коммиты, pull requests, issues и активные участники](https://repobeats.axiom.co/api/embed/d7613c73c35ed3085cf35b680bf7a6579d380e44.svg "Repobeats analytics image")](https://github.com/nottoad/dopusk/graphs/contributors)
+
 ## Лицензия
 
 [Apache License 2.0](LICENSE).
 
-[//]: # (dopusk-en-source: e6e63ae0ab4711ce2f850e95fbf96842aeace45f5637aa08158720d30f2312f6)
+[//]: # (dopusk-en-source: d8609f403e2889451b7775d9bb96d7f9c1447371c0b6c5c7824e580c0604cee5)

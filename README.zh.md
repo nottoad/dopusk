@@ -214,8 +214,10 @@ DCO 签署要求（`git commit -s`，无需签署 CLA）。如需搭建开发环
 
 项目参与受 [行为准则](CODE_OF_CONDUCT.md) 约束。如发现安全漏洞，请按照 [SECURITY.md](SECURITY.md) 的说明通过 GitHub 私有漏洞报告渠道提交，切勿在公开 Issue 中披露。
 
+[![Repobeats 分析：提交、拉取请求、议题和主要贡献者](https://repobeats.axiom.co/api/embed/d7613c73c35ed3085cf35b680bf7a6579d380e44.svg "Repobeats analytics image")](https://github.com/nottoad/dopusk/graphs/contributors)
+
 ## 许可证
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: e6e63ae0ab4711ce2f850e95fbf96842aeace45f5637aa08158720d30f2312f6)
+[//]: # (dopusk-en-source: d8609f403e2889451b7775d9bb96d7f9c1447371c0b6c5c7824e580c0604cee5)
