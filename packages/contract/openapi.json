@@ -5807,13 +5807,21 @@
                               "string",
                               "null"
                             ]
+                          },
+                          "systemCodes": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            }
                           }
                         },
                         "required": [
                           "id",
                           "slug",
                           "name",
-                          "mark"
+                          "mark",
+                          "systemCodes"
                         ],
                         "additionalProperties": false
                       }

@@ -635,7 +635,10 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
       const err = maybeScenarioError("catalog.applications");
       if (err) return err;
       return HttpResponse.json({
-        items: getScenario() === "empty" ? [] : [createApplicationSummary()],
+        items:
+          getScenario() === "empty"
+            ? []
+            : [{ ...createApplicationSummary(), systemCodes: ["keycloak"] }],
       });
     }),
 

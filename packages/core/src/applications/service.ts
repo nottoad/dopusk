@@ -29,6 +29,7 @@ import {
   type RecordAuditInput,
 } from "../audit";
 import { requireAdmin, requireAuth } from "../auth";
+import { ownedByFilter, requestableFilter } from "../catalog/read";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
 import { resolveImportApplication } from "./match";
@@ -217,19 +218,52 @@ function afterCursor(cursor: ApplicationCursor): RawBuilder<boolean> {
   return sql<boolean>`(${sql.ref("application.name")}, ${sql.ref("application.id")}) > (${cursor.name}::text, ${cursor.id}::uuid)`;
 }
 
-// Signed-in callers filter the catalog by application, so the summaries carry no counts.
+// Signed-in callers filter the catalog by application, so the summaries carry no counts
+// and list only systems where the caller can see at least one entitlement of the application.
 export async function listCatalogApplications(
   db: DopuskDatabase,
   actor: Actor | null,
 ): Promise<CatalogApplicationsResponse> {
-  requireAuth(actor);
+  const authed = requireAuth(actor);
+  const isAdmin = authed.kind === "user" && authed.role === "admin";
+  const ownerPersonId = authed.kind === "user" && !isAdmin ? String(authed.personId) : null;
   const rows = await db
+    .with("visible_system", (qb) => {
+      let query = qb
+        .selectFrom("entitlement")
+        .innerJoin("target_system", "target_system.id", "entitlement.system_id")
+        .select(["entitlement.application_id", "target_system.code as system_code"])
+        .distinct()
+        .where("entitlement.application_id", "is not", null);
+      if (!isAdmin) {
+        query = query.where((eb) =>
+          ownerPersonId === null
+            ? requestableFilter(eb)
+            : eb.or([requestableFilter(eb), ownedByFilter(eb, ownerPersonId)]),
+        );
+      }
+      return query;
+    })
     .selectFrom("application")
-    .select(SUMMARY_COLUMNS)
+    .leftJoin("visible_system", "visible_system.application_id", "application.id")
+    .select([
+      ...SUMMARY_COLUMNS,
+      sql<
+        string[]
+      >`coalesce(array_agg(${sql.ref("visible_system.system_code")} order by ${sql.ref("visible_system.system_code")}) filter (where ${sql.ref("visible_system.system_code")} is not null), '{}'::text[])`.as(
+        "system_codes",
+      ),
+    ])
+    .groupBy(SUMMARY_COLUMNS)
     .orderBy("application.name", "asc")
     .orderBy("application.id", "asc")
     .execute();
-  return { items: rows.map(toApplicationSummary) };
+  return {
+    items: rows.map((row) => ({
+      ...toApplicationSummary(row),
+      systemCodes: row.system_codes,
+    })),
+  };
 }
 
 export async function matchImportApplication(
