@@ -1171,7 +1171,7 @@ describe("admin merges one person into another", () => {
     ]);
   });
 
-  it("merges an empty disabled source into an active kept person and keeps the other rules", async () => {
+  it("merges a disabled source (empty or with accounts, sign-in user, and closed grants) into an active kept person", async () => {
     const target = await seedPerson("merge.kept.off-empty", {
       email: "off-empty.kept@example.com",
     });

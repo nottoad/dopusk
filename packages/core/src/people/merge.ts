@@ -772,15 +772,36 @@ async function moveRows(
   const updated = async (query: Promise<{ numUpdatedRows: bigint | number } | undefined>) =>
     Number((await query)?.numUpdatedRows ?? 0);
 
-  const accounts = movesSourceAccounts(source)
-    ? await updated(
-        trx
-          .updateTable("external_account")
-          .set({ person_id: targetId })
-          .where("person_id", "=", sourceId)
-          .executeTakeFirst(),
+  let accounts = 0;
+  if (movesSourceAccounts(source)) {
+    accounts = await updated(
+      trx
+        .updateTable("external_account")
+        .set({ person_id: targetId })
+        .where("person_id", "=", sourceId)
+        .executeTakeFirst(),
+    );
+  } else {
+    // Preserve import provenance on unmoved accounts before moving import grants to the kept person
+    // so findPersonByIdentityExternalAccount keeps matching the disabled source as person_disabled.
+    await trx
+      .updateTable("external_account")
+      .set({ person_imported_at: now })
+      .where("person_id", "=", sourceId)
+      .where("person_imported_at", "is", null)
+      .where((eb) =>
+        eb.exists(
+          eb
+            .selectFrom("access_grant")
+            .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
+            .select("access_grant.id")
+            .where("access_grant.person_id", "=", sourceId)
+            .whereRef("entitlement.system_id", "=", "external_account.system_id")
+            .where("access_grant.origin", "=", "import"),
+        ),
       )
-    : 0;
+      .execute();
+  }
   await trx
     .selectFrom("bundle_grant")
     .select("id")
