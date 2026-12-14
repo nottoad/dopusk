@@ -24,7 +24,7 @@ Documentation map by audience: users and resource owners, administrators and ope
 | [INSTALL.md](./INSTALL.md) | Helm and Compose installation, connector setup, secrets, notifications, usage statistics, connector verification, and emergency CLI |
 | [SECURITY-HARDENING.md](./SECURITY-HARDENING.md) | Hybrid TLS 1.3 key exchange for PostgreSQL, ingress, Keycloak, and the SMTP relay; per-endpoint verification; and upstream dependencies |
 | [MCP.md](./MCP.md) | MCP transports, delegated credentials, available tools, and audit attribution |
-| [TELEMETRY.md](./TELEMETRY.md) | Anonymous usage reporting, report fields, preview, and opt-out |
+| [TELEMETRY.md](./TELEMETRY.md) | Anonymous usage reporting, administrator consent, report fields, preview, and opt-out |
 | [Runbooks](./runbooks/index.md) | Procedures for incidents, database restore, connector credential and SSH CA compromise, and service recovery |
 | `deploy/compose/README.md` | Docker Compose stand for local testing, test accounts, Mailpit, and clock shifts; single-host `deploy/compose/minimal/README.md` and `deploy/compose/full/README.md` |
 

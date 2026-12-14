@@ -24,7 +24,7 @@ description: "按读者角色整理的文档导航：用户与资源负责人、
 | [INSTALL.md](./INSTALL.md) | Helm 与 Compose 安装、连接器配置、密钥、通知、使用统计、连接器校验与应急 CLI |
 | [SECURITY-HARDENING.md](./SECURITY-HARDENING.md) | PostgreSQL、Ingress、Keycloak 与 SMTP 中继的混合 TLS 1.3 密钥交换、逐端点校验与上游依赖说明 |
 | [MCP.md](../MCP.md)（英文） | MCP 传输协议、委托凭据、可用工具与审计归属 |
-| [TELEMETRY.md](../TELEMETRY.md)（英文） | 匿名使用统计、上报字段、预览与关闭方式 |
+| [TELEMETRY.md](../TELEMETRY.md)（英文） | 匿名使用统计、管理员同意、上报字段、预览与关闭方式 |
 | [运维手册](../runbooks/index.md)（英文） | 故障处置、数据库恢复、连接器凭据与 SSH CA 泄露应急及服务恢复流程 |
 | `deploy/compose/README.md`（英文） | 用于本地测试的 Docker Compose 环境、测试账号、Mailpit 与时间快进；单机 `deploy/compose/minimal/README.md` 与 `deploy/compose/full/README.md` |
 
@@ -50,4 +50,4 @@ description: "按读者角色整理的文档导航：用户与资源负责人、
 
 文档站点 `https://docs.dopusk.dev` 通过 `docs/docs.json` 配置（以 `docs/` 为 Mintlify 根目录，直接从 `main` 分支发布，不保留带版本号的 Markdown 副本；连接 Mintlify GitHub App 与配置 `docs` DNS 记录属于 `maintainer-only`，详见 [RELEASING.md](../RELEASING.md#documentation-site-docs-dopusk-dev)）。仓库的贡献流程与智能体规范位于仓库根目录的 `CONTRIBUTING.md` 与 `AGENTS.md`（英文）。
 
-[//]: # (dopusk-en-source: 400603f03042b434a8159eb53b73495bdd9bb1cf119919e576303a6698ded52d)
+[//]: # (dopusk-en-source: f34e42315a2c7e9152e442d1ba37fc3bb803651091e6f6f38148da9a39bb62ab)
