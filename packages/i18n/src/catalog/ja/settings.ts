@@ -9,8 +9,11 @@ export const settings = {
 
   "settings.telemetry.title": "利用統計",
   "settings.telemetry.description":
-    "workerは、バージョンと規模の範囲を含む匿名のレポートを1日1回送信します。",
-  "settings.telemetry.checkbox": "利用統計レポートを送信する",
+    "許可した場合、workerは、バージョンと規模の範囲を含む匿名のレポートを1日1回送信します。",
+  "settings.telemetry.send": "匿名の利用統計レポートを送信する",
+  "settings.telemetry.dontSend": "送信しない",
+  "settings.telemetry.unanswered": "未選択",
+  "settings.telemetry.required": "利用統計レポートを送信するかどうかを選択してください",
   "settings.telemetry.on": "オン",
   "settings.telemetry.off": "オフ",
   "settings.telemetry.summaryOn": "利用統計はオン",
@@ -54,6 +57,8 @@ export const settings = {
   "settings.telemetry.report.lastDate": "前回の試行",
   "settings.telemetry.report.json": "生のJSON",
   "settings.telemetry.notice": "{date}から、匿名の利用統計レポートの毎日送信が始まります。",
+  "settings.telemetry.ask":
+    "このインストールで匿名の利用統計レポートを送信するかどうかを選択してください。選択するまで何も送信されません。",
   "settings.telemetry.dismiss": "利用統計の通知を非表示にする",
   "settings.telemetry.turnOff": "利用統計をオフにする",
   "settings.telemetry.turnOffDescription":

@@ -64,9 +64,10 @@ export async function clearTelemetryState(trx: Transaction<DB>): Promise<void> {
   await trx.deleteFrom("setting").where("key", "=", STATE_KEY).execute();
 }
 
-function disabledReason(config: AppConfig, enabled: boolean): TelemetryStatus["reason"] {
+function disabledReason(config: AppConfig, enabled: boolean | null): TelemetryStatus["reason"] {
   if (config.env !== "production") return "stand";
   if (!config.telemetry.enabled) return "config";
+  if (enabled === null) return "unanswered";
   if (!enabled) return "admin";
   return undefined;
 }
@@ -109,7 +110,7 @@ export async function getTelemetryStatus(
   db: SettingsDb,
   config: AppConfig,
   clock: Clock,
-  enabled: boolean,
+  enabled: boolean | null,
 ): Promise<TelemetryStatus> {
   const reason = disabledReason(config, enabled);
   const state = reason ? undefined : await readState(db);

@@ -165,7 +165,14 @@ export function TableCheckbox({
   onToggle: () => void;
 }) {
   return (
-    <label className="opt gap-ui-8" style={{ cursor: disabled ? "default" : "pointer" }}>
+    <label
+      className="relative z-1 opt gap-ui-8"
+      style={{ cursor: disabled ? "default" : "pointer" }}
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (event.key === " ") event.stopPropagation();
+      }}
+    >
       <span
         style={{
           position: "relative",

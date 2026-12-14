@@ -111,4 +111,4 @@ description: "dopusk 简体中文文档与官网的规范译法和排版约定�
 | out of the SSO path | 不在 SSO 登录路径中 | 权限服务独立于工具自身的登录认证链路，故障不影响已有权限 |
 | self-hosted | 自托管 | 部署在用户自有基础设施上的运行方式 |
 | break-glass | 应急 | 仅在面板或常规途径不可用时使用的 CLI 紧急操作（`dopusk admin`） |
-| usage reports / telemetry | 匿名使用统计 | 可关闭的每日匿名版本与规模范围上报 |
+| usage reports / telemetry | 匿名使用统计 | 仅在管理员同意后发送的每日匿名版本与规模范围上报 |
