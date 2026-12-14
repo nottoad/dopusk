@@ -385,3 +385,16 @@ export function PinIcon({ size = 16, filled = false }: { size?: number; filled?:
     </svg>
   );
 }
+
+export function GroupIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 16 16" fill="none">
+      <path
+        d="M2.5 3.5H13.5M5.5 8H13.5M5.5 12.5H13.5M2.5 3.5V12.5"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="square"
+      />
+    </svg>
+  );
+}

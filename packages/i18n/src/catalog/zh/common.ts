@@ -29,6 +29,8 @@ export const common = {
   "common.retry": "重试",
   "common.reset": "重置",
   "common.resetFilters": "重置筛选",
+  "common.filters": "筛选",
+  "common.showCount": "显示 {count}",
   "common.clearSelection": "清除选择",
   "common.sending": "发送中…",
   "common.moreActions": "更多操作",
