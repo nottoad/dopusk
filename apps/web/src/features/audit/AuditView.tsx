@@ -314,7 +314,7 @@ export function AuditView({ search, onSearchChange, onReset }: AuditViewProps) {
             onSearchChange={onSearchChange}
             onReset={onReset}
           />
-          {isRefreshing ? <span className="sm mu">{t("audit.refreshing")}</span> : null}
+          {isRefreshing ? <span className="sm mu tb-wide">{t("audit.refreshing")}</span> : null}
         </PanelHeader>
 
         <PanelBody>

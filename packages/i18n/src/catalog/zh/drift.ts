@@ -41,9 +41,7 @@ export const drift = {
 
   "drift.searchPlaceholder": "权限、账号或人员",
   "drift.searchAria": "搜索漂移项与对账记录",
-  "drift.filterSystemAria": "按系统筛选",
   "drift.filterAllSystems": "全部系统",
-  "drift.filterKindAria": "按漂移类型筛选",
   "drift.filterAllManagement": "任何管理模式",
   "drift.filterAllKinds": "全部",
   "drift.filterExtra": "多余权限",
@@ -52,6 +50,10 @@ export const drift = {
   "drift.filterAccount": "账号状态",
   "drift.filterDirectRole": "直接角色",
 
+  "drift.filterGroupDirection": "方向",
+  "drift.filterGroupDiffers": "差异内容",
+  "drift.managedByDopuskShort": "dopusk",
+  "drift.managedByLeadsShort": "团队负责人",
   "drift.col.access": "权限",
   "drift.col.mode": "生效模式",
   "drift.col.account": "账号与人员",

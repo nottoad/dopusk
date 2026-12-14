@@ -246,4 +246,44 @@ describe("@dopusk/web metrics report", () => {
     );
     expect(extraInput).toHaveProperty("value", "4");
   });
+
+  it("keeps the filters in one toolbar row: Reset only while a filter is active, the rest behind Filters", async () => {
+    useAdminMocks();
+    renderMetricsRoute("/admin/metrics");
+
+    const toolbar = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>(".panel-h.tools");
+      if (!found) throw new Error("toolbar not rendered yet");
+      return found;
+    });
+    expect(within(toolbar).getByRole("combobox", { name: /Period/ })).toBeTruthy();
+    expect(within(toolbar).queryByRole("button", { name: "Reset filters" })).toBeNull();
+    expect(within(toolbar).getByRole("button", { name: "Filters" })).toBeTruthy();
+    expect(toolbar.querySelector(":scope > .fld-filter, :scope > form, :scope > .acts")).toBeNull();
+  });
+
+  it("counts an active period on Filters and resets it from the toolbar", async () => {
+    useAdminMocks();
+    renderMetricsRoute("/admin/metrics?period=90d");
+
+    const filtersButton = await screen.findByRole("button", { name: /^Filters/ });
+    expect(filtersButton.textContent).toBe("Filters · 1");
+    expect(screen.getByRole("combobox", { name: /Period/ }).textContent).toContain("90 days");
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Reset filters" })).toBeNull());
+    expect(screen.getByRole("button", { name: "Filters" })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: /Period/ }).textContent).toContain("30 days");
+  });
+
+  it("opens every filter in the Filters drawer, including the dates of a custom period", async () => {
+    useAdminMocks();
+    renderMetricsRoute(`/admin/metrics?${CUSTOM_PERIOD}`);
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Filters/ }));
+    const drawer = await screen.findByRole("dialog", { name: "Filters" });
+    expect(within(drawer).getByLabelText("Period")).toBeTruthy();
+    expect(within(drawer).getByLabelText("From")).toHaveProperty("value", "2026-11-01");
+    expect(within(drawer).getByLabelText("To")).toHaveProperty("value", "2026-11-30");
+  });
 });

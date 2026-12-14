@@ -11,13 +11,15 @@ import {
   Button,
   EmptyState,
   FilterSelect,
+  FiltersButton,
+  FiltersDrawer,
   PageHead,
   Panel,
   PanelBody,
   PanelFooter,
   PanelHeader,
-  PillGroup,
   SearchIcon,
+  SelectField,
   SkeletonRows,
   Tabs,
   useToast,
@@ -35,7 +37,10 @@ import {
   reconcileSummaryQueryOptions,
   refreshSystemSnapshotMutationOptions,
   systemKeys,
+  systemsQueryOptions,
 } from "../../services";
+import { type SystemSelection, systemFilterModel } from "../applications/applicationOptions";
+import { SystemFilterField, SystemFilterSelect } from "../catalog/SystemFilter";
 import { ModeListState } from "../governance/ModeListState";
 import { formatCountWithMore, ShowMoreButton } from "../lists/ShowMoreButton";
 import { useInfiniteList } from "../lists/useInfiniteList";
@@ -175,6 +180,8 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
     [filters.system],
   );
 
+  const systemsQuery = useQuery({ ...systemsQueryOptions(), enabled: isAdmin });
+
   const openUnfilteredQuery = useQuery({
     ...driftListQueryOptions({ open: true }),
     enabled: isAdmin,
@@ -238,6 +245,7 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
     null,
   );
   const [linkTarget, setLinkTarget] = useState<DriftItem | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const summary = summaryQuery.data;
   const openUnfilteredItems = openUnfilteredQuery.data?.items ?? [];
@@ -256,14 +264,6 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
     () => rawRuns.filter((run) => matchesRunQuery(run, normalizedQuery)),
     [normalizedQuery, rawRuns],
   );
-
-  const systemOptions = useMemo(() => {
-    const systems = summary?.systems ?? [];
-    return [
-      { value: "", label: t("drift.filterAllSystems") },
-      ...systems.map((s) => ({ value: s.system.code, label: s.system.name })),
-    ];
-  }, [summary?.systems, t]);
 
   const handleRefreshSnapshot = (systemCode: string) => {
     setRefreshErrors((prev) => ({ ...prev, [systemCode]: null }));
@@ -540,6 +540,67 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
     onFiltersChange({ tab: filters.tab });
   };
 
+  // The summary names systems without their connector type; the System filter groups by it.
+  const systemTypes = new Map(
+    systemsQuery.data?.items.map((item) => [item.code, item.type] as const),
+  );
+  const systemFilter = systemFilterModel({
+    systems: (summary?.systems ?? []).map(({ system }) => ({
+      code: system.code,
+      name: system.name,
+      type: systemTypes.get(system.code),
+    })),
+    selection: { system: filters.system },
+    filterLabel: t("catalog.systemFilterLabel"),
+    allLabel: t("drift.filterAllSystems"),
+    t,
+  });
+  const selectSystem = ({ system }: SystemSelection) => {
+    onFiltersChange({ ...filters, system });
+  };
+
+  const kindValue: DriftKindFilter = filters.kind ?? "all";
+  const selectKind = (kind: DriftKindFilter) => {
+    onFiltersChange({ ...filters, kind: kind === "all" ? undefined : kind });
+  };
+  const allKindsOption: { value: DriftKindFilter; label: string } = {
+    value: "all",
+    label: t("drift.filterAllKinds"),
+  };
+  const kindGroups: { label: string; options: { value: DriftKindFilter; label: string }[] }[] = [
+    {
+      label: t("drift.filterGroupDirection"),
+      options: [
+        { value: "extra", label: t("drift.filterExtra") },
+        { value: "missing", label: t("drift.filterMissing") },
+      ],
+    },
+    {
+      label: t("drift.filterGroupDiffers"),
+      options: [
+        { value: "object", label: t("drift.filterObject") },
+        { value: "account", label: t("drift.filterAccount") },
+        { value: "direct_role", label: t("drift.filterDirectRole") },
+      ],
+    },
+  ];
+
+  type ManagedByValue = NonNullable<DriftFilters["managedBy"]> | "";
+  const managedByOptions: { value: ManagedByValue; label: string }[] = [
+    { value: "", label: t("drift.filterAllManagement") },
+    { value: "dopusk", label: t("drift.managedByDopuskShort") },
+    { value: "leads", label: t("drift.managedByLeadsShort") },
+  ];
+  const selectManagedBy = (managedBy: ManagedByValue) => {
+    onFiltersChange({ ...filters, managedBy: managedBy || undefined });
+  };
+
+  const activeFilterCount =
+    Number(Boolean(filters.system)) +
+    Number(filters.tab !== "runs" && Boolean(filters.kind)) +
+    Number(filters.tab !== "runs" && Boolean(filters.managedBy)) +
+    Number(Boolean(filters.entitlement));
+
   const activeTabQuery =
     filters.tab === "drift"
       ? openDriftQuery
@@ -553,6 +614,13 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
       : filters.tab === "closed"
         ? closedCanLoadMore
         : runsCanLoadMore;
+
+  const activeVisibleCount =
+    filters.tab === "drift"
+      ? filteredOpenItems.length
+      : filters.tab === "closed"
+        ? filteredClosedItems.length
+        : filteredRuns.length;
 
   const lostConnectionQuery =
     summaryQuery.isError && summaryQuery.data
@@ -761,7 +829,7 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
 
       <Panel>
         <PanelHeader tools>
-          <div className="fld c fld-filter">
+          <div className="fld c fld-filter tb-q">
             <SearchIcon />
             <input
               type="search"
@@ -780,64 +848,98 @@ export function DriftView({ filters, onFiltersChange }: DriftViewProps) {
             />
           </div>
 
-          {systemOptions.length > 1 ? (
-            <PillGroup
-              label={t("drift.filterSystemAria")}
-              value={filters.system ?? ""}
-              onValueChange={(nextSystem) =>
-                onFiltersChange({
-                  ...filters,
-                  system: nextSystem || undefined,
-                })
-              }
-              options={systemOptions}
+          {systemFilter.shown ? (
+            <SystemFilterSelect
+              model={systemFilter}
+              label={t("catalog.systemFilterLabel")}
+              onSelect={selectSystem}
+              className="tb-1"
             />
           ) : null}
 
           {filters.tab !== "runs" ? (
-            <PillGroup
-              label={t("drift.filterKindAria")}
-              value={(filters.kind ?? "all") as DriftKindFilter}
-              onValueChange={(nextKind) =>
-                onFiltersChange({
-                  ...filters,
-                  kind: nextKind === "all" ? undefined : nextKind,
-                })
-              }
-              options={[
-                { value: "all", label: t("drift.filterAllKinds") },
-                { value: "extra", label: t("drift.filterExtra") },
-                { value: "missing", label: t("drift.filterMissing") },
-                { value: "object", label: t("drift.filterObject") },
-                { value: "account", label: t("drift.filterAccount") },
-                { value: "direct_role", label: t("drift.filterDirectRole") },
-              ]}
-            />
+            <>
+              <FilterSelect
+                label={t("drift.col.kind")}
+                options={[allKindsOption]}
+                groups={kindGroups}
+                value={kindValue}
+                onValueChange={selectKind}
+                active={kindValue !== "all"}
+                className="tb-wide"
+              />
+              <FilterSelect
+                label={t("common.managedBy")}
+                options={managedByOptions}
+                value={filters.managedBy ?? ""}
+                onValueChange={selectManagedBy}
+                active={Boolean(filters.managedBy)}
+                renderValue={(option, value) =>
+                  value === "" ? t("common.all") : (option?.label ?? value)
+                }
+                className="tb-wide"
+              />
+            </>
           ) : null}
-
-          {filters.tab !== "runs" ? (
-            <FilterSelect
-              ariaLabel={t("common.managedBy")}
-              value={filters.managedBy ?? ""}
-              onValueChange={(managedBy) =>
-                onFiltersChange({ ...filters, managedBy: managedBy || undefined })
-              }
-              options={[
-                { value: "", label: t("drift.filterAllManagement") },
-                { value: "dopusk", label: t("common.managedBy.dopusk") },
-                { value: "leads", label: t("common.managedBy.leads") },
-              ]}
-            />
-          ) : null}
-
-          <span className="sp" />
 
           {hasActiveFilters ? (
-            <Button variant="tertiary" size="sm" onClick={resetFilters}>
-              {t("common.resetFilters")}
+            <Button
+              variant="tertiary"
+              size="sm"
+              className="tb-x"
+              aria-label={t("common.resetFilters")}
+              onClick={resetFilters}
+            >
+              {t("common.reset")}
             </Button>
           ) : null}
+
+          <FiltersButton
+            label={t("common.filters")}
+            activeCount={activeFilterCount}
+            onClick={() => setFiltersOpen(true)}
+          />
         </PanelHeader>
+
+        <FiltersDrawer
+          open={filtersOpen}
+          onOpenChange={setFiltersOpen}
+          title={t("common.filters")}
+          closeLabel={t("common.close")}
+          applyLabel={t("common.showCount", {
+            count: formatCountWithMore(activeVisibleCount, activeCanLoadMore, t),
+          })}
+          resetLabel={t("common.resetFilters")}
+          onReset={resetFilters}
+          canReset={hasActiveFilters}
+        >
+          {systemFilter.shown ? (
+            <SystemFilterField
+              id="drift-drawer-system"
+              model={systemFilter}
+              label={t("catalog.systemFilterLabel")}
+              onSelect={selectSystem}
+            />
+          ) : null}
+          {filters.tab !== "runs" ? (
+            <>
+              <SelectField
+                id="drift-drawer-kind"
+                label={t("drift.col.kind")}
+                options={[allKindsOption, ...kindGroups.flatMap((group) => group.options)]}
+                value={kindValue}
+                onValueChange={selectKind}
+              />
+              <SelectField
+                id="drift-drawer-managed-by"
+                label={t("common.managedBy")}
+                options={managedByOptions}
+                value={filters.managedBy ?? ""}
+                onValueChange={selectManagedBy}
+              />
+            </>
+          ) : null}
+        </FiltersDrawer>
 
         <PanelBody>
           {filters.tab === "drift" ? (
