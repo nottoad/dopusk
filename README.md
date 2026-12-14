@@ -186,6 +186,7 @@ Full documentation index by audience: [docs/index.md](docs/index.md).
 ## Contributing
 
 Issues and pull requests are welcome; the maintainer reviews and merges every change.
+Ask questions and share ideas in [GitHub Discussions](https://github.com/nottoad/dopusk/discussions).
 Start with [CONTRIBUTING.md](CONTRIBUTING.md): rules, local checks, Conventional Commits and the
 DCO sign-off (`git commit -s`, no CLA). To run the working environment, follow [Quick start](#quick-start).
 Rules for humans and AI agents: [AGENTS.md](AGENTS.md).

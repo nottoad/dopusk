@@ -187,6 +187,7 @@ bun run stand:seed   # 写入示例权限目录、系统负责人以及 @example
 ## 参与贡献
 
 欢迎提交 Issue 与 Pull Request；维护者会审阅并合并每一项变更。
+提问与分享想法请前往 [GitHub Discussions](https://github.com/nottoad/dopusk/discussions)。
 请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)：了解项目规范、本地检查命令、Conventional Commits 以及
 DCO 签署要求（`git commit -s`，无需签署 CLA）。如需搭建开发环境，请参照 [快速开始](#快速开始)。
 面向人类贡献者与 AI 智能体的规则见 [AGENTS.md](AGENTS.md)。
@@ -197,4 +198,4 @@ DCO 签署要求（`git commit -s`，无需签署 CLA）。如需搭建开发环
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: 6bb4457848b43699810ac7d671379695b6e80f2020c679ce276b8e14d6b6ccfb)
+[//]: # (dopusk-en-source: 778caa988d8b7d3ab8f0cb833655af67409461ba35a54a00dd575d68a167f3c3)

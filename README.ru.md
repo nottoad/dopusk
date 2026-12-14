@@ -190,6 +190,7 @@ bun run stand:seed   # примерный каталог, владельцы с�
 ## Участие
 
 Issues и pull requests приветствуются; мейнтейнер проверяет и вливает каждое изменение.
+Вопросы и идеи — в [GitHub Discussions](https://github.com/nottoad/dopusk/discussions).
 Начните с [CONTRIBUTING.md](CONTRIBUTING.md): правила, локальные проверки, Conventional Commits и
 sign-off DCO (`git commit -s`, без CLA). Чтобы поднять рабочее окружение, следуйте [Быстрому старту](#быстрый-старт).
 Правила для людей и AI-агентов: [AGENTS.md](AGENTS.md).
@@ -202,4 +203,4 @@ sign-off DCO (`git commit -s`, без CLA). Чтобы поднять рабоч
 
 [Apache License 2.0](LICENSE).
 
-[//]: # (dopusk-en-source: 6bb4457848b43699810ac7d671379695b6e80f2020c679ce276b8e14d6b6ccfb)
+[//]: # (dopusk-en-source: 778caa988d8b7d3ab8f0cb833655af67409461ba35a54a00dd575d68a167f3c3)

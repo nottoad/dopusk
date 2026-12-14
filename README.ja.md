@@ -187,6 +187,7 @@ bun run stand:seed   # サンプルのカタログ、システムオーナー、
 ## コントリビュート
 
 Issueとプルリクエストを歓迎します。メンテナーがすべての変更をレビューし、マージします。
+質問やアイデアは[GitHub Discussions](https://github.com/nottoad/dopusk/discussions)へどうぞ。
 まず[CONTRIBUTING.md](CONTRIBUTING.md)をお読みください。ルール、ローカルチェック、Conventional Commits、DCOの署名（`git commit -s`、CLAは不要）がまとまっています。開発環境の構築は[クイックスタート](#クイックスタート)に従ってください。
 人間のコントリビューターとAIエージェントのためのルールは[AGENTS.md](AGENTS.md)にあります。
 
@@ -196,4 +197,4 @@ Issueとプルリクエストを歓迎します。メンテナーがすべての
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: 6bb4457848b43699810ac7d671379695b6e80f2020c679ce276b8e14d6b6ccfb)
+[//]: # (dopusk-en-source: 778caa988d8b7d3ab8f0cb833655af67409461ba35a54a00dd575d68a167f3c3)
