@@ -5,7 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import { msw } from "msw/vite";
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, type HtmlTagDescriptor, type Plugin } from "vite";
 
 const webDir = dirname(fileURLToPath(import.meta.url));
 const verifyMocksScript = resolve(webDir, "src/mocks/verify.ts");
@@ -79,11 +79,13 @@ function serializeBootMessages(messages: BootMessages): string {
   return JSON.stringify(messages).replaceAll("<", "\\u003c");
 }
 
-function bootHtmlPlugin(): Plugin {
+export function bootHtmlPlugin(): Plugin & {
+  transformIndexHtml: (html: string) => { html: string; tags: HtmlTagDescriptor[] };
+} {
   let cachedMessages: BootMessages | undefined;
   return {
     name: "dopusk-boot-html",
-    transformIndexHtml(html) {
+    transformIndexHtml(html: string) {
       const marker = '<p class="boot-text" data-boot-message></p>';
       if (!html.includes(marker)) {
         throw new Error("apps/web/index.html is missing the [data-boot-message] placeholder");
@@ -99,7 +101,7 @@ function bootHtmlPlugin(): Plugin {
             tag: "script",
             attrs: { type: "application/json", id: "boot-i18n" },
             children: serializeBootMessages(cachedMessages),
-            injectTo: "head",
+            injectTo: "head" as const,
           },
         ],
       };

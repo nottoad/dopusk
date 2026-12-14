@@ -5,11 +5,13 @@ import { describe, expect, it, vi } from "vitest";
 import {
   type BootLocale,
   type BootMessages,
+  type BootWindow,
   bootPanel,
   readBootMessages,
   resolveBootLocale,
   resolveBootTheme,
 } from "../src/boot";
+import { bootHtmlPlugin } from "../vite.config";
 
 const INDEX_HTML_PATH = resolve(import.meta.dirname, "../index.html");
 
@@ -41,14 +43,25 @@ const TEST_MESSAGES: BootMessages = {
 };
 
 function createBootDocument(withMessages = true): Document {
-  const html = readFileSync(INDEX_HTML_PATH, "utf8");
-  const doc = new DOMParser().parseFromString(html, "text/html");
-  if (withMessages) {
-    const script = doc.createElement("script");
-    script.type = "application/json";
-    script.id = "boot-i18n";
-    script.textContent = JSON.stringify(TEST_MESSAGES);
-    doc.head.append(script);
+  const rawHtml = readFileSync(INDEX_HTML_PATH, "utf8");
+  if (!withMessages) {
+    return new DOMParser().parseFromString(rawHtml, "text/html");
+  }
+  const transformed = bootHtmlPlugin().transformIndexHtml(rawHtml);
+  const doc = new DOMParser().parseFromString(transformed.html, "text/html");
+  for (const tag of transformed.tags) {
+    const el = doc.createElement(tag.tag);
+    for (const [name, value] of Object.entries(tag.attrs ?? {})) {
+      if (typeof value === "string") {
+        el.setAttribute(name, value);
+      } else if (value === true) {
+        el.setAttribute(name, "");
+      }
+    }
+    if (typeof tag.children === "string") {
+      el.textContent = tag.children;
+    }
+    doc.head.append(el);
   }
   return doc;
 }
@@ -60,47 +73,28 @@ function createFakeWindow(
     languages?: readonly string[];
     darkOs?: boolean;
   } = {},
-) {
+): BootWindow {
   const map = new Map(Object.entries(options.storage ?? {}));
-  const localStorage = {
+  const localStorage: BootWindow["localStorage"] = {
     getItem: (key: string) => {
       if (options.throwStorage) throw new Error("SecurityError");
       return map.get(key) ?? null;
     },
-    setItem: (key: string, value: string) => {
-      if (options.throwStorage) throw new Error("SecurityError");
-      map.set(key, value);
-    },
-    removeItem: (key: string) => {
-      map.delete(key);
-    },
-    clear: () => {
-      map.clear();
-    },
-    key: () => null,
-    length: 0,
-  } as Storage;
+  };
 
   const languages = options.languages ?? ["en-US"];
-  const navigator = {
+  const navigator: BootWindow["navigator"] = {
     languages,
     language: languages[0] ?? "en-US",
-  } as unknown as Navigator;
+  };
 
-  const matchMedia = ((query: string) => ({
+  const matchMedia: BootWindow["matchMedia"] = (query: string) => ({
     matches: query === "(prefers-color-scheme: dark)" && Boolean(options.darkOs),
-    media: query,
-    onchange: null,
-    addListener: () => {},
-    removeListener: () => {},
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    dispatchEvent: () => false,
-  })) as unknown as Window["matchMedia"];
+  });
 
-  const location = {
+  const location: BootWindow["location"] = {
     reload: vi.fn(),
-  } as unknown as Location;
+  };
 
   return { localStorage, navigator, matchMedia, location };
 }
@@ -126,6 +120,31 @@ describe("panel boot shell", () => {
     const styleText = doc.querySelector("style")?.textContent ?? "";
     expect(styleText).toContain("prefers-color-scheme: dark");
     expect(styleText).toContain(":root.dk.dark");
+  });
+
+  it("injects localized loading copy and valid 4-locale #boot-i18n JSON via bootHtmlPlugin().transformIndexHtml", () => {
+    const rawHtml = readFileSync(INDEX_HTML_PATH, "utf8");
+    const transformed = bootHtmlPlugin().transformIndexHtml(rawHtml);
+
+    const parsedHtml = new DOMParser().parseFromString(transformed.html, "text/html");
+    expect(parsedHtml.querySelector("[data-boot-message]")?.textContent).toBe(
+      en["app.boot.loading"],
+    );
+
+    const bootScriptTag = transformed.tags.find(
+      (tag) => tag.tag === "script" && tag.attrs?.id === "boot-i18n",
+    );
+    expect(bootScriptTag).toBeDefined();
+    expect(bootScriptTag?.attrs?.type).toBe("application/json");
+    expect(bootScriptTag?.injectTo).toBe("head");
+    expect(typeof bootScriptTag?.children).toBe("string");
+
+    const doc = createBootDocument(true);
+    expect(readBootMessages(doc)).toEqual(TEST_MESSAGES);
+
+    expect(() =>
+      bootHtmlPlugin().transformIndexHtml("<html><body><div id='root'></div></body></html>"),
+    ).toThrow("[data-boot-message]");
   });
 
   it("shows localized loading placeholder while the main module is pending and removes nothing until mount", async () => {

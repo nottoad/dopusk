@@ -9,9 +9,16 @@ export interface BootLocaleCopy {
 
 export type BootMessages = Record<BootLocale, BootLocaleCopy>;
 
+export interface BootWindow {
+  localStorage: Pick<Storage, "getItem">;
+  navigator?: Pick<Navigator, "languages" | "language">;
+  matchMedia?: (query: string) => Pick<MediaQueryList, "matches">;
+  location: Pick<Location, "reload">;
+}
+
 export interface BootPanelOptions {
   doc?: Document;
-  win?: Pick<Window, "localStorage" | "navigator" | "matchMedia" | "location">;
+  win?: BootWindow;
   isDemo?: boolean;
   messages?: BootMessages | null;
   loadMain?: () => Promise<{ bootstrap: () => Promise<void> }>;
@@ -41,7 +48,7 @@ export function parseBootLocale(value: string | null | undefined): BootLocale | 
 }
 
 export function resolveBootLocale(
-  win: Pick<Window, "localStorage" | "navigator">,
+  win: Pick<BootWindow, "localStorage" | "navigator">,
   isDemo: boolean,
 ): BootLocale {
   if (!isDemo) {
@@ -67,7 +74,7 @@ export function resolveBootLocale(
 }
 
 export function resolveBootTheme(
-  win: Pick<Window, "localStorage" | "matchMedia">,
+  win: Pick<BootWindow, "localStorage" | "matchMedia">,
   isDemo: boolean,
 ): "light" | "dark" {
   if (isDemo) {
