@@ -1383,6 +1383,63 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
       expect(secondAuditRows[0]?.details).toMatchObject({ comment: "Offboarding verified" });
     });
 
+    it("returns an archived completed offboarding to working lists when a later disable fails", async () => {
+      const personId = await newHolder("card.reopen");
+      const grantId = await addGrant(personId, "kcA");
+      const requestId = await offboard(personId);
+      await finishDisable(personId, kcSystemId);
+      await finishDisable(personId, glSystemId);
+      await finishRevoke(grantId);
+      await recalculate(personId);
+
+      const archived = await callApi("POST", `/api/requests/${requestId}/archive`, "admin", {});
+      expect(archived.status).toBe(200);
+      expect((await card(requestId)).detail.archivedAt).toBeDefined();
+
+      // Reconcile/drift enqueues a new disable_account after the account was re-enabled externally.
+      clock.advanceBy(MINUTE);
+      await db
+        .insertInto("outbox_task")
+        .values({
+          operation: "disable_account",
+          person_id: personId,
+          system_id: kcSystemId,
+          idempotency_key: `disable_account:${personId}:${kcSystemId}:drift-reopen`,
+          status: "failed",
+          payload: { driftEventId: 1 },
+          last_error: "system_denied",
+          finished_at: clock.now(),
+        })
+        .execute();
+      await recalculate(personId);
+
+      const reopened = (await card(requestId)).detail;
+      expect(reopened.status).toBe("failed");
+      expect(reopened.closedAt).toBeUndefined();
+      expect(reopened.archivedAt).toBeUndefined();
+      expect(reopened.canArchive).toBe(false);
+
+      const activeList = await callApi("GET", "/api/requests?scope=all&archive=active", "admin");
+      expect(activeList.status).toBe(200);
+      const activeItems = ((await activeList.json()) as { items: { id: number }[] }).items;
+      expect(activeItems.some((item) => item.id === requestId)).toBe(true);
+
+      const archivedList = await callApi(
+        "GET",
+        "/api/requests?scope=all&archive=archived",
+        "admin",
+      );
+      expect(archivedList.status).toBe(200);
+      const archivedItems = ((await archivedList.json()) as { items: { id: number }[] }).items;
+      expect(archivedItems.some((item) => item.id === requestId)).toBe(false);
+
+      // Retrying the failed offboarding keeps it in working lists and out of the archive.
+      expect((await retry(requestId)).status).toBe(202);
+      const retrying = (await card(requestId)).detail;
+      expect(retrying.status).toBe("in_progress");
+      expect(retrying.archivedAt).toBeUndefined();
+    });
+
     it("queues only the failed steps again, once, together with the audit record", async () => {
       const personId = await newHolder("card.retry");
       const done = await addGrant(personId, "kcA");
