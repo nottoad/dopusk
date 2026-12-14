@@ -26,6 +26,7 @@
 
 [功能特性](#功能特性) · [连接器](#连接器) · [架构](#架构) · [快速开始](#快速开始) · [文档](#文档) · [参与贡献](#参与贡献)
 
+[![试用在线演示](https://img.shields.io/badge/Try_the_live_demo-dopusk.dev%2Fdemo-0969da?style=for-the-badge)](https://dopusk.dev/demo/)
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Nottoad/dopusk?quickstart=1)
 
 <img alt="dopusk Web 面板：等待审批的权限申请、权限目录与对账报告" src="docs/screens/readme/hero-light.png#gh-light-mode-only" width="100%">
@@ -115,7 +116,7 @@ dopusk 定期发布 CalVer 版本（`YYYY.M.MICRO`）。可在 [GitHub Releases]
 
 ## 快速开始
 
-点击 [在 Codespaces 中打开](https://codespaces.new/Nottoad/dopusk?quickstart=1) 即可使用示例数据运行最新版本。面板启动后，按[转发地址说明](docs/INSTALL.md#try-it-in-github-codespaces)执行下方的登录与申请体验步骤。
+可以先在浏览器中试用[在线演示](https://dopusk.dev/demo/)：使用虚构数据的面板，无需安装，也不会保存任何内容。点击 [在 Codespaces 中打开](https://codespaces.new/Nottoad/dopusk?quickstart=1) 即可使用示例数据运行最新版本。面板启动后，按[转发地址说明](docs/INSTALL.md#try-it-in-github-codespaces)执行下方的登录与申请体验步骤。
 
 本地体验环境通过 Docker Compose 启动 PostgreSQL、Keycloak 测试 realm、Mailpit、GitLab 模拟服务、`api` 与 `worker`。以下步骤将带您从克隆仓库到完成一次由 dopusk 申请、审批并授予权限的全流程。
 
@@ -195,4 +196,4 @@ DCO 签署要求（`git commit -s`，无需签署 CLA）。如需搭建开发环
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: 99360c392c80f8e073caed9e0e5be5357704651f535f26a69960806552ebf2d1)
+[//]: # (dopusk-en-source: 04a4bb78f9ff33bebab32399768c637c819831f126c6c86b07ec084bbb504d07)

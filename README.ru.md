@@ -26,6 +26,7 @@ Self-hosted управление жизненным циклом доступо�
 
 [Возможности](#возможности) · [Коннекторы](#коннекторы) · [Архитектура](#архитектура) · [Быстрый старт](#быстрый-старт) · [Документация](#документация) · [Участие](#участие)
 
+[![Попробовать живое демо](https://img.shields.io/badge/Try_the_live_demo-dopusk.dev%2Fdemo-0969da?style=for-the-badge)](https://dopusk.dev/demo/)
 [![Открыть в GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Nottoad/dopusk?quickstart=1)
 
 <picture>
@@ -119,7 +120,7 @@ dopusk никогда не стоит на пути входа в ваши ин�
 
 ## Быстрый старт
 
-[Откройте в Codespaces](https://codespaces.new/Nottoad/dopusk?quickstart=1), чтобы запустить последний релиз с демонстрационными данными. Когда откроется панель, пройдите шаги входа и подачи заявки ниже по [перенаправленным адресам](docs/ru/INSTALL.md#попробовать-в-github-codespaces).
+Сначала можно попробовать [живое демо](https://dopusk.dev/demo/) прямо в браузере: панель на вымышленных данных, ничего не нужно устанавливать, и ничего не сохраняется. [Откройте в Codespaces](https://codespaces.new/Nottoad/dopusk?quickstart=1), чтобы запустить последний релиз с демонстрационными данными. Когда откроется панель, пройдите шаги входа и подачи заявки ниже по [перенаправленным адресам](docs/ru/INSTALL.md#попробовать-в-github-codespaces).
 
 Локальный стенд поднимает PostgreSQL, тестовый realm Keycloak, Mailpit, стаб GitLab, `api` и `worker` в Docker Compose. Шаги ниже проведут от клона репозитория до доступа, который dopusk запросил, согласовал и выдал.
 
@@ -200,4 +201,4 @@ sign-off DCO (`git commit -s`, без CLA). Чтобы поднять рабоч
 
 [Apache License 2.0](LICENSE).
 
-[//]: # (dopusk-en-source: 99360c392c80f8e073caed9e0e5be5357704651f535f26a69960806552ebf2d1)
+[//]: # (dopusk-en-source: 04a4bb78f9ff33bebab32399768c637c819831f126c6c86b07ec084bbb504d07)

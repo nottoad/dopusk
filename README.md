@@ -26,6 +26,7 @@ English · [Русский](README.ru.md) · [简体中文](README.zh.md) · [�
 
 [Features](#features) · [Connectors](#connectors) · [Architecture](#architecture) · [Quick start](#quick-start) · [Documentation](#documentation) · [Contributing](#contributing)
 
+[![Try the live demo](https://img.shields.io/badge/Try_the_live_demo-dopusk.dev%2Fdemo-0969da?style=for-the-badge)](https://dopusk.dev/demo/)
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Nottoad/dopusk?quickstart=1)
 
 <img alt="dopusk web panel: an access request awaiting approval, the access catalog and the reconciliation report" src="docs/screens/readme/hero-light.png#gh-light-mode-only" width="100%">
@@ -115,7 +116,7 @@ dopusk publishes regular CalVer releases (`YYYY.M.MICRO`). Find published versio
 
 ## Quick start
 
-[Open in Codespaces](https://codespaces.new/Nottoad/dopusk?quickstart=1) to run the latest release with sample data. Once the panel opens, follow the sign-in and request steps below using the [forwarded addresses](docs/INSTALL.md#try-it-in-github-codespaces).
+Try the [live demo](https://dopusk.dev/demo/) in your browser first: the web panel on fictional data, with nothing to install and nothing saved. [Open in Codespaces](https://codespaces.new/Nottoad/dopusk?quickstart=1) to run the latest release with sample data. Once the panel opens, follow the sign-in and request steps below using the [forwarded addresses](docs/INSTALL.md#try-it-in-github-codespaces).
 
 The local stand runs PostgreSQL, a Keycloak fixture realm, Mailpit, a GitLab stub, `api` and `worker` in Docker Compose. The steps below take you from a clone to an access that dopusk requested, approved and granted.
 

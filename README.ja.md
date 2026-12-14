@@ -26,6 +26,7 @@
 
 [機能](#機能) · [コネクタ](#コネクタ) · [アーキテクチャ](#アーキテクチャ) · [クイックスタート](#クイックスタート) · [ドキュメント](#ドキュメント) · [コントリビュート](#コントリビュート)
 
+[![ライブデモを試す](https://img.shields.io/badge/Try_the_live_demo-dopusk.dev%2Fdemo-0969da?style=for-the-badge)](https://dopusk.dev/demo/)
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Nottoad/dopusk?quickstart=1)
 
 <img alt="dopuskのWebパネル：承認待ちのアクセス申請、アクセスカタログ、リコンサイルのレポート" src="docs/screens/readme/hero-light.png#gh-light-mode-only" width="100%">
@@ -115,7 +116,7 @@ dopuskはCalVer（`YYYY.M.MICRO`）で定期的にリリースしています。
 
 ## クイックスタート
 
-[Open in Codespaces](https://codespaces.new/Nottoad/dopusk?quickstart=1)から、サンプルデータ入りの最新リリースを実行できます。パネルが開いたら、[転送アドレスの説明](docs/INSTALL.md#try-it-in-github-codespaces)に従って、下記のサインインと申請の手順を試してください。
+まずはブラウザで[ライブデモ](https://dopusk.dev/demo/)を試せます。架空のデータを使ったパネルで、インストールは不要、何も保存されません。[Open in Codespaces](https://codespaces.new/Nottoad/dopusk?quickstart=1)から、サンプルデータ入りの最新リリースを実行できます。パネルが開いたら、[転送アドレスの説明](docs/INSTALL.md#try-it-in-github-codespaces)に従って、下記のサインインと申請の手順を試してください。
 
 ローカル環境は、PostgreSQL、Keycloakのテスト用realm、Mailpit、GitLabのスタブ、`api`、`worker`をDocker Composeで起動します。以下の手順で、クローンから、dopuskによる申請・承認・付与までを一通り体験できます。
 
@@ -194,4 +195,4 @@ Issueとプルリクエストを歓迎します。メンテナーがすべての
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: 99360c392c80f8e073caed9e0e5be5357704651f535f26a69960806552ebf2d1)
+[//]: # (dopusk-en-source: 04a4bb78f9ff33bebab32399768c637c819831f126c6c86b07ec084bbb504d07)
