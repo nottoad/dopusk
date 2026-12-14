@@ -3,10 +3,12 @@ import { selectPlural } from "@dopusk/i18n";
 import {
   Button,
   DateField,
+  FilterSelect,
+  FiltersButton,
+  FiltersDrawer,
   SearchIcon,
   SelectField,
   type SelectOption,
-  SlideDrawer,
   Tag,
   TextField,
   XIcon,
@@ -165,20 +167,6 @@ export function AuditFilterForm({
     return { fields };
   };
 
-  const form = useForm({
-    defaultValues: searchToFormValues(search),
-    validators: {
-      onChange: ({ value }) => validateValues(value),
-      onSubmit: ({ value }) => validateValues(value),
-    },
-    onSubmit: async ({ value }) => {
-      cancelPendingDebounce();
-      if (filterZodSchema.safeParse(value).success) {
-        onSearchChange(formValuesToSearch(value, search.correlationId), { replace: true });
-      }
-    },
-  });
-
   const sheetForm = useForm({
     defaultValues: searchToFormValues(search),
     validators: {
@@ -193,13 +181,11 @@ export function AuditFilterForm({
     },
   });
 
-  // Keep form synced when URL search changes externally (e.g., reset, back/forward, correlation click)
+  // Keep the toolbar synced when URL search changes externally (e.g., reset, back/forward, correlation click)
   useEffect(() => {
     cancelPendingDebounce();
-    const next = searchToFormValues(search);
-    updateFormValues(next);
-    form.reset(next);
-  }, [search, form, cancelPendingDebounce, updateFormValues]);
+    updateFormValues(searchToFormValues(search));
+  }, [search, cancelPendingDebounce, updateFormValues]);
 
   useEffect(() => {
     return () => {
@@ -308,254 +294,156 @@ export function AuditFilterForm({
         });
 
   const hasNonDefault = hasNonDefaultAuditFilters(search);
-  const mobileSheetCount = countActiveSheetFilters(search);
-  const mobileFilterLabel =
-    mobileSheetCount > 0
-      ? t("audit.filtersActiveCount", { count: mobileSheetCount })
-      : t("audit.filters");
+  const activeCount = countActiveSheetFilters(search) + (search.correlationId ? 1 : 0);
+  const isCustomPeriod = formValues.period === "custom";
+  const dateRangeError =
+    isCustomPeriod && formValues.from && formValues.to && formValues.from > formValues.to
+      ? t("audit.filter.dateRangeError")
+      : undefined;
+
+  const clearCorrelation = () => {
+    cancelPendingDebounce();
+    onSearchChange({
+      ...search,
+      correlationId: undefined,
+      period: search.period === "all" ? undefined : search.period,
+    });
+  };
+
+  const renderDate = (
+    id: string,
+    label: string,
+    field: "from" | "to",
+    bounds: { min?: string; max?: string },
+  ) => (
+    <label
+      className={dateRangeError && field === "to" ? "fld c fsel bad tb-wide" : "fld c fsel tb-wide"}
+    >
+      <span className="fsel-t">
+        <span className="fsel-l">{label}</span>
+        <input
+          id={id}
+          type="date"
+          aria-label={label}
+          aria-invalid={dateRangeError && field === "to" ? true : undefined}
+          title={dateRangeError && field === "to" ? dateRangeError : undefined}
+          value={formValues[field]}
+          min={bounds.min}
+          max={bounds.max}
+          onChange={(e) => {
+            applyImmediately({ ...latestValuesRef.current, [field]: e.target.value }, true);
+          }}
+        />
+      </span>
+    </label>
+  );
 
   return (
     <>
-      <form
-        className="d-only w-full"
-        aria-label={t("audit.filtersAria")}
-        onSubmit={(e) => {
-          e.preventDefault();
-          void form.handleSubmit();
-        }}
-      >
-        <div className="acts" style={{ alignItems: "flex-start" }}>
-          <form.Field name="period">
-            {(field) => (
-              <SelectField
-                id="audit-filter-period"
-                compact
-                label={t("audit.filter.period")}
-                options={periodOptions}
-                value={field.state.value}
-                onValueChange={(nextPeriod) => {
-                  field.handleChange(nextPeriod);
-                  const nextValues: FilterFormValues = {
-                    ...latestValuesRef.current,
-                    period: nextPeriod,
-                  };
-                  applyImmediately(nextValues);
-                }}
-              />
-            )}
-          </form.Field>
-
-          {formValues.period === "custom" ? (
-            <>
-              <form.Field name="from">
-                {(field) => (
-                  <DateField
-                    id="audit-filter-from"
-                    compact
-                    label={t("audit.filter.from")}
-                    value={field.state.value}
-                    max={formValues.to || undefined}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      field.handleChange(val);
-                      applyImmediately({ ...latestValuesRef.current, from: val }, true);
-                    }}
-                  />
-                )}
-              </form.Field>
-              <form.Field name="to">
-                {(field) => (
-                  <DateField
-                    id="audit-filter-to"
-                    compact
-                    label={t("audit.filter.to")}
-                    value={field.state.value}
-                    min={formValues.from || undefined}
-                    error={field.state.meta.errors[0]}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      field.handleChange(val);
-                      applyImmediately({ ...latestValuesRef.current, to: val }, true);
-                    }}
-                  />
-                )}
-              </form.Field>
-            </>
-          ) : null}
-
-          <form.Field name="actor">
-            {(field) => (
-              <TextField
-                id="audit-filter-actor"
-                compact
-                type="search"
-                label={t("audit.filter.actor")}
-                placeholder={t("audit.filter.actorPlaceholder")}
-                aria-label={t("audit.filter.actorAria")}
-                value={field.state.value}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  field.handleChange(val);
-                  applyDebounced({ ...latestValuesRef.current, actor: val });
-                }}
-              />
-            )}
-          </form.Field>
-
-          <form.Field name="actorKind">
-            {(field) => (
-              <SelectField
-                id="audit-filter-actor-kind"
-                compact
-                label={t("audit.filter.actorKind")}
-                options={actorKindOptions}
-                value={field.state.value}
-                onValueChange={(nextKind) => {
-                  field.handleChange(nextKind);
-                  applyImmediately({ ...latestValuesRef.current, actorKind: nextKind });
-                }}
-              />
-            )}
-          </form.Field>
-
-          <form.Field name="action">
-            {(field) => (
-              <SelectField
-                id="audit-filter-action"
-                compact
-                label={t("audit.filter.action")}
-                options={actionOptions}
-                value={field.state.value}
-                onValueChange={(nextAction) => {
-                  field.handleChange(nextAction);
-                  applyImmediately({ ...latestValuesRef.current, action: nextAction });
-                }}
-              />
-            )}
-          </form.Field>
-
-          <form.Field name="objectType">
-            {(field) => (
-              <SelectField
-                id="audit-filter-object-type"
-                compact
-                label={t("audit.filter.objectType")}
-                options={objectTypeOptions}
-                value={field.state.value}
-                onValueChange={(nextType) => {
-                  field.handleChange(nextType);
-                  applyImmediately({ ...latestValuesRef.current, objectType: nextType });
-                }}
-              />
-            )}
-          </form.Field>
-
-          <form.Field name="objectId">
-            {(field) => (
-              <TextField
-                id="audit-filter-object-id"
-                compact
-                inputMode="numeric"
-                label={t("audit.filter.objectId")}
-                placeholder={t("audit.filter.objectIdPlaceholder")}
-                value={field.state.value}
-                error={field.state.meta.errors[0]}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  field.handleChange(val);
-                  applyDebounced({ ...latestValuesRef.current, objectId: val });
-                }}
-              />
-            )}
-          </form.Field>
-        </div>
-      </form>
-
-      <div className="m-flex acts w-full">
-        <div className="fld c flex-fill min-w-0">
-          <SearchIcon />
-          <input
-            type="search"
-            value={formValues.actor}
-            aria-label={t("audit.filter.actorAria")}
-            placeholder={t("audit.filter.actorPlaceholder")}
-            onChange={(e) => {
-              const val = e.target.value;
-              form.setFieldValue("actor", val);
-              applyDebounced({ ...latestValuesRef.current, actor: val });
-            }}
-          />
-        </div>
-        <Button variant="secondary" size="sm" onClick={handleOpenSheet}>
-          {mobileFilterLabel}
-        </Button>
+      <div className="fld c fld-filter tb-q">
+        <SearchIcon size={16} />
+        <input
+          type="search"
+          value={formValues.actor}
+          aria-label={t("audit.filter.actorAria")}
+          placeholder={t("audit.filter.actorPlaceholder")}
+          onChange={(e) => applyDebounced({ ...latestValuesRef.current, actor: e.target.value })}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              applyImmediately(latestValuesRef.current, true);
+            }
+          }}
+        />
       </div>
-
-      {search.correlationId || hasNonDefault ? (
-        <div className="acts w-full items-center">
-          {search.correlationId ? (
-            <div className="row gap-ui-8">
-              <Tag tone="now">
-                {t("audit.filter.correlationActive", {
-                  id: search.correlationId.slice(0, 8),
-                })}
-              </Tag>
-              <Button
-                variant="tertiary"
-                size="sm"
-                iconOnly
-                aria-label={t("audit.filter.clearCorrelation")}
-                onClick={() => {
-                  cancelPendingDebounce();
-                  onSearchChange({
-                    ...search,
-                    correlationId: undefined,
-                    period: search.period === "all" ? undefined : search.period,
-                  });
-                }}
-              >
-                <XIcon />
-              </Button>
-            </div>
-          ) : null}
-          <span className="sp" />
-          {hasNonDefault ? (
-            <Button variant="tertiary" size="sm" onClick={handleReset}>
-              {t("common.resetFilters")}
-            </Button>
-          ) : null}
-        </div>
+      <FilterSelect<AuditPeriod>
+        id="audit-filter-period"
+        label={t("audit.filter.period")}
+        options={periodOptions}
+        value={formValues.period}
+        active={formValues.period !== "7d"}
+        onValueChange={(nextPeriod) =>
+          applyImmediately({ ...latestValuesRef.current, period: nextPeriod })
+        }
+        className="tb-1"
+      />
+      {isCustomPeriod ? (
+        <>
+          {renderDate("audit-filter-from", t("audit.filter.from"), "from", {
+            max: formValues.to || undefined,
+          })}
+          {renderDate("audit-filter-to", t("audit.filter.to"), "to", {
+            min: formValues.from || undefined,
+          })}
+        </>
       ) : null}
+      <FilterSelect
+        id="audit-filter-action"
+        label={t("audit.filter.action")}
+        options={actionOptions}
+        value={formValues.action}
+        active={formValues.action !== ALL_OPTION}
+        renderValue={(option, value) =>
+          value === ALL_OPTION ? t("common.all") : (option?.label ?? value)
+        }
+        onValueChange={(nextAction) =>
+          applyImmediately({ ...latestValuesRef.current, action: nextAction })
+        }
+        className={isCustomPeriod ? "tb-more" : "tb-wide"}
+      />
+      <FiltersButton
+        label={t("common.filters")}
+        activeCount={activeCount}
+        tiers={["wide", "compact", "mobile"]}
+        onClick={handleOpenSheet}
+      />
+      {hasNonDefault ? (
+        <Button
+          variant="tertiary"
+          size="sm"
+          className="tb-x"
+          aria-label={t("common.resetFilters")}
+          onClick={handleReset}
+        >
+          {t("common.reset")}
+        </Button>
+      ) : null}
+      <span className="sp" />
 
-      <SlideDrawer
+      <FiltersDrawer
         open={sheetOpen}
         onOpenChange={setSheetOpen}
-        title={t("audit.filters")}
+        title={t("common.filters")}
         closeLabel={t("common.close")}
-        footer={
-          <div className="col gap-ui-8">
-            <Button
-              variant="primary"
-              size="lg"
-              onClick={() => {
-                void sheetForm.handleSubmit();
-              }}
-            >
-              {sheetApplyLabel}
-            </Button>
+        applyLabel={sheetApplyLabel}
+        onApply={() => {
+          void sheetForm.handleSubmit();
+        }}
+        resetLabel={t("common.resetFilters")}
+        onReset={() => {
+          handleReset();
+          setSheetOpen(false);
+        }}
+      >
+        {search.correlationId ? (
+          <div className="row gap-ui-8">
+            <Tag tone="now">
+              {t("audit.filter.correlationActive", { id: search.correlationId.slice(0, 8) })}
+            </Tag>
             <Button
               variant="tertiary"
-              size="md"
+              size="sm"
+              iconOnly
+              aria-label={t("audit.filter.clearCorrelation")}
               onClick={() => {
-                handleReset();
+                clearCorrelation();
                 setSheetOpen(false);
               }}
             >
-              {t("common.resetFilters")}
+              <XIcon />
             </Button>
           </div>
-        }
-      >
+        ) : null}
         <form
           className="col gap-ui-16"
           onSubmit={(e) => {
@@ -694,7 +582,7 @@ export function AuditFilterForm({
             )}
           </sheetForm.Field>
         </form>
-      </SlideDrawer>
+      </FiltersDrawer>
     </>
   );
 }

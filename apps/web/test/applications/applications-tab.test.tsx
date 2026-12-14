@@ -137,7 +137,7 @@ it("sends the application of the address to the catalog list until the filters a
       return HttpResponse.json({ items: [], nextCursor: null });
     }),
     http.get("*/api/catalog/applications", () =>
-      HttpResponse.json({ items: [createApplicationSummary()] }),
+      HttpResponse.json({ items: [{ ...createApplicationSummary(), systemCodes: ["keycloak"] }] }),
     ),
   );
   const { router } = renderApp(ADMIN, `/catalog?applicationId=${MOCK_APPLICATION_ID}`);
@@ -148,6 +148,11 @@ it("sends the application of the address to the catalog list until the filters a
     ),
   );
 
+  // The application is chosen inside the System filter, under the system that has it.
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "System" }).textContent).toBe("SystemGrafana"),
+  );
+
   // The toolbar and the empty state each offer the reset.
   const [reset] = await screen.findAllByRole("button", { name: "Reset filters" });
   if (!reset) throw new Error("Missing the reset button");
@@ -155,9 +160,7 @@ it("sends the application of the address to the catalog list until the filters a
 
   await waitFor(() => expect(router.state.location.search).toEqual({}));
   await waitFor(() => expect(queries.at(-1)).toBe(""));
-  expect(screen.getByRole("combobox", { name: "Application" }).textContent).toContain(
-    "All applications",
-  );
+  expect(screen.getByRole("combobox", { name: "System" }).textContent).toBe("SystemAll");
 });
 
 it("hands the access items of an application over to the management tab", async () => {
