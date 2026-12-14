@@ -1273,12 +1273,13 @@ describe("Catalog reading, access cards and owners", () => {
         status: 200,
         body: {
           items: [
-            application,
+            { ...application, systemCodes: ["keycloak"] },
             {
               id: expect.stringMatching(UUID_RE),
               slug: "unused",
               name: "Unused application",
               mark: null,
+              systemCodes: [],
             },
           ],
         },
