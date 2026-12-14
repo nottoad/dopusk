@@ -50,4 +50,4 @@ description: "按读者角色整理的文档导航：用户与资源负责人、
 
 文档站点 `https://docs.dopusk.dev` 通过 `docs/docs.json` 配置（以 `docs/` 为 Mintlify 根目录，直接从 `main` 分支发布，不保留带版本号的 Markdown 副本；连接 Mintlify GitHub App 与配置 `docs` DNS 记录属于 `maintainer-only`，详见 [RELEASING.md](../RELEASING.md#documentation-site-docs-dopusk-dev)）。仓库的贡献流程与智能体规范位于仓库根目录的 `CONTRIBUTING.md` 与 `AGENTS.md`（英文）。
 
-[//]: # (dopusk-en-source: f34e42315a2c7e9152e442d1ba37fc3bb803651091e6f6f38148da9a39bb62ab)
+[//]: # (dopusk-en-source: 177b5c808f63446fe3fda93b85662e1590a1d720b82002c47a7d6cf88f8d32ce)

@@ -24,7 +24,7 @@ description: "読者別のドキュメント案内：ユーザーとリソース
 | [INSTALL.md](../INSTALL.md)（英語） | HelmとComposeによるインストール、コネクタの設定、シークレット、通知、利用統計、コネクタの検証、緊急時用CLI |
 | [SECURITY-HARDENING.md](../SECURITY-HARDENING.md)（英語） | PostgreSQL、Ingress、Keycloak、SMTPリレーのTLS 1.3ハイブリッド鍵交換、エンドポイントごとの検証、上流の依存関係 |
 | [MCP.md](../MCP.md)（英語） | MCPのトランスポート、委任された認証情報、利用できるツール、監査の帰属 |
-| [TELEMETRY.md](../TELEMETRY.md)（英語） | 匿名の利用統計、管理者の同意、レポートの項目、プレビュー、オプトアウト |
+| [TELEMETRY.md](../TELEMETRY.md)（英語） | 匿名の利用統計、管理者の同意、レポートの項目、プレビュー、無効化 |
 | [Runbooks](../runbooks/index.md)（英語） | インシデント、データベースの復元、コネクタの認証情報やSSH CAの漏洩、サービスの復旧の手順 |
 | `deploy/compose/README.md`（英語） | ローカルテスト用のDocker Compose環境、テストアカウント、Mailpit、時刻の早送り。1台構成の`deploy/compose/minimal/README.md`と`deploy/compose/full/README.md` |
 
@@ -50,4 +50,4 @@ description: "読者別のドキュメント案内：ユーザーとリソース
 
 ドキュメントサイト`https://docs.dopusk.dev`は`docs/docs.json`で設定します（`docs/`をMintlifyのルートディレクトリとし、`main`ブランチから直接公開します。バージョンごとのMarkdownのコピーは保持しません。Mintlify GitHub Appの接続と`docs`DNSレコードの設定は`maintainer-only`です。詳細は[RELEASING.md](../RELEASING.md#documentation-site-docs-dopusk-dev)を参照してください）。リポジトリのコントリビュートの手順とエージェントのルールは、リポジトリルートの`CONTRIBUTING.md`と`AGENTS.md`（英語）にあります。
 
-[//]: # (dopusk-en-source: f34e42315a2c7e9152e442d1ba37fc3bb803651091e6f6f38148da9a39bb62ab)
+[//]: # (dopusk-en-source: 177b5c808f63446fe3fda93b85662e1590a1d720b82002c47a7d6cf88f8d32ce)
