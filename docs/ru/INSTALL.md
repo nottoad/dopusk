@@ -50,13 +50,7 @@ CI рендерит и валидирует все три файла вмест�
 
 ### Статистика использования и исходящий трафик
 
-По умолчанию worker раз в день отправляет [анонимный отчёт](../TELEMETRY.md)
-(англ.) по HTTPS на `telemetry.dopusk.dev/v1/report`. Исходящий трафик
-подчиняется правилам сети для worker. Если приёмник недоступен, worker
-пропускает отправку. Посмотреть отчёт и выключить отправку можно в разделе
-**«Статистика использования»** мастера первой настройки или в
-**«Настройках»**. Для всей инсталляции Helm задайте `telemetry.enabled: false`.
-При развёртывании без chart задайте `DOPUSK_TELEMETRY=off` для API и worker.
+Статистика использования остаётся выключенной, пока администратор не выберет **«Отправлять анонимные отчёты»** на шаге входа в мастере первой настройки, в разделе **«Настройки» → «Статистика использования»** или в напоминании на страницах администратора; выбор **«Не отправлять»** не создаёт идентификатор установки и ничего не отправляет. Обновление существующей установки с миграцией `042_telemetry_consent` сбрасывает сохранённый выбор и удаляет сохранённый идентификатор, чтобы администратора спросили заново. После разрешения worker раз в день отправляет [анонимный отчёт](../TELEMETRY.md) (англ.) по HTTPS на `telemetry.dopusk.dev/v1/report`. Исходящий трафик подчиняется правилам сети для worker. Если приёмник недоступен, worker пропускает отправку. Чтобы выключить отправку для всей инсталляции Helm без запроса в панели, задайте `telemetry.enabled: false`. При развёртывании без chart задайте `DOPUSK_TELEMETRY=off` для API и worker (или `telemetry.enabled: false` в файле конфигурации).
 
 ### Облачная идентичность worker
 
@@ -1352,10 +1346,12 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin list
 kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin set-role <email> admin
 kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin set-role <email> user
 kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
+kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-login> [--ttl <minutes>] [--origin <url>]
 ```
 
 - `set-role` выдаёт или снимает роль администратора, когда сделать это в панели некому: первый администратор, когда вход невозможен, или когда администраторов не осталось.
 - `reactivate` возвращает сотрудника, отключённого по ошибке: он снова активен, вход разблокирован, а задача включает каждую учётную запись, которую отключил dopusk, в Keycloak и GitLab. В системах, где коннектор не умеет включать учётные записи, снимается только отметка об отключении. Доступы не восстанавливаются: запросите доступ заново.
+- `login-link` выпускает короткоживущую одноразовую ссылку для входа действующего незаблокированного пользователя с ролью `admin`, когда OIDC-провайдер недоступен: выполните команду, откройте напечатанный URL `/login#login-link=...` и нажмите **«Войти»**. Подробнее о `--ttl`, `--origin` и записях аудита см. в разделе [Первый администратор и аварийный CLI](./ADMIN.md#первый-администратор-и-аварийный-cli).
 
 ## Справочник настроек
 
@@ -1373,7 +1369,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 | `app.baseUrl` | `https://dopusk.example.com` | Публичный URL панели: база ссылок в уведомлениях и redirect URI OIDC `{app.baseUrl}/api/auth/callback/{auth.providers[].id}` |
 | `bootstrapAdmin` | пусто | Почта первого администратора; пусто или адрес почты |
 | `reconcileCeiling` | пусто | Аварийный выключатель сверки: понижает каждую систему максимум до этого режима. `observe` или `off`; пусто сохраняет потолки систем. `enforce` отклоняется: он задаётся на систему |
-| `telemetry.enabled` | `true` | Разрешает worker отправлять [анонимные отчёты](../TELEMETRY.md) (англ.). Чтобы отключить отправку для инсталляции, задайте `false` |
+| `telemetry.enabled` | `true` | Разрешает worker отправлять [анонимные отчёты](../TELEMETRY.md) (англ.) после того, как администратор выберет **«Отправлять анонимные отчёты»** в панели (пока ответ не выбран, ничего не отправляется). Чтобы отключить отправку для инсталляции без запроса, задайте `false` |
 | `auth.providers[].issuer` | `https://idp.example.com/realms/main` | `type: oidc`: issuer для входа |
 | `auth.providers[].baseUrl` | `https://api.github.com` | `type: github`: адрес API GitHub Enterprise Server |
 | `auth.providers[].id` | `keycloak` | Постоянный идентификатор провайдера входа в callback URL и сохранённой привязке аккаунта |
@@ -1510,4 +1506,4 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 - **Резервные копии**: обязательны ежедневные копии базы и проверенное восстановление; см. [runbooks](../runbooks/index.md#requirements).
 - **Восстановление из копии**: следуйте [database-restore.md](../runbooks/database-restore.md).
 
-[//]: # (dopusk-en-source: 540f3de7fa2b7f5438ff5efe05ac148992ba795301eef6f69293b3f5a41056e0)
+[//]: # (dopusk-en-source: 49eae6b747ee15ade466f8b6f9657e650ea14a275c23999290607c9552df56c1)
