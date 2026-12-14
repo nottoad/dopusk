@@ -189,7 +189,7 @@ export const en = {
   },
   connectors: {
     eyebrow: "Connectors",
-    title: "Ten connectors out of the box, plus a connector kit",
+    title: "Eleven connectors out of the box, plus a connector kit",
     lead: "Idempotent connectors across identity, Git, databases, clusters, SSH and VPN; the connector kit isolates new integrations from the core lifecycle.",
     items: [
       {
@@ -200,13 +200,6 @@ export const en = {
         link: { label: "Guide", docs: "INSTALL#2-keycloak-realm" },
       },
       {
-        kind: "gitlab",
-        title: "GitLab",
-        badge: "Available",
-        text: "Scoped group and project memberships with per-grant access levels and expiry, group-tree import and optional account provisioning.",
-        link: { label: "Guide", docs: "INSTALL#3-gitlab-token" },
-      },
-      {
         id: "github",
         icon: "gitCompare",
         title: "GitHub",
@@ -215,20 +208,11 @@ export const en = {
         link: { label: "Guide", docs: "INSTALL#github" },
       },
       {
-        id: "google-workspace",
-        icon: "users",
-        title: "Google Workspace",
+        kind: "gitlab",
+        title: "GitLab",
         badge: "Available",
-        text: "Google OIDC sign-in and direct membership in scoped Google Groups via the Directory API.",
-        link: { label: "Guide", docs: "INSTALL#google-workspace" },
-      },
-      {
-        id: "postgres",
-        icon: "database",
-        title: "PostgreSQL",
-        badge: "Available",
-        text: "SQL membership in configured group roles with passwordless personal or JIT accounts; JIT disables sign-in and ends sessions after the last managed grant is revoked. With a Keycloak SAML federation, dopusk also manages people's Yandex Cloud accounts for temporary Managed PostgreSQL access.",
-        link: { label: "Guide", docs: "INSTALL#connecting-a-postgresql-target" },
+        text: "Scoped group and project memberships with per-grant access levels and expiry, group-tree import and optional account provisioning.",
+        link: { label: "Guide", docs: "INSTALL#3-gitlab-token" },
       },
       {
         id: "kubernetes",
@@ -255,6 +239,14 @@ export const en = {
         link: { label: "Guide", docs: "INSTALL#connecting-tailscale-and-headscale" },
       },
       {
+        id: "postgres",
+        icon: "database",
+        title: "PostgreSQL",
+        badge: "Available",
+        text: "SQL membership in configured group roles with passwordless personal or JIT accounts; JIT disables sign-in and ends sessions after the last managed grant is revoked. With a Keycloak SAML federation, dopusk also manages people's Yandex Cloud accounts for temporary Managed PostgreSQL access.",
+        link: { label: "Guide", docs: "INSTALL#connecting-a-postgresql-target" },
+      },
+      {
         id: "ssh-ca",
         icon: "key",
         title: "SSH certificates",
@@ -269,6 +261,22 @@ export const en = {
         badge: "Available",
         text: "Peer management through a standalone gateway agent; sends a `.conf` file and QR code by email, or lets holders claim once in the browser to download `.conf` or display the QR code.",
         link: { label: "Guide", docs: "INSTALL#connecting-a-vpn-gateway-compose" },
+      },
+      {
+        id: "google-workspace",
+        icon: "users",
+        title: "Google Workspace",
+        badge: "Available",
+        text: "Google OIDC sign-in and direct membership in scoped Google Groups via the Directory API.",
+        link: { label: "Guide", docs: "INSTALL#google-workspace" },
+      },
+      {
+        id: "sentry",
+        icon: "inbox",
+        title: "Sentry",
+        badge: "Available",
+        text: "Organization role and team membership through an internal integration, with invitations and removal at offboarding; self-hosted Sentry 24.10 or newer, or sentry.io.",
+        link: { label: "Guide", docs: "INSTALL#connecting-sentry" },
       },
       {
         kind: "kit",

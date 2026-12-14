@@ -185,7 +185,7 @@ export const ru = {
   },
   connectors: {
     eyebrow: "Коннекторы",
-    title: "Десять готовых коннекторов и\u00a0connector kit",
+    title: "Одиннадцать готовых коннекторов и\u00a0connector kit",
     lead: "Идемпотентные коннекторы для IdP, Git, БД, кластеров, SSH и\u00a0VPN; connector kit позволяет добавлять новые системы без правки ядра.",
     items: [
       {
@@ -196,13 +196,6 @@ export const ru = {
         link: { label: "Руководство", docs: "ru/INSTALL#2-realm-keycloak" },
       },
       {
-        kind: "gitlab",
-        title: "GitLab",
-        badge: "Доступен",
-        text: "Членство в\u00a0группах и\u00a0проектах с\u00a0уровнем доступа на\u00a0выдаче и\u00a0сроком, импорт дерева групп и\u00a0опциональное управление учётными записями.",
-        link: { label: "Руководство", docs: "ru/INSTALL#3-токен-gitlab" },
-      },
-      {
         id: "github",
         icon: "gitCompare",
         title: "GitHub",
@@ -211,20 +204,11 @@ export const ru = {
         link: { label: "Руководство", docs: "ru/INSTALL#github" },
       },
       {
-        id: "google-workspace",
-        icon: "users",
-        title: "Google Workspace",
+        kind: "gitlab",
+        title: "GitLab",
         badge: "Доступен",
-        text: "Вход через Google OIDC и\u00a0прямое членство в\u00a0выделенных группах Google через Directory API.",
-        link: { label: "Руководство", docs: "ru/INSTALL#google-workspace" },
-      },
-      {
-        id: "postgres",
-        icon: "database",
-        title: "PostgreSQL",
-        badge: "Доступен",
-        text: "Членство в\u00a0настроенных групповых ролях PostgreSQL с\u00a0беспарольными личными или JIT-учётками; для JIT вход отключается и\u00a0сессии завершаются после отзыва последнего управляемого доступа.",
-        link: { label: "Руководство", docs: "ru/INSTALL#подключение-целевой-базы-postgresql" },
+        text: "Членство в\u00a0группах и\u00a0проектах с\u00a0уровнем доступа на\u00a0выдаче и\u00a0сроком, импорт дерева групп и\u00a0опциональное управление учётными записями.",
+        link: { label: "Руководство", docs: "ru/INSTALL#3-токен-gitlab" },
       },
       {
         id: "kubernetes",
@@ -251,6 +235,14 @@ export const ru = {
         link: { label: "Руководство", docs: "ru/INSTALL#подключение-tailscale-и-headscale" },
       },
       {
+        id: "postgres",
+        icon: "database",
+        title: "PostgreSQL",
+        badge: "Доступен",
+        text: "Членство в\u00a0настроенных групповых ролях PostgreSQL с\u00a0беспарольными личными или JIT-учётками; для JIT вход отключается и\u00a0сессии завершаются после отзыва последнего управляемого доступа. С\u00a0SAML-федерацией Keycloak dopusk также управляет учётными записями сотрудников в\u00a0Yandex Cloud для временного доступа к\u00a0Managed PostgreSQL.",
+        link: { label: "Руководство", docs: "ru/INSTALL#подключение-целевой-базы-postgresql" },
+      },
+      {
         id: "ssh-ca",
         icon: "key",
         title: "SSH-сертификаты",
@@ -265,6 +257,22 @@ export const ru = {
         badge: "Доступен",
         text: "Управление пирами через отдельный агент на\u00a0шлюзе: отправка `.conf` и\u00a0QR-кода по\u00a0почте или одноразовое получение в\u00a0браузере, чтобы скачать `.conf` или показать QR-код.",
         link: { label: "Руководство", docs: "ru/INSTALL#подключение-vpn-шлюза-compose" },
+      },
+      {
+        id: "google-workspace",
+        icon: "users",
+        title: "Google Workspace",
+        badge: "Доступен",
+        text: "Вход через Google OIDC и\u00a0прямое членство в\u00a0выделенных группах Google через Directory API.",
+        link: { label: "Руководство", docs: "ru/INSTALL#google-workspace" },
+      },
+      {
+        id: "sentry",
+        icon: "inbox",
+        title: "Sentry",
+        badge: "Доступен",
+        text: "Роль в\u00a0организации и\u00a0членство в\u00a0командах через внутреннюю интеграцию, с\u00a0приглашением и\u00a0удалением при оффбординге; self-hosted Sentry 24.10 и\u00a0новее или sentry.io.",
+        link: { label: "Руководство", docs: "ru/INSTALL#подключение-sentry" },
       },
       {
         kind: "kit",

@@ -26,6 +26,7 @@
 
 [機能](#機能) · [コネクタ](#コネクタ) · [アーキテクチャ](#アーキテクチャ) · [クイックスタート](#クイックスタート) · [ドキュメント](#ドキュメント) · [コントリビュート](#コントリビュート)
 
+[![ライブデモを試す](https://img.shields.io/badge/Try_the_live_demo-dopusk.dev%2Fdemo-0969da?style=for-the-badge)](https://dopusk.dev/demo/)
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Nottoad/dopusk?quickstart=1)
 
 <img alt="dopuskのWebパネル：承認待ちのアクセス申請、アクセスカタログ、リコンサイルのレポート" src="docs/screens/readme/hero-light.png#gh-light-mode-only" width="100%">
@@ -50,6 +51,7 @@ dopuskがツールのサインイン経路に介在することはありませ�
 - **承認と自動承認** — 職務分離を備えた1段階または2段階の承認と、メールやメッセンジャーへの通知。オプションで、オーナーが自分の標準アクセスを他の人のために申請したときに、第1段階を自動で承認できます。
 - **有効期限と取り上げ** — 延長のリマインダー、期限前の返却、付与のレベル変更。期限が切れると、実効的な`enforce`では外部システムへの取り上げをキューに入れ、`observe`または`off`ではdopusk内で付与を閉じます。オンボーディングとオフボーディングは1つのフローで実行されます。
 - **ドリフトのリコンサイル** — dopuskを情報源として、定期チェックが過剰なアクセス、不足しているアクセス、Keycloakのグループ設定のずれを検出します。`observe`ではドリフトを記録し、`enforce`では修正します。
+- **再認定** — オーナーが、すべてのアクセス、1つのシステム、または1つのカタログ項目を対象とするキャンペーンで、アクセスを確認または取り消します。すべてのアクセスを対象とする定期キャンペーンを設定で有効にできます。
 - **カタログとメンバーのインポート** — スナップショットから既存のグループ、チーム、ロールをカタログの下書きとしてインポートし、稼働中のアクセスを止めることなく、現在のメンバーを有効な付与として記録します。その後、`observe`から`enforce`へ移行できます。
 - **ハッシュチェーン監査ログ** — 各申請、決定、付与、取り上げは、状態変更と同じトランザクションで監査レコードを書き込みます。データベースロールとトリガーが追記専用のストレージを強制し、`dopusk audit verify`がハッシュチェーンの完全性を検証します。
 - **サービスIDとエージェントキー** — パイプラインやボット向けにオーナー付きの非人間IDを作成し、通常の承認、有効期限、廃止、監査を適用できます。また、プロフィールからエージェント向けに使い切りのスコープを限定したMCPキーを発行できます。
@@ -61,16 +63,32 @@ dopuskがツールのサインイン経路に介在することはありませ�
 コネクタは冪等（べきとう）で、`worker`の中に隔離されています。そのため、申請、承認、監査のロジックを変えずに、コネクタキット経由で新しい対象システムを追加できます。サインインは、Keycloak、Google Workspace、その他のOIDC発行者に加え、OAuth経由のGitHubから選べる設定可能なプロバイダー一覧に対応します（[ADR-0013](docs/adr/0013-oidc-provider-list.md)、[ADR-0014](docs/adr/0014-oidc-email-trust-and-linking.md)、[インストールガイド](docs/INSTALL.md)）。ユーザーはプロフィールから別のサインイン方法を紐付けられます。最後の1つは紐付けを解除できません。
 
 - **Keycloak** — グループ、realmとクライアントのロールマッピング、メンバーシップ、アカウント、グループ設定のドリフト、OIDCサインイン。
-- **GitLab** — 付与ごとのアクセスレベルと有効期限付きの、スコープを限定したグループおよびプロジェクトのメンバーシップ。グループツリーのインポートと、オプションのアカウントプロビジョニングに対応。
 - **GitHub** — GitHub App経由の、スコープを限定したチームメンバーシップと、オプションで組織への直接メンバーシップ。チームのレベルとカタログのインポートに対応。GitHubを拠点とするチーム向けに、OAuthサインインも提供。
-- **Google Workspace** — GoogleのOIDCサインインと、Directory API経由のスコープを限定したGoogle Groupsへの直接メンバーシップ。
-- **PostgreSQL** — 設定済みグループロールのSQLメンバーシップ。パスワードレスの個人アカウントまたはJITアカウントに対応。JITアカウントは、管理対象の最後の付与が取り上げられたあとにサインインを無効化し、セッションを終了します。KeycloakのSAMLフェデレーションと組み合わせることで、dopuskは一時的なManaged PostgreSQLアクセス向けのYandex Cloudアカウントも管理できます。
+- **GitLab** — 付与ごとのアクセスレベルと有効期限付きの、スコープを限定したグループおよびプロジェクトのメンバーシップ。グループツリーのインポートと、オプションのアカウントプロビジョニングに対応。
 - **Kubernetes** — 設定済みの`ClusterRole`の段階に沿って、OIDCユーザーにスコープを限定した名前空間の`RoleBinding`を付与。RBACと`ValidatingAdmissionPolicy`で保護されます。
 - **Tailscale** — OAuth経由で、既存のtailnetポリシーグループへのスコープを限定したメンバーシップを管理。ETagによる安全な更新と、紐付け済みユーザーのインポートに対応。
 - **Headscale** — APIキー経由で、セルフホストのHeadscaleポリシーグループへのスコープを限定したメンバーシップを管理。バージョンチェックと、紐付け済みユーザーのインポートに対応。
+- **PostgreSQL** — 設定済みグループロールのSQLメンバーシップ。パスワードレスの個人アカウントまたはJITアカウントに対応。JITアカウントは、管理対象の最後の付与が取り上げられたあとにサインインを無効化し、セッションを終了します。KeycloakのSAMLフェデレーションと組み合わせることで、dopuskは一時的なManaged PostgreSQLアクセス向けのYandex Cloudアカウントも管理できます。
 - **SSH証明書** — `worker`だけで動作するEd25519 CAが、有効なホストグループの付与に対して短命のOpenSSHユーザー証明書を署名して発行します。
 - **WireGuard / AmneziaWG** — スタンドアロンのゲートウェイエージェントによるピア管理。`.conf`ファイルとQRコードをメールで送るか、保持者がブラウザで一度だけ受け取って、`.conf`をダウンロードしたりQRコードを表示したりできます。
+- **Google Workspace** — GoogleのOIDCサインインと、Directory API経由のスコープを限定したGoogle Groupsへの直接メンバーシップ。
+- **Sentry** — 内部インテグレーション経由で組織ロールとチームメンバーシップを管理。メンバーの招待と、オフボーディング時の削除に対応。セルフホストのSentry 24.10以降、またはsentry.io。
 - **コネクタキット** — さらなるシステムを追加するための拡張可能なインターフェース（`packages/connector-kit`）。
+
+## 他の選択肢との比較
+
+dopuskは、自社のツール全体で申請、期限付きの付与、再認定、オフボーディングを扱いたい中小規模のエンジニアリングチーム向けです。1つのイメージとPostgreSQLでセルフホストできます。他製品の情報は2026年12月時点の公式ページによるものです。訂正を歓迎します。
+
+| カテゴリ | 製品またはやり方 | ライセンス | セルフホスト | 承認付きの申請 | 期限付きアクセスの自動取り上げ | 再認定 | オフボーディング |
+|---|---|---|---|---|---|---|---|
+| アクセスライフサイクル | **dopusk** | Apache-2.0 | 可：1つのイメージとPostgreSQL | あり | あり | あり | あり |
+| オープンソースIGA | midPoint | 4.10以降はEUPL-1.2 | 可 | あり | あり（割り当ての有効期間で） | あり | あり |
+| インフラアクセス | Teleport Community Edition | コードはAGPL-3.0。無償バイナリは従業員100人未満かつ年間売上1,000万ドル未満の企業のみ | 可 | CLIからのロール申請のみ。クラスター管理者が審査 | 記載なし | なし | SCIMによる削除なし |
+| インフラアクセス | Teleport Enterprise | 商用 | 可、またはTeleport Cloud | あり | あり | あり | あり |
+| SaaSのアクセス管理 | Opal | 記載なし | 可（Opalが発行するライセンスが必要）、またはOpalのクラウド | あり | あり | あり | あり |
+| SaaSのアクセス管理 | C1（ConductorOne） | プラットフォームは記載なし。コネクタSDKはApache-2.0 | コネクタはセルフホスト可。プラットフォーム自体のセルフホストは記載なし（マルチテナントSaaSとして説明） | あり | あり | あり | あり |
+| 手作業 | チケットやチャット | — | — | あり（メッセージで） | なし：取り上げは誰かが覚えているか次第 | 手作業 | チェックリストで |
+| コードとして | TerraformやGitとプルリクエストのレビュー | — | 可 | プルリクエストのレビュー | 別途、定期的な変更が必要 | Gitの履歴で | システムごとに変更 |
 
 ## アーキテクチャ
 
@@ -113,11 +131,15 @@ dopuskがツールのサインイン経路に介在することはありませ�
 
 ## リリース状況
 
-dopuskはCalVer（`YYYY.M.MICRO`）で定期的にリリースしています。公開中のバージョンとリリースノートは[GitHub Releases](https://github.com/nottoad/dopusk/releases)にあります。
+dopuskは中小規模のエンジニアリングチームでの本番利用に対応しており、すでに1つの環境が本番で稼働しています。dopuskはCalVer（`YYYY.M.MICRO`）で定期的にリリースしています。公開中のバージョンとリリースノートは[GitHub Releases](https://github.com/nottoad/dopusk/releases)にあります。
+
+- **アップグレード。** リリースは飛ばしてもかまいません。`migrate`が未適用のデータベースマイグレーションをすべて順番に適用します。飛ばした各リリースのリリースノートを読み、アップグレードの前には毎回データベースをバックアップしてください（[Upgrade](docs/INSTALL.md#upgrade)）。
+- **サポート。** 修正は、セキュリティ修正も含めて最新リリースにのみ入ります。
+- **メンテナンス。** 1人のメンテナーがすべての変更をレビューし、マージします。
 
 ## クイックスタート
 
-[Open in Codespaces](https://codespaces.new/Nottoad/dopusk?quickstart=1)から、サンプルデータ入りの最新リリースを実行できます。パネルが開いたら、[転送アドレスの説明](docs/INSTALL.md#try-it-in-github-codespaces)に従って、下記のサインインと申請の手順を試してください。
+まずはブラウザで[ライブデモ](https://dopusk.dev/demo/)を試せます。架空のデータを使ったパネルで、インストールは不要、何も保存されません。[Open in Codespaces](https://codespaces.new/Nottoad/dopusk?quickstart=1)から、サンプルデータ入りの最新リリースを実行できます。パネルが開いたら、[転送アドレスの説明](docs/INSTALL.md#try-it-in-github-codespaces)に従って、下記のサインインと申請の手順を試してください。
 
 ローカル環境は、PostgreSQL、Keycloakのテスト用realm、Mailpit、GitLabのスタブ、`api`、`worker`をDocker Composeで起動します。以下の手順で、クローンから、dopuskによる申請・承認・付与までを一通り体験できます。
 
@@ -187,13 +209,16 @@ bun run stand:seed   # サンプルのカタログ、システムオーナー、
 ## コントリビュート
 
 Issueとプルリクエストを歓迎します。メンテナーがすべての変更をレビューし、マージします。
+質問やアイデアは[GitHub Discussions](https://github.com/nottoad/dopusk/discussions)へどうぞ。
 まず[CONTRIBUTING.md](CONTRIBUTING.md)をお読みください。ルール、ローカルチェック、Conventional Commits、DCOの署名（`git commit -s`、CLAは不要）がまとまっています。開発環境の構築は[クイックスタート](#クイックスタート)に従ってください。
 人間のコントリビューターとAIエージェントのためのルールは[AGENTS.md](AGENTS.md)にあります。
 
 参加は[行動規範](CODE_OF_CONDUCT.md)に基づきます。セキュリティの脆弱性は、[SECURITY.md](SECURITY.md)の説明に従ってGitHubのプライベートな脆弱性報告から知らせてください。公開Issueでは開示しないでください。
 
+[![Repobeats の分析：コミット、プルリクエスト、Issue、主なコントリビューター](https://repobeats.axiom.co/api/embed/d7613c73c35ed3085cf35b680bf7a6579d380e44.svg "Repobeats analytics image")](https://github.com/nottoad/dopusk/graphs/contributors)
+
 ## ライセンス
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: ab51fd1ddef62cc39b3d986b9cd51aed9031cb5abf6a3b6cd061f710be9a3d7a)
+[//]: # (dopusk-en-source: 9e83ce50078a7071822fc57f922f02b59e912481bde21857b87bd700839d23d1)

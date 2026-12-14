@@ -169,3 +169,43 @@ describe("neutral check: CJK text handling", () => {
     ]);
   });
 });
+
+describe("neutral check: email exemptions", () => {
+  it("allows emails in funding.json while rejecting the same address elsewhere and keeping other checks in funding.json", () => {
+    const projectEmail = ["hello", ["nottoad", "com"].join(".")].join("@");
+    const internalHost = ["auth", "corp", "internal"].join(".");
+    const forbiddenIp = ["10", "0", "0", "1"].join(".");
+    const words = new Set(["contosoword"]);
+
+    expect(
+      checkText(
+        "funding.json",
+        `{"email": "${projectEmail}", "description": "Contact ${projectEmail}"}`,
+      ),
+    ).toEqual([]);
+
+    expect(checkText("README.md", `Contact ${projectEmail}`)).toEqual([
+      `README.md:1: forbidden email address (${projectEmail})`,
+    ]);
+    expect(checkText("docs/funding.json", `{"email": "${projectEmail}"}`)).toEqual([
+      `docs/funding.json:1: forbidden email address (${projectEmail})`,
+    ]);
+
+    expect(
+      checkText(
+        "funding.json",
+        [
+          `{"email": "${projectEmail}",`,
+          ` "note": "contosoword",`,
+          ` "ip": "${forbiddenIp}",`,
+          ` "host": "${internalHost}"}`,
+        ].join("\n"),
+        words,
+      ),
+    ).toEqual([
+      "funding.json:2: forbidden word",
+      `funding.json:3: forbidden IPv4 address (${forbiddenIp})`,
+      `funding.json:4: forbidden internal domain (${internalHost})`,
+    ]);
+  });
+});

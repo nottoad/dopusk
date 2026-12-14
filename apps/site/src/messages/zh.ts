@@ -180,7 +180,7 @@ export const zh = {
   },
   connectors: {
     eyebrow: "连接器",
-    title: "十个开箱即用的连接器与连接器开发套件",
+    title: "十一个开箱即用的连接器与连接器开发套件",
     lead: "覆盖身份系统、Git、数据库、集群、SSH 与 VPN 的幂等连接器；通过连接器开发套件可扩展新系统而不影响核心流程。",
     items: [
       {
@@ -191,13 +191,6 @@ export const zh = {
         link: { label: "配置指南", docs: "zh/INSTALL#2-keycloak-realm" },
       },
       {
-        kind: "gitlab",
-        title: "GitLab",
-        badge: "已支持",
-        text: "限定范围的群组与项目成员管理，支持按授权设置权限级别与有效期、群组树导入与可选账号配置。",
-        link: { label: "配置指南", docs: "zh/INSTALL#3-gitlab-令牌" },
-      },
-      {
         id: "github",
         icon: "gitCompare",
         title: "GitHub",
@@ -206,20 +199,11 @@ export const zh = {
         link: { label: "配置指南", docs: "zh/INSTALL#github" },
       },
       {
-        id: "google-workspace",
-        icon: "users",
-        title: "Google Workspace",
+        kind: "gitlab",
+        title: "GitLab",
         badge: "已支持",
-        text: "支持 Google OIDC 登录，并通过 Directory API 管理限定范围的 Google Groups 直接成员。",
-        link: { label: "配置指南", docs: "zh/INSTALL#google-workspace" },
-      },
-      {
-        id: "postgres",
-        icon: "database",
-        title: "PostgreSQL",
-        badge: "已支持",
-        text: "管理已配置分组角色的 SQL 成员关系，支持无密码个人账号或 JIT 账号；JIT 账号在最后一个受管授权被回收后自动禁用登录并终止会话。",
-        link: { label: "配置指南", docs: "zh/INSTALL#接入-postgresql-目标库" },
+        text: "限定范围的群组与项目成员管理，支持按授权设置权限级别与有效期、群组树导入与可选账号配置。",
+        link: { label: "配置指南", docs: "zh/INSTALL#3-gitlab-令牌" },
       },
       {
         id: "kubernetes",
@@ -246,6 +230,14 @@ export const zh = {
         link: { label: "配置指南", docs: "zh/INSTALL#接入-tailscale-与-headscale" },
       },
       {
+        id: "postgres",
+        icon: "database",
+        title: "PostgreSQL",
+        badge: "已支持",
+        text: "管理已配置分组角色的 SQL 成员关系，支持无密码个人账号或 JIT 账号；JIT 账号在最后一个受管授权被回收后自动禁用登录并终止会话。配合 Keycloak SAML 联邦，dopusk 还可管理人员的 Yandex Cloud 账号，用于临时访问 Managed PostgreSQL。",
+        link: { label: "配置指南", docs: "zh/INSTALL#接入-postgresql-目标库" },
+      },
+      {
         id: "ssh-ca",
         icon: "key",
         title: "SSH 证书",
@@ -260,6 +252,22 @@ export const zh = {
         badge: "已支持",
         text: "通过独立网关代理管理对等节点；支持邮件发送 `.conf` 文件与二维码，或由持有人在浏览器中一次性领取下载 `.conf` 或显示二维码。",
         link: { label: "配置指南", docs: "zh/INSTALL#接入-vpn-网关-compose" },
+      },
+      {
+        id: "google-workspace",
+        icon: "users",
+        title: "Google Workspace",
+        badge: "已支持",
+        text: "支持 Google OIDC 登录，并通过 Directory API 管理限定范围的 Google Groups 直接成员。",
+        link: { label: "配置指南", docs: "zh/INSTALL#google-workspace" },
+      },
+      {
+        id: "sentry",
+        icon: "inbox",
+        title: "Sentry",
+        badge: "已支持",
+        text: "通过内部集成管理组织角色与团队成员关系，支持邀请成员并在离职回收时移除；适用于自托管 Sentry 24.10 及以上版本或 sentry.io。",
+        link: { label: "配置指南", docs: "zh/INSTALL#接入-sentry" },
       },
       {
         kind: "kit",

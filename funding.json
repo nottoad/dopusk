@@ -1,0 +1,52 @@
+{
+  "$schema": "https://fundingjson.org/schema/v1.1.1.json",
+  "version": "v1.1.1",
+  "entity": {
+    "type": "organisation",
+    "role": "owner",
+    "name": "nottoad",
+    "email": "hello@nottoad.com",
+    "description": "nottoad develops dopusk, an open-source self-hosted access lifecycle service. The project is maintained by Nikolai Markov.",
+    "webpageUrl": {
+      "url": "https://nottoad.com",
+      "wellKnown": "https://nottoad.com/.well-known/funding-manifest-urls"
+    }
+  },
+  "projects": [
+    {
+      "guid": "dopusk",
+      "name": "dopusk",
+      "description": "Self-hosted access lifecycle management for engineering teams: request, approval, automatic grant, expiry or extension, revocation and offboarding, with an append-only audit log.",
+      "webpageUrl": {
+        "url": "https://dopusk.dev",
+        "wellKnown": "https://dopusk.dev/.well-known/funding-manifest-urls"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/nottoad/dopusk"
+      },
+      "licenses": ["spdx:Apache-2.0"],
+      "tags": [
+        "access-management",
+        "identity-governance",
+        "offboarding",
+        "just-in-time-access",
+        "audit-log",
+        "self-hosted",
+        "keycloak",
+        "kubernetes",
+        "devsecops",
+        "security"
+      ]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "bank-transfer",
+        "type": "bank",
+        "description": "Bank transfer to nottoad. Write to hello@nottoad.com for the details."
+      }
+    ],
+    "plans": []
+  }
+}
