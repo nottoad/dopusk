@@ -543,30 +543,8 @@ export function CatalogAdminListView({
         ? [
             columnHelper.display({
               id: "select",
-              header: () =>
-                selectableItems.length > 0 ? (
-                  <TableCheckbox
-                    ariaLabel={t("catalogAdmin.bulk.selectAllAria")}
-                    checked={allSelected}
-                    indeterminate={selectedItems.length > 0 && !allSelected}
-                    onCheckedChange={(checked) =>
-                      setSelectedIds(
-                        checked ? new Set(selectableItems.map((item) => item.id)) : new Set(),
-                      )
-                    }
-                  />
-                ) : null,
-              cell: ({ row }) => {
-                const item = row.original;
-                if (item.retired) return null;
-                return (
-                  <TableCheckbox
-                    ariaLabel={t("catalogAdmin.bulk.selectRowAria", { name: item.name })}
-                    checked={selectedIds.has(item.id)}
-                    onCheckedChange={(checked) => toggleSelected(item.id, checked)}
-                  />
-                );
-              },
+              header: () => null,
+              cell: () => null,
             }),
           ]
         : []),
@@ -828,7 +806,6 @@ export function CatalogAdminListView({
 
     return baseCols;
   }, [
-    allSelected,
     applyErrors,
     applyTaskIds,
     filters.tag,
@@ -838,9 +815,6 @@ export function CatalogAdminListView({
     me,
     navigate,
     rowHeaders,
-    selectableItems,
-    selectedIds,
-    selectedItems.length,
     settings,
     t,
   ]);
@@ -850,6 +824,29 @@ export function CatalogAdminListView({
     columns,
     data: items,
   });
+
+  const renderSelectHeader = () =>
+    selectableItems.length > 0 ? (
+      <TableCheckbox
+        ariaLabel={t("catalogAdmin.bulk.selectAllAria")}
+        checked={allSelected}
+        indeterminate={selectedItems.length > 0 && !allSelected}
+        onCheckedChange={(checked) =>
+          setSelectedIds(checked ? new Set(selectableItems.map((item) => item.id)) : new Set())
+        }
+      />
+    ) : null;
+
+  const renderSelectCell = (item: AdminCatalogItem) => {
+    if (item.retired) return null;
+    return (
+      <TableCheckbox
+        ariaLabel={t("catalogAdmin.bulk.selectRowAria", { name: item.name })}
+        checked={selectedIds.has(item.id)}
+        onCheckedChange={(checked) => toggleSelected(item.id, checked)}
+      />
+    );
+  };
 
   const isDialogBusy =
     retireMutation.isPending || restoreMutation.isPending || deleteMutation.isPending;
@@ -1112,7 +1109,11 @@ export function CatalogAdminListView({
                     <tr key={headerGroup.id}>
                       {headerGroup.headers.map((header) => (
                         <th key={header.id} className={getHeaderClass(header.column.id)}>
-                          {header.isPlaceholder ? null : <table.FlexRender header={header} />}
+                          {header.isPlaceholder ? null : header.column.id === "select" ? (
+                            renderSelectHeader()
+                          ) : (
+                            <table.FlexRender header={header} />
+                          )}
                         </th>
                       ))}
                     </tr>
@@ -1139,7 +1140,11 @@ export function CatalogAdminListView({
                                   className={getCellClass(cell.column.id)}
                                   data-label={columnLabels[cell.column.id]}
                                 >
-                                  <table.FlexRender cell={cell} />
+                                  {cell.column.id === "select" ? (
+                                    renderSelectCell(row.original)
+                                  ) : (
+                                    <table.FlexRender cell={cell} />
+                                  )}
                                 </td>
                               ))}
                             </tr>
@@ -1154,7 +1159,11 @@ export function CatalogAdminListView({
                               className={getCellClass(cell.column.id)}
                               data-label={columnLabels[cell.column.id]}
                             >
-                              <table.FlexRender cell={cell} />
+                              {cell.column.id === "select" ? (
+                                renderSelectCell(row.original)
+                              ) : (
+                                <table.FlexRender cell={cell} />
+                              )}
                             </td>
                           ))}
                         </tr>

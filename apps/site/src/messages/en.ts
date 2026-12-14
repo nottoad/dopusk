@@ -32,7 +32,7 @@ export const en = {
     primary: "Install dopusk",
     secondary: "View on GitHub",
     demo: "Try the demo",
-    status: "Open source · Apache-2.0 · optional anonymous usage reports",
+    status: "Open source · Apache-2.0 · opt-in anonymous usage reports",
     artLabel:
       "The dopusk access lifecycle as a dial: request, approval, grant, a term that ends on time, and reconciliation that keeps connected systems in line with the catalog.",
     imageAlt:
@@ -318,7 +318,7 @@ export const en = {
       "`api` and `worker` communicate only through PostgreSQL.",
       "Only `worker` reaches external systems and holds connector secrets; the database holds none.",
       "State change, audit entry and outbox job commit in one transaction.",
-      "By default, `worker` sends one anonymous usage report a day with the version and size ranges. Turn it off in Settings or with `DOPUSK_TELEMETRY=off`.",
+      "Usage statistics stay off until an administrator chooses to send them in the setup wizard or Settings; `worker` then sends one anonymous report a day with the version and size ranges, and `DOPUSK_TELEMETRY=off` disables it without asking.",
     ],
     link: { label: "Read the architecture guide", docs: "ARCHITECTURE" },
   },
@@ -377,11 +377,11 @@ export const en = {
   setup: {
     eyebrow: "Initial setup",
     title: "Four steps from install to the first request",
-    lead: "A wizard in the panel walks the first admin through the configuration. Any step can be skipped and revisited later.",
+    lead: "A wizard in the panel walks the first admin through the configuration. Once you choose on usage reports, any step can be skipped and revisited later.",
     steps: [
       {
         title: "Sign-in and language",
-        text: "Choose who can sign in for the first time and the default language.",
+        text: "Choose who can sign in for the first time, the default language, and whether to send anonymous usage reports.",
       },
       {
         title: "Systems",
