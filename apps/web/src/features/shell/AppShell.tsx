@@ -29,11 +29,12 @@ import {
   UserPlusIcon,
   UsersIcon,
   useTheme,
+  useToast,
   Wordmark,
   XIcon,
 } from "@dopusk/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, lazyRouteComponent, useRouter, useRouterState } from "@tanstack/react-router";
+import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
@@ -66,19 +67,8 @@ import {
 } from "./navigation";
 import { AdminCountBanner, BlockErrorState, NoAccessState } from "./StateScreens";
 
+// A plain import, not a lazy component: a failed load stays out of rendering and can be retried.
 const loadOverlays = () => import("./AppShellOverlays");
-const MyAgentCredentialsPanel = lazyRouteComponent(loadOverlays, "MyAgentCredentialsPanel");
-const MySessionsPanel = lazyRouteComponent(loadOverlays, "MySessionsPanel");
-const SearchModal = lazyRouteComponent(loadOverlays, "SearchModal");
-const SlideDrawer = lazyRouteComponent(loadOverlays, "SlideDrawer");
-const UsageStatisticsNotice = lazyRouteComponent(loadOverlays, "UsageStatisticsNotice");
-const OVERLAYS = [
-  MyAgentCredentialsPanel,
-  MySessionsPanel,
-  SearchModal,
-  SlideDrawer,
-  UsageStatisticsNotice,
-];
 
 function renderNavIcon(name: NavIconName) {
   switch (name) {
@@ -248,6 +238,7 @@ export function AppShell({ productName, children }: AppShellProps) {
   const { locale, setLocale, t } = useI18n();
   const { setTheme } = useTheme();
   const router = useRouter();
+  const toast = useToast();
   const queryClient = useQueryClient();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const activePanel = useRouterState({
@@ -550,17 +541,37 @@ export function AppShell({ productName, children }: AppShellProps) {
   const showUsageNotice =
     me?.role === "admin" && pathname !== "/admin/setup" && pathname !== "/admin/settings";
 
-  // The overlays chunk is fetched when first needed. They render once it has arrived, so nothing
-  // suspends inside the shell.
-  const overlaysNeeded =
-    drawerOpen || mobileSearchOpen || sessionsOpen || agentCredentialsOpen || showUsageNotice;
-  const [overlaysReady, setOverlaysReady] = useState(false);
+  // What the overlays are wanted for. The chunk is fetched when first needed, and a new request
+  // retries a load that failed.
+  const overlayRequest = drawerOpen
+    ? "drawer"
+    : mobileSearchOpen
+      ? "search"
+      : sessionsOpen
+        ? "sessions"
+        : agentCredentialsOpen
+          ? "agent-credentials"
+          : showUsageNotice
+            ? "usage-notice"
+            : undefined;
+  const [overlays, setOverlays] = useState<Awaited<ReturnType<typeof loadOverlays>>>();
+  const overlaysFailedRef = useRef<() => void>(() => {});
   useEffect(() => {
-    if (!overlaysNeeded) return;
-    void Promise.all(OVERLAYS.map((overlay) => overlay.preload?.())).then(() =>
-      setOverlaysReady(true),
+    if (overlays || !overlayRequest) return;
+    let superseded = false;
+    loadOverlays().then(
+      (loaded) => {
+        if (!superseded) setOverlays(loaded);
+      },
+      () => {
+        // Nobody asked for the usage notice, so it is skipped without a message.
+        if (!superseded && overlayRequest !== "usage-notice") overlaysFailedRef.current();
+      },
     );
-  }, [overlaysNeeded]);
+    return () => {
+      superseded = true;
+    };
+  }, [overlays, overlayRequest]);
   const profileHref = canLinkToEntity(
     { kind: "person", id: me?.person.id },
     { me, currentPathname: pathname },
@@ -582,6 +593,18 @@ export function AppShell({ productName, children }: AppShellProps) {
     router.history.push(
       `${location.pathname}${query ? `?${query}` : ""}${location.hash ? `#${location.hash}` : ""}`,
     );
+  };
+
+  overlaysFailedRef.current = () => {
+    setDrawerOpen(false);
+    setMobileSearchOpen(false);
+    if (sessionsOpen || agentCredentialsOpen) setSidePanel(null);
+    // Opening again is not always enough: a deploy removes the old chunk, and WebKit remembers a
+    // failed dependency until the page reloads.
+    toast.showConflict(t("state.loadErrorTitle"), {
+      label: t("app.boot.reload"),
+      onClick: () => window.location.reload(),
+    });
   };
 
   const userMenuItems = [
@@ -788,7 +811,7 @@ export function AppShell({ productName, children }: AppShellProps) {
 
         <main className="page">
           {showSingleAdminBanner ? <AdminCountBanner /> : null}
-          {overlaysReady && showUsageNotice ? <UsageStatisticsNotice /> : null}
+          {overlays && showUsageNotice ? <overlays.UsageStatisticsNotice /> : null}
           {meQuery.isPending ? (
             <div className="panel">
               <SkeletonRows rows={4} />
@@ -805,9 +828,9 @@ export function AppShell({ productName, children }: AppShellProps) {
         </main>
       </div>
 
-      {overlaysReady ? (
+      {overlays ? (
         <>
-          <SlideDrawer
+          <overlays.SlideDrawer
             open={drawerOpen}
             onOpenChange={setDrawerOpen}
             title={<BrandWordmark productName={productName} />}
@@ -855,12 +878,15 @@ export function AppShell({ productName, children }: AppShellProps) {
             <nav className="col gap-ui-4" aria-label={t("nav.primaryAria")}>
               {renderNavItems(() => setDrawerOpen(false))}
             </nav>
-          </SlideDrawer>
+          </overlays.SlideDrawer>
 
-          <MySessionsPanel open={sessionsOpen} onClose={() => setSidePanel(null)} />
-          <MyAgentCredentialsPanel open={agentCredentialsOpen} onClose={() => setSidePanel(null)} />
+          <overlays.MySessionsPanel open={sessionsOpen} onClose={() => setSidePanel(null)} />
+          <overlays.MyAgentCredentialsPanel
+            open={agentCredentialsOpen}
+            onClose={() => setSidePanel(null)}
+          />
 
-          <SearchModal
+          <overlays.SearchModal
             open={mobileSearchOpen}
             onOpenChange={setMobileSearchOpen}
             title={t("shell.searchAria")}
@@ -895,7 +921,7 @@ export function AppShell({ productName, children }: AppShellProps) {
                 setMobileSearchOpen(false);
               }}
             />
-          </SearchModal>
+          </overlays.SearchModal>
         </>
       ) : null}
     </div>

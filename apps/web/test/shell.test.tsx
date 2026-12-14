@@ -14,6 +14,15 @@ import { resetMockState } from "../src/mocks/controller";
 import { mockServer } from "../src/mocks/server";
 import { routeTree } from "../src/routeTree.gen";
 
+// The overlays chunk can be made to fail. Vitest keeps a module once it has loaded, so the test
+// that needs the failure is declared before every test that opens an overlay.
+const overlaysChunk = vi.hoisted(() => ({ offline: false, attempts: 0 }));
+vi.mock("../src/features/shell/AppShellOverlays", async (importOriginal) => {
+  overlaysChunk.attempts += 1;
+  if (overlaysChunk.offline) throw new TypeError("Failed to fetch dynamically imported module");
+  return importOriginal();
+});
+
 beforeAll(() => {
   mockServer.listen({ onUnhandledFrame: "error" });
 });
@@ -65,6 +74,37 @@ function renderShellApp(initialPath = "/", productName = "dopusk") {
 function mockMe(me: MeResponse) {
   mockServer.use(http.get("*/api/me", () => HttpResponse.json(me)));
 }
+
+async function openMySessions() {
+  fireEvent.click(await screen.findByRole("button", { name: "Account menu" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "My sessions" }));
+}
+
+describe("shell overlays that fail to load", () => {
+  it("keeps the shell, reports a failed open and loads on the next one", async () => {
+    mockMe(createMeResponse({ role: "admin" }));
+    overlaysChunk.offline = true;
+    const { router } = renderShellApp("/");
+
+    // The admin usage notice asks for the chunk by itself: it is skipped without a message.
+    await waitFor(() => expect(overlaysChunk.attempts).toBeGreaterThan(0));
+    await screen.findByRole("button", { name: "Account menu" });
+    expect(screen.queryByText("Couldn’t load data")).toBeNull();
+
+    const attemptsBeforeOpen = overlaysChunk.attempts;
+    await openMySessions();
+    expect((await screen.findAllByText("Couldn’t load data")).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("button", { name: "Reload" }).length).toBeGreaterThan(0);
+    expect(overlaysChunk.attempts).toBeGreaterThan(attemptsBeforeOpen);
+    expect(screen.queryByRole("dialog", { name: "My sessions" })).toBeNull();
+    expect(screen.getByRole("navigation", { name: "Primary navigation" })).toBeDefined();
+    await waitFor(() => expect(router.state.location.searchStr).not.toContain("panel="));
+
+    overlaysChunk.offline = false;
+    await openMySessions();
+    expect(await screen.findByRole("dialog", { name: "My sessions" })).toBeDefined();
+  });
+});
 
 describe("@dopusk/web shell, role navigation, sign-in, and systems", () => {
   it("shows navigation matching role and ownership from GET /api/me (three cases)", async () => {
