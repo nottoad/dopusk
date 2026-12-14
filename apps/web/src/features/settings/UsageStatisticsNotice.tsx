@@ -39,7 +39,7 @@ export function UsageStatisticsNotice() {
     return () => window.clearTimeout(timer);
   }, [firstSendOn, queryClient]);
 
-  if (data && telemetry?.reason === "unanswered") {
+  if (data && telemetry?.reason === "unanswered" && data.settings.telemetry.enabled === null) {
     const choose = (enabled: boolean) =>
       update.mutate(
         { revision: data.revision, settings: { telemetry: { enabled } } },
