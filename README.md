@@ -79,16 +79,16 @@ Connectors are idempotent and isolated inside `worker`, so new target systems ca
 
 dopusk is for small and mid-size engineering teams that want requests, time-bound grants, access reviews and offboarding across their own tools, self-hosted as one image with PostgreSQL. Facts about other products come from their official pages as of December 2026; corrections are welcome.
 
-| Category | Product or approach | License | Self-hosted | Requests with approval | Time-bound access, revoked automatically | Access reviews | Offboarding |
-|---|---|---|---|---|---|---|---|
-| Access lifecycle | **dopusk** | Apache-2.0 | Yes: one image and PostgreSQL | Yes | Yes | Yes | Yes |
-| Open-source IGA | midPoint | EUPL-1.2 since 4.10 | Yes | Yes | Yes, through validity dates on assignments | Yes | Yes |
-| Infrastructure access | Teleport Community Edition | Code AGPL-3.0; free binaries only for companies under 100 employees and $10M annual revenue | Yes | Role requests from the CLI, reviewed by a cluster administrator | Not stated | No | No SCIM deprovisioning |
-| Infrastructure access | Teleport Enterprise | Commercial | Yes, or Teleport Cloud | Yes | Yes | Yes | Yes |
-| SaaS access management | Opal | Not stated | Yes, with a license from Opal, or Opal's cloud | Yes | Yes | Yes | Yes |
-| SaaS access management | C1 (ConductorOne) | Platform not stated; connector SDK Apache-2.0 | Connectors can be self-hosted; platform self-hosting not stated (described as multi-tenant SaaS) | Yes | Yes | Yes | Yes |
-| By hand | Tickets or chat | — | — | Yes, as messages | No: removal depends on someone remembering | By hand | By checklist |
-| As code | Terraform or Git with pull request review | — | Yes | Pull request review | Needs a separate scheduled change | Through Git history | A change in every system |
+| Product | License | Self-hosted | Requests with approval | Time-bound, auto-revoked | Access reviews | Offboarding |
+|---|---|---|---|---|---|---|
+| **dopusk**<br><sub>Access lifecycle</sub> | Apache-2.0 | ✅ one image + PostgreSQL | ✅ | ✅ | ✅ | ✅ |
+| midPoint<br><sub>Open-source IGA</sub> | EUPL-1.2 | ✅ | ✅ | ✅ via validity dates | ✅ | ✅ |
+| Teleport Community<br><sub>Infrastructure access</sub> | AGPL-3.0 ⚠️ free binaries for small companies | ✅ | ⚠️ CLI, admin reviews | ➖ not stated | ❌ | ❌ no SCIM |
+| Teleport Enterprise<br><sub>Infrastructure access</sub> | Commercial | ✅ or cloud | ✅ | ✅ | ✅ | ✅ |
+| Opal<br><sub>SaaS access management</sub> | ➖ not stated | ✅ licensed, or cloud | ✅ | ✅ | ✅ | ✅ |
+| C1 (ConductorOne)<br><sub>SaaS access management</sub> | ➖ not stated, SDK Apache-2.0 | ⚠️ connectors only | ✅ | ✅ | ✅ | ✅ |
+| Tickets or chat<br><sub>By hand</sub> | — | — | ⚠️ as messages | ❌ someone must remember | ⚠️ by hand | ⚠️ checklist |
+| Terraform or Git + PR review<br><sub>As code</sub> | — | ✅ | ⚠️ PR review | ⚠️ separate scheduled change | ⚠️ Git history | ⚠️ change in every system |
 
 ## Architecture
 
