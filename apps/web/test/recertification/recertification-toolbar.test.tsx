@@ -1,4 +1,4 @@
-import { createMeResponse } from "@dopusk/contract/testing";
+import { createMeResponse, createRecertificationItem } from "@dopusk/contract/testing";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -138,5 +138,47 @@ describe("@dopusk/web recertification filter toolbars", () => {
 
     await waitFor(() => expect(router.state.location.search.campaignId).toBeUndefined());
     expect(toolbar.querySelector(".tb-x")).toBeNull();
+  });
+
+  it("keeps FiltersDrawer open when resetting campaignId on a single-campaign task list", async () => {
+    const singleTask = createRecertificationItem({
+      id: 901,
+      campaignId: 71,
+      campaignTitle: "Quarterly review",
+      status: "pending",
+    });
+    mockServer.use(
+      http.get("*/api/me", () =>
+        HttpResponse.json(createMeResponse({ role: "admin", adminCount: 2 })),
+      ),
+      http.get("*/api/recertification/tasks", () =>
+        HttpResponse.json({ items: [singleTask], nextCursor: null }),
+      ),
+    );
+    const history = createMemoryHistory({
+      initialEntries: ["/recertification?tab=all&campaignId=71"],
+    });
+    const router = createRouter({ routeTree, history, context: { productName: "dopusk" } });
+    render(
+      <QueryClientProvider client={createQueryClient({ retry: false })}>
+        <I18nProvider initialLocale="en">
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    await screen.findAllByText("Quarterly review");
+    const filtersBtn = document.querySelector<HTMLButtonElement>(".panel-h.tools .tb-filters");
+    expect(filtersBtn).not.toBeNull();
+    if (filtersBtn) fireEvent.click(filtersBtn);
+
+    const dialog = await screen.findByRole("dialog", { name: "Filters" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Reset filters" }));
+
+    await waitFor(() => expect(router.state.location.search.campaignId).toBeUndefined());
+    // Drawer stays mounted while open instead of dropping focus to body.
+    expect(screen.getByRole("dialog", { name: "Filters" })).toBeDefined();
+    fireEvent.click(within(dialog).getByRole("button", { name: /Show 1/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Filters" })).toBeNull());
   });
 });

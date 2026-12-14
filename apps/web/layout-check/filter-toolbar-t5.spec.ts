@@ -150,10 +150,30 @@ test.describe("T5 FiltersDrawer and theme checks (ru)", () => {
     test(`360px FiltersDrawer opens, returns focus on Escape, filters and resets (${theme})`, async ({
       page,
     }) => {
-      await openDemoAdmin(page, "/admin/recertification", ru, 360);
+      await openDemoAdmin(page, "/admin/recertification", ru, 1280);
+      const lightPanelBg = await page
+        .locator("main .panel")
+        .first()
+        .evaluate((el) => getComputedStyle(el).backgroundColor);
       if (theme === "dark") {
-        await page.evaluate(() => document.documentElement.classList.add("dark"));
+        await page
+          .getByRole("button", {
+            name: ru["shell.themeSwitch"].replace("{mode}", ru["shell.themeShort.light"]),
+            exact: true,
+          })
+          .click();
       }
+      await expect(page.locator(".dk")).toHaveAttribute("data-theme", theme);
+      const activePanelBg = await page
+        .locator("main .panel")
+        .first()
+        .evaluate((el) => getComputedStyle(el).backgroundColor);
+      if (theme === "dark") {
+        expect(activePanelBg).not.toBe(lightPanelBg);
+      } else {
+        expect(activePanelBg).toBe(lightPanelBg);
+      }
+      await page.setViewportSize({ width: 360, height: 900 });
       await assertAllVisibleToolbars(page, 61, true);
 
       const toolbar = page.locator("main .panel-h.tools").first();

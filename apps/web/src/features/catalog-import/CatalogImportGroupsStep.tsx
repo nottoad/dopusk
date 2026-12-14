@@ -1051,12 +1051,14 @@ function GroupsStepInner({
   );
   const activeFilterCount = search.state !== "all" ? 1 : 0;
   const resetFilters = () => onSearchChange({ q: undefined, state: "all" });
-  const handleSystemChange = (nextSystem: string) =>
+  const handleSystemChange = (nextSystem: string) => {
+    if (nextSystem === selectedSystemCode) return;
     onSearchChange({
       system: nextSystem || undefined,
       q: undefined,
       state: "all",
     });
+  };
 
   return (
     <>

@@ -361,7 +361,7 @@ export function TasksView({ tab, campaignId, onTabChange, onCampaignChange }: Ta
     getRowId: (row) => String(row.id),
   });
 
-  const showToolbar = campaignOptions.length > 1 || campaignId !== undefined;
+  const showToolbar = campaignOptions.length > 1 || campaignId !== undefined || drawerOpen;
   const campaignSelectOptions = useMemo(
     () => [
       { value: "all", label: t("recertification.tasks.filterCampaignAll") },

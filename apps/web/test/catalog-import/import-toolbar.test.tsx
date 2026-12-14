@@ -109,6 +109,56 @@ describe("@dopusk/web catalog import filter toolbar", () => {
     await waitFor(() => expect(router.state.location.search.system).toBe("gitlab"));
   });
 
+  it("keeps q and state when re-selecting the currently active system", async () => {
+    const { router } = renderImport("/admin/import?state=new&q=bill");
+    await screen.findByRole("row", { name: /Billing Viewers/ });
+
+    const toolbar = document.querySelector<HTMLElement>(".panel-h.tools");
+    expect(toolbar).not.toBeNull();
+    if (!toolbar) return;
+
+    // Re-select current system ("Keycloak") in the toolbar.
+    const systemTrigger = within(toolbar).getByRole("combobox", { name: "Filter by system" });
+    fireEvent.click(systemTrigger);
+    clickSelectOption(await screen.findByRole("option", { name: "Keycloak" }));
+
+    expect(router.state.location.search.q).toBe("bill");
+    expect(router.state.location.search.state).toBe("new");
+
+    // Re-select current system ("Keycloak") in FiltersDrawer.
+    const filtersBtn = toolbar.querySelector<HTMLButtonElement>(".tb-filters");
+    if (filtersBtn) fireEvent.click(filtersBtn);
+    const dialog = await screen.findByRole("dialog", { name: "Filters" });
+    fireEvent.click(within(dialog).getByRole("combobox", { name: "System" }));
+    clickSelectOption(await screen.findByRole("option", { name: "Keycloak" }));
+
+    expect(router.state.location.search.q).toBe("bill");
+    expect(router.state.location.search.state).toBe("new");
+  });
+
+  it("renders mobile Select all bar on step 1 and toggles selection", async () => {
+    renderImport("/admin/import");
+    await screen.findByRole("row", { name: /Billing Viewers/ });
+
+    const mobileBar = document.querySelector<HTMLElement>(".panel-h.tools.m-flex");
+    expect(mobileBar).not.toBeNull();
+    if (!mobileBar) return;
+
+    const selectAllWrap = mobileBar.querySelector<HTMLElement>(".tb-1");
+    expect(selectAllWrap).not.toBeNull();
+    expect(selectAllWrap?.getAttribute("title")).toBe("Select all available items");
+    const mobileCheckbox = within(mobileBar).getByRole("checkbox", {
+      name: "Select all available items",
+    });
+    expect(mobileCheckbox.getAttribute("aria-checked")).toBe("false");
+
+    fireEvent.click(within(mobileBar).getByText("Select all available items"));
+    expect(mobileCheckbox.getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(within(mobileBar).getByText("Select all available items"));
+    expect(mobileCheckbox.getAttribute("aria-checked")).toBe("false");
+  });
+
   it("wraps mobile Select all in .tb-1 without line wrap on step 2", async () => {
     renderImport("/admin/import?step=members&system=keycloak&entitlement=10");
     await screen.findByText("Select all resources");
