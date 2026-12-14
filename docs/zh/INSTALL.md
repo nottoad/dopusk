@@ -1298,10 +1298,12 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin list
 kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin set-role <email> admin
 kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin set-role <email> user
 kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
+kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-login> [--ttl <minutes>] [--origin <url>]
 ```
 
 - `set-role` 用于在无人能够通过面板操作时授予或移除管理员角色：例如无法登录时赋予首位管理员，或因误操作导致系统中已无管理员时恢复权限。
 - `reactivate` 用于恢复被误执行离职回收的人员：该人员恢复为启用状态、解除 `dopusk` 登录封锁，并入队任务重新启用 `dopusk` 在 Keycloak 与 GitLab 中禁用的外部账号；对于连接器不支持重新启用账号的系统，仅清除 `dopusk` 侧的禁用标记。**不会**自动恢复此前已回收的授权：请按需重新提交权限申请。
+- `login-link` 用于在 OIDC 登录提供方不可用时，为在职且未被封禁的 `admin` 用户签发一个短期、一次性登录 URL：运行该命令，打开打印出的 `/login#login-link=...` URL，然后点击 **Sign in**。关于 `--ttl`、`--origin` 及审计记录，请参阅[首位管理员与应急 CLI](./ADMIN.md#首位管理员与应急-cli)。
 
 ## 配置参考
 
@@ -1453,4 +1455,4 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 - **备份：** 必须保持每日数据库备份并完成恢复演练；详见[运维手册要求](../runbooks/index.md#requirements)。
 - **从备份恢复：** 按照 [database-restore.md](../runbooks/database-restore.md) 执行恢复流程。
 
-[//]: # (dopusk-en-source: 540f3de7fa2b7f5438ff5efe05ac148992ba795301eef6f69293b3f5a41056e0)
+[//]: # (dopusk-en-source: dd98b0d99fee744960cf3524c4dfcfeea6d8989da0dea2f058e9f469f18ef89d)
