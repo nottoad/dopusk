@@ -240,7 +240,7 @@ export const ja = {
         icon: "database",
         title: "PostgreSQL",
         badge: "対応済み",
-        text: "設定済みグループロールのSQLメンバーシップ。パスワードレスの個人アカウントまたはJITアカウントに対応。JITアカウントは、管理対象の最後の付与が取り上げられたあとにサインインを無効化し、セッションを終了します。",
+        text: "設定済みグループロールのSQLメンバーシップ。パスワードレスの個人アカウントまたはJITアカウントに対応。JITアカウントは、管理対象の最後の付与が取り上げられたあとにサインインを無効化し、セッションを終了します。KeycloakのSAMLフェデレーションと組み合わせることで、dopuskは一時的なManaged PostgreSQLアクセス向けのYandex Cloudアカウントも管理できます。",
         link: { label: "ガイド", docs: "INSTALL#connecting-a-postgresql-target" },
       },
       {
