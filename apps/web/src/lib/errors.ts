@@ -6,13 +6,12 @@ import {
 } from "@dopusk/contract";
 import {
   formatTemplate,
-  getCatalog,
   type Locale,
   type ReasonGroup,
   type TranslationKey,
   type TranslationParams,
-  translate,
 } from "@dopusk/i18n";
+import { getCatalog, translate } from "@dopusk/i18n/client";
 
 export interface ValidationFieldIssue {
   path: string;
@@ -93,8 +92,8 @@ function resolveReasonText(
   const catalog = getCatalog(locale);
   for (const group of groups) {
     const key = `reason.${group}.${code}`;
-    if (key in catalog) {
-      const template = catalog[key as TranslationKey];
+    const template = catalog[key as TranslationKey];
+    if (template !== undefined) {
       const formatted = formatTemplate(template, params);
       if (UNRESOLVED_PLACEHOLDER_RE.test(formatted)) {
         return null;

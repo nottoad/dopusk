@@ -1,5 +1,6 @@
 import type { MyGrant, SshCertificateResult } from "@dopusk/contract";
-import { formatDateTime, getReasonText, type TranslationKey } from "@dopusk/i18n";
+import { formatDateTime, type TranslationKey } from "@dopusk/i18n";
+import { getReasonText } from "@dopusk/i18n/client";
 import { Button, Checkbox, FormDialog, TextAreaField } from "@dopusk/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useId, useState } from "react";

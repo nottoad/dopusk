@@ -524,6 +524,7 @@ function checkManifest(
         key === "./testing" ||
         (isConnectorPkg(ws.name) && key === "./schema") ||
         (ws.name === "@dopusk/contract" && key === "./app") ||
+        (ws.name === "@dopusk/i18n" && key === "./client") ||
         (ws.name === "@dopusk/ui" && (key === "./styles.css" || key === "./art"));
       if (!allowedKey) {
         errors.push(`${relManifest}: disallowed export key "${key}"`);
@@ -533,6 +534,8 @@ function checkManifest(
         errors.push(`${relManifest}: export "./schema" must point to "./src/schema.ts"`);
       } else if (key === "./app" && target !== "./src/app.ts") {
         errors.push(`${relManifest}: export "./app" must point to "./src/app.ts"`);
+      } else if (key === "./client" && target !== "./src/client.ts") {
+        errors.push(`${relManifest}: export "./client" must point to "./src/client.ts"`);
       } else if (key === "./testing" && target !== "./testing/index.ts") {
         errors.push(`${relManifest}: export "./testing" must point to "./testing/index.ts"`);
       } else if (key === "./styles.css" && target !== "./src/styles/index.css") {

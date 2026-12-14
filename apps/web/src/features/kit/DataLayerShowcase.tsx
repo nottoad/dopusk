@@ -1,5 +1,6 @@
 import type { ConnectorErrorReason, RejectionReason } from "@dopusk/contract";
-import { formatTime, getReasonText } from "@dopusk/i18n";
+import { formatTime } from "@dopusk/i18n";
+import { getReasonText } from "@dopusk/i18n/client";
 import {
   Button,
   EmptyState,

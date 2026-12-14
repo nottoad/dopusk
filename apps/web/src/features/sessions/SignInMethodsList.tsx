@@ -1,5 +1,6 @@
 import type { AuthProvidersResponse, SignInMethod } from "@dopusk/contract";
-import { formatDateTime, getReasonText } from "@dopusk/i18n";
+import { formatDateTime } from "@dopusk/i18n";
+import { getReasonText } from "@dopusk/i18n/client";
 import { Button, GitCompareIcon, GlobeIcon } from "@dopusk/ui";
 import { useI18n } from "../../lib/i18n";
 

@@ -12,6 +12,7 @@ export default defineConfig({
   },
   test: {
     environment: "happy-dom",
+    setupFiles: ["./test/setup.ts"],
     exclude: [...configDefaults.exclude, "layout-check/**"],
     maxWorkers: Math.min(2, availableParallelism()),
   },

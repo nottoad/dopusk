@@ -4,7 +4,8 @@ import type {
   ReconcileRun,
   ReconcileSummaryResponse,
 } from "@dopusk/contract";
-import { formatDateTime, formatNumber, getReasonText, type Locale } from "@dopusk/i18n";
+import { formatDateTime, formatNumber, type Locale } from "@dopusk/i18n";
+import { getReasonText } from "@dopusk/i18n/client";
 import {
   Button,
   GroupHeader,

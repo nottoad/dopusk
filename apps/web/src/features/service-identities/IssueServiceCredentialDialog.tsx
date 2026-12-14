@@ -1,5 +1,5 @@
 import { positiveIdSchema, type TaskResponse } from "@dopusk/contract";
-import { getReasonText } from "@dopusk/i18n";
+import { getReasonText } from "@dopusk/i18n/client";
 import { Banner, Button, FormDialog, useToast } from "@dopusk/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";

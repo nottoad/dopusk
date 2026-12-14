@@ -1,5 +1,6 @@
 import type { SignInMethod } from "@dopusk/contract";
-import { formatDateTime, getReasonText, type Locale } from "@dopusk/i18n";
+import { formatDateTime, type Locale } from "@dopusk/i18n";
+import { getReasonText } from "@dopusk/i18n/client";
 import { Button, ConfirmDialog, SidePanel, SkeletonRows, useToast } from "@dopusk/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";

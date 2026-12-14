@@ -1,5 +1,6 @@
 import type { Locale, MeResponse, Theme } from "@dopusk/contract";
 import { SUPPORTED_LOCALES } from "@dopusk/i18n";
+import { loadLocale } from "@dopusk/i18n/client";
 import {
   Avatar,
   Button,
@@ -68,7 +69,11 @@ import {
 import { AdminCountBanner, BlockErrorState, NoAccessState } from "./StateScreens";
 
 // A plain import, not a lazy component: a failed load stays out of rendering and can be retried.
-const loadOverlays = () => import("./AppShellOverlays");
+// The overlays show texts past the core catalog, so they arrive together with the full one.
+const loadOverlays = async (locale: Locale) => {
+  const [module] = await Promise.all([import("./AppShellOverlays"), loadLocale(locale, "all")]);
+  return module;
+};
 
 function renderNavIcon(name: NavIconName) {
   switch (name) {
@@ -387,9 +392,29 @@ export function AppShell({ productName, children }: AppShellProps) {
     return () => media.removeEventListener("change", change);
   }, [themeMode]);
 
+  // Opening again is not always enough: a deploy removes the old chunk, and WebKit remembers a
+  // failed dependency until the page reloads.
+  const showLoadFailure = () => {
+    toast.showConflict(t("state.loadErrorTitle"), {
+      label: t("app.boot.reload"),
+      onClick: () => window.location.reload(),
+    });
+  };
+  const switchLocale = (next: Locale) =>
+    setLocale(next).then((change) => {
+      if (change === "failed") showLoadFailure();
+      return change;
+    });
+  const switchLocaleRef = useRef(switchLocale);
+  switchLocaleRef.current = switchLocale;
+  // A language the user picked and that is still loading: the profile does not override it.
+  const pendingLocaleChoiceRef = useRef<Locale | undefined>(undefined);
+
   useEffect(() => {
     const preference = createProfilePreference({
-      apply: setLocale,
+      apply: (next) => {
+        if (pendingLocaleChoiceRef.current === undefined) void switchLocaleRef.current(next);
+      },
       remember: (userId, nextLocale) =>
         queryClient.setQueryData<MeResponse>(meKeys.all, (cached) =>
           cached?.person.id === userId ? { ...cached, locale: nextLocale } : cached,
@@ -400,7 +425,7 @@ export function AppShell({ productName, children }: AppShellProps) {
     });
     setLocalePreference(preference);
     return () => preference.end();
-  }, [queryClient, saveLocale, setLocale]);
+  }, [queryClient, saveLocale]);
 
   useEffect(() => {
     if (me) localePreference?.profileLoaded(me.person.id, me.locale);
@@ -447,7 +472,13 @@ export function AppShell({ productName, children }: AppShellProps) {
   }, []);
 
   const chooseLocale = (next: Locale) => {
-    if (next !== locale) localePreference?.choose(next);
+    pendingLocaleChoiceRef.current = next;
+    void switchLocale(next).then((change) => {
+      if (change === "superseded") return;
+      pendingLocaleChoiceRef.current = undefined;
+      // Picking the shown language again only cancels a switch that is still loading.
+      if (change === "applied" && next !== locale) localePreference?.choose(next);
+    });
   };
   const languageOptions = SUPPORTED_LOCALES.map((value) => ({
     value,
@@ -559,7 +590,7 @@ export function AppShell({ productName, children }: AppShellProps) {
   useEffect(() => {
     if (overlays || !overlayRequest) return;
     let superseded = false;
-    loadOverlays().then(
+    loadOverlays(locale).then(
       (loaded) => {
         if (!superseded) setOverlays(loaded);
       },
@@ -571,7 +602,7 @@ export function AppShell({ productName, children }: AppShellProps) {
     return () => {
       superseded = true;
     };
-  }, [overlays, overlayRequest]);
+  }, [overlays, overlayRequest, locale]);
   const profileHref = canLinkToEntity(
     { kind: "person", id: me?.person.id },
     { me, currentPathname: pathname },
@@ -599,12 +630,7 @@ export function AppShell({ productName, children }: AppShellProps) {
     setDrawerOpen(false);
     setMobileSearchOpen(false);
     if (sessionsOpen || agentCredentialsOpen) setSidePanel(null);
-    // Opening again is not always enough: a deploy removes the old chunk, and WebKit remembers a
-    // failed dependency until the page reloads.
-    toast.showConflict(t("state.loadErrorTitle"), {
-      label: t("app.boot.reload"),
-      onClick: () => window.location.reload(),
-    });
+    showLoadFailure();
   };
 
   const userMenuItems = [

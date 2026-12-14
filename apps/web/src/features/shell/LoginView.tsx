@@ -1,5 +1,5 @@
 import type { RejectionReason } from "@dopusk/contract";
-import { getReasonText } from "@dopusk/i18n";
+import { getReasonText } from "@dopusk/i18n/client";
 import { Button, GitCompareIcon, Panel, SignMark, Wordmark } from "@dopusk/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";

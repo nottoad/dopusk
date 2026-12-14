@@ -6,13 +6,8 @@ import type {
   ExternalRef,
   ReconcileMode,
 } from "@dopusk/contract";
-import {
-  formatDate,
-  formatUnitDays,
-  getReasonText,
-  type Locale,
-  type TranslationKey,
-} from "@dopusk/i18n";
+import { formatDate, formatUnitDays, type Locale, type TranslationKey } from "@dopusk/i18n";
+import { getReasonText } from "@dopusk/i18n/client";
 import { StatusBadge, Tag } from "@dopusk/ui";
 import type { useI18n } from "../../lib/i18n";
 

@@ -581,6 +581,30 @@ describe("check-layers", () => {
     ]);
   });
 
+  it("accepts the ./client export only on @dopusk/i18n and only pointing to src/client.ts", () => {
+    const files = baseCleanFiles();
+    files["packages/i18n/package.json"] = pkgJson("@dopusk/i18n", {
+      exports: { ".": "./src/index.ts", "./client": "./src/client.ts" },
+    });
+    files["packages/i18n/src/client.ts"] = "export const loadLocale = () => undefined;\n";
+    files["apps/cli/package.json"] = pkgJson("@dopusk/cli", {
+      deps: { "@dopusk/config": "workspace:*", "@dopusk/i18n": "workspace:*" },
+    });
+    files["apps/cli/src/index.ts"] = 'import "@dopusk/i18n/client";\n';
+    expect(checkLayers(makeTempTree(files))).toEqual([]);
+
+    files["packages/i18n/package.json"] = pkgJson("@dopusk/i18n", {
+      exports: { ".": "./src/index.ts", "./client": "./src/index.ts" },
+    });
+    files["packages/testing/package.json"] = pkgJson("@dopusk/testing", {
+      exports: { ".": "./src/index.ts", "./client": "./src/client.ts" },
+    });
+    expect(checkLayers(makeTempTree(files))).toEqual([
+      'packages/i18n/package.json: export "./client" must point to "./src/client.ts"',
+      'packages/testing/package.json: disallowed export key "./client"',
+    ]);
+  });
+
   it("allows @dopusk/connector-*/testing imports from apps/api tests while keeping src forbidden", () => {
     const cleanFiles = baseCleanFiles();
     cleanFiles["packages/connector-keycloak/package.json"] = pkgJson("@dopusk/connector-keycloak", {

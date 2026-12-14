@@ -1,12 +1,12 @@
 import type { ConnectorErrorReason, PersonStatus, RequestDetail } from "@dopusk/contract";
 import {
   formatDateTime,
-  getReasonText,
   type Locale,
   selectPlural,
   type TranslationKey,
   type TranslationParams,
 } from "@dopusk/i18n";
+import { getReasonText } from "@dopusk/i18n/client";
 import {
   Button,
   Panel,

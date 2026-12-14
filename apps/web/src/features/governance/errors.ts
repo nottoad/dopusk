@@ -1,4 +1,5 @@
-import { type Locale, translate } from "@dopusk/i18n";
+import type { Locale } from "@dopusk/i18n";
+import { translate } from "@dopusk/i18n/client";
 import { getErrorDisplay, parseApiError } from "../../lib/errors";
 
 export function governanceErrorDisplay(error: unknown, locale: Locale, decision = false) {
