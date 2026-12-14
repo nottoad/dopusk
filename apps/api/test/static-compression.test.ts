@@ -173,7 +173,11 @@ describe("API static asset compression", () => {
     expect(brRes.status).toBe(200);
     expect(brRes.headers.get("content-encoding")).toBe("br");
     expect(brRes.headers.get("vary")).toContain("Accept-Encoding");
-    expect(brRes.headers.get("etag")).toBe(baseline.headers.get("etag"));
+    const identityEtag = baseline.headers.get("etag");
+    const brEtag = brRes.headers.get("etag");
+    expect(identityEtag).toMatch(/^"[^"]+"$/);
+    expect(brEtag).toMatch(/^"[^"]+"$/);
+    expect(brEtag).not.toBe(identityEtag);
     expect(brRes.headers.get("cache-control")).toBe(baseline.headers.get("cache-control"));
     expect(brRes.headers.get("x-content-type-options")).toBe(
       SECURITY_HEADERS["x-content-type-options"],
@@ -386,7 +390,7 @@ describe("API static asset compression", () => {
     }
   });
 
-  it("does not re-compress already compressed image and font formats", async () => {
+  it("does not re-compress already compressed image and font formats and preserves their ETag/304", async () => {
     const fixture = createFixtureDir();
     const app = makeApp(fixture.dir);
 
@@ -403,43 +407,202 @@ describe("API static asset compression", () => {
       );
       expect(res.status).toBe(200);
       expect(res.headers.get("content-encoding")).toBeNull();
+      expect(res.headers.get("vary")).toBeNull();
+      const etag = res.headers.get("etag");
+      expect(etag).toMatch(/^"[^"]+"$/);
+      expect(res.headers.get("cache-control")).toBeTruthy();
       expect(new Uint8Array(await res.arrayBuffer())).toEqual(expectedBytes);
+
+      const notModified = await app.handle(
+        new Request(`http://localhost${path}`, {
+          headers: {
+            "accept-encoding": "br, gzip",
+            "if-none-match": etag ?? "",
+          },
+        }),
+      );
+      expect(notModified.status).toBe(304);
+      expect(notModified.headers.get("etag")).toBe(etag);
+      expect(notModified.headers.get("cache-control")).toBe(res.headers.get("cache-control"));
+      expect(notModified.headers.get("vary")).toBeNull();
+      expect(notModified.headers.get("content-encoding")).toBeNull();
+      expect(notModified.headers.get("content-security-policy")).toBe(
+        SECURITY_HEADERS["content-security-policy"],
+      );
+      expect((await notModified.arrayBuffer()).byteLength).toBe(0);
     }
   });
 
-  it("preserves ETag 304 conditional responses, Range requests, and non-static routes", async () => {
+  it("assigns distinct strong ETags per encoding, preserves Vary/ETag/Cache-Control/security on 304, and honors Range/If-Range", async () => {
     const fixture = createFixtureDir();
     const app = makeApp(fixture.dir);
+    const rawBytes = new TextEncoder().encode(fixture.jsBody);
 
-    const first = await app.handle(
+    const identityRes = await app.handle(new Request("http://localhost/assets/app-abc123.js"));
+    const brRes = await app.handle(
       new Request("http://localhost/assets/app-abc123.js", {
         headers: { "accept-encoding": "br" },
       }),
     );
-    const etag = first.headers.get("etag");
-    expect(etag).toBeTruthy();
-
-    const notModified = await app.handle(
+    const gzipRes = await app.handle(
       new Request("http://localhost/assets/app-abc123.js", {
+        headers: { "accept-encoding": "gzip" },
+      }),
+    );
+
+    const identityEtag = identityRes.headers.get("etag") ?? "";
+    const brEtag = brRes.headers.get("etag") ?? "";
+    const gzipEtag = gzipRes.headers.get("etag") ?? "";
+    const expectedCacheControl = identityRes.headers.get("cache-control");
+
+    expect(identityEtag).toMatch(/^"[^"]+"$/);
+    expect(brEtag).toMatch(/^"[^"]+"$/);
+    expect(gzipEtag).toMatch(/^"[^"]+"$/);
+    expect(new Set([identityEtag, brEtag, gzipEtag]).size).toBe(3);
+    expect(expectedCacheControl).toBeTruthy();
+
+    // Matching If-None-Match returns 304 with Vary, ETag, Cache-Control and security headers for each encoding.
+    for (const [acceptEncoding, etag] of [
+      [null, identityEtag],
+      ["br", brEtag],
+      ["gzip", gzipEtag],
+    ] as const) {
+      const headers: Record<string, string> = { "if-none-match": etag };
+      if (acceptEncoding) {
+        headers["accept-encoding"] = acceptEncoding;
+      }
+      const notModified = await app.handle(
+        new Request("http://localhost/assets/app-abc123.js", { headers }),
+      );
+      expect(notModified.status).toBe(304);
+      expect(notModified.headers.get("etag")).toBe(etag);
+      expect(notModified.headers.get("vary")).toContain("Accept-Encoding");
+      expect(notModified.headers.get("cache-control")).toBe(expectedCacheControl);
+      expect(notModified.headers.get("content-encoding")).toBeNull();
+      expect(notModified.headers.get("content-security-policy")).toBe(
+        SECURITY_HEADERS["content-security-policy"],
+      );
+      expect(notModified.headers.get("x-content-type-options")).toBe(
+        SECURITY_HEADERS["x-content-type-options"],
+      );
+      expect((await notModified.arrayBuffer()).byteLength).toBe(0);
+    }
+
+    // Cross-encoding If-None-Match does not produce a false 304.
+    for (const [acceptEncoding, staleEtag, expectedEncoding, expectedEtag] of [
+      ["br", identityEtag, "br", brEtag],
+      ["br", gzipEtag, "br", brEtag],
+      ["gzip", brEtag, "gzip", gzipEtag],
+      [null, brEtag, null, identityEtag],
+    ] as const) {
+      const headers: Record<string, string> = { "if-none-match": staleEtag };
+      if (acceptEncoding) {
+        headers["accept-encoding"] = acceptEncoding;
+      }
+      const res = await app.handle(
+        new Request("http://localhost/assets/app-abc123.js", { headers }),
+      );
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-encoding")).toBe(expectedEncoding);
+      expect(res.headers.get("etag")).toBe(expectedEtag);
+      expect(res.headers.get("vary")).toContain("Accept-Encoding");
+    }
+
+    // If-None-Match lists, weak prefix W/, wildcard *, and HEAD conditional requests.
+    for (const ifNoneMatch of [`"other", ${brEtag}`, `W/${brEtag}`, "*"]) {
+      const res = await app.handle(
+        new Request("http://localhost/assets/app-abc123.js", {
+          headers: {
+            "accept-encoding": "br",
+            "if-none-match": ifNoneMatch,
+          },
+        }),
+      );
+      expect(res.status).toBe(304);
+      expect(res.headers.get("etag")).toBe(brEtag);
+      expect(res.headers.get("vary")).toContain("Accept-Encoding");
+      expect(res.headers.get("cache-control")).toBe(expectedCacheControl);
+      expect(res.headers.get("content-encoding")).toBeNull();
+    }
+
+    const headNotModified = await app.handle(
+      new Request("http://localhost/assets/app-abc123.js", {
+        method: "HEAD",
         headers: {
           "accept-encoding": "br",
-          "if-none-match": etag ?? "",
+          "if-none-match": brEtag,
         },
       }),
     );
-    expect(notModified.status).toBe(304);
-    expect(notModified.headers.get("content-encoding")).toBeNull();
-    expect((await notModified.arrayBuffer()).byteLength).toBe(0);
+    expect(headNotModified.status).toBe(304);
+    expect(headNotModified.headers.get("etag")).toBe(brEtag);
+    expect(headNotModified.headers.get("vary")).toContain("Accept-Encoding");
+    expect(headNotModified.headers.get("cache-control")).toBe(expectedCacheControl);
+    expect(headNotModified.headers.get("content-encoding")).toBeNull();
+    expect((await headNotModified.arrayBuffer()).byteLength).toBe(0);
 
-    const rangeRes = await app.handle(
+    // Invalid lowercase w/ weak prefix must not match per RFC 9110 §8.8.3.
+    const invalidWeak = await app.handle(
       new Request("http://localhost/assets/app-abc123.js", {
         headers: {
           "accept-encoding": "br",
+          "if-none-match": `w/${brEtag}`,
+        },
+      }),
+    );
+    expect(invalidWeak.status).toBe(200);
+    expect(invalidWeak.headers.get("content-encoding")).toBe("br");
+
+    // Range without If-Range and with matching strong identity If-Range returns uncompressed 206.
+    for (const ifRange of [null, identityEtag] as const) {
+      const headers: Record<string, string> = {
+        "accept-encoding": "br",
+        range: "bytes=0-15",
+      };
+      if (ifRange) {
+        headers["if-range"] = ifRange;
+      }
+      const rangeRes = await app.handle(
+        new Request("http://localhost/assets/app-abc123.js", { headers }),
+      );
+      expect(rangeRes.status).toBe(206);
+      expect(rangeRes.headers.get("content-encoding")).toBeNull();
+      expect(rangeRes.headers.get("vary")).toContain("Accept-Encoding");
+      expect(rangeRes.headers.get("etag")).toBe(identityEtag);
+      expect(new Uint8Array(await rangeRes.arrayBuffer())).toEqual(rawBytes.subarray(0, 16));
+    }
+
+    // Range with compressed or weak If-Range falls back to full 200 (RFC 9110 §13.1.5).
+    for (const ifRange of [brEtag, `W/${identityEtag}`]) {
+      const fullRes = await app.handle(
+        new Request("http://localhost/assets/app-abc123.js", {
+          headers: {
+            "accept-encoding": "br",
+            range: "bytes=0-15",
+            "if-range": ifRange,
+          },
+        }),
+      );
+      expect(fullRes.status).toBe(200);
+      expect(fullRes.headers.get("content-encoding")).toBe("br");
+      expect(fullRes.headers.get("etag")).toBe(brEtag);
+      expect(
+        new Uint8Array(brotliDecompressSync(new Uint8Array(await fullRes.arrayBuffer()))),
+      ).toEqual(rawBytes);
+    }
+
+    const staleIdentityRange = await app.handle(
+      new Request("http://localhost/assets/app-abc123.js", {
+        headers: {
           range: "bytes=0-15",
+          "if-range": '"stale-etag"',
         },
       }),
     );
-    expect(rangeRes.headers.get("content-encoding")).toBeNull();
+    expect(staleIdentityRange.status).toBe(200);
+    expect(staleIdentityRange.headers.get("content-encoding")).toBeNull();
+    expect(staleIdentityRange.headers.get("etag")).toBe(identityEtag);
+    expect(new Uint8Array(await staleIdentityRange.arrayBuffer())).toEqual(rawBytes);
 
     const healthRes = await app.handle(
       new Request("http://localhost/healthz", {
@@ -448,5 +611,43 @@ describe("API static asset compression", () => {
     );
     expect(healthRes.status).toBe(200);
     expect(healthRes.headers.get("content-encoding")).toBeNull();
+  });
+
+  it("returns Vary: Accept-Encoding, ETag, Cache-Control and security headers on 304 Not Modified", async () => {
+    const fixture = createFixtureDir();
+    const app = makeApp(fixture.dir);
+
+    for (const acceptEncoding of [null, "br", "gzip"] as const) {
+      const reqHeaders: Record<string, string> = {};
+      if (acceptEncoding) {
+        reqHeaders["accept-encoding"] = acceptEncoding;
+      }
+      const first = await app.handle(
+        new Request("http://localhost/assets/app-abc123.js", { headers: reqHeaders }),
+      );
+      const etag = first.headers.get("etag");
+      const cacheControl = first.headers.get("cache-control");
+      expect(etag).toBeTruthy();
+      expect(cacheControl).toBeTruthy();
+
+      const notModified = await app.handle(
+        new Request("http://localhost/assets/app-abc123.js", {
+          headers: { ...reqHeaders, "if-none-match": etag ?? "" },
+        }),
+      );
+      expect(notModified.status).toBe(304);
+      expect(notModified.headers.get("vary")).toContain("Accept-Encoding");
+      expect(notModified.headers.get("etag")).toBe(etag);
+      expect(notModified.headers.get("cache-control")).toBe(cacheControl);
+      expect(notModified.headers.get("content-encoding")).toBeNull();
+      expect(notModified.headers.get("content-security-policy")).toBe(
+        SECURITY_HEADERS["content-security-policy"],
+      );
+      expect(notModified.headers.get("x-content-type-options")).toBe(
+        SECURITY_HEADERS["x-content-type-options"],
+      );
+      expect(notModified.headers.get("referrer-policy")).toBe(SECURITY_HEADERS["referrer-policy"]);
+      expect((await notModified.arrayBuffer()).byteLength).toBe(0);
+    }
   });
 });

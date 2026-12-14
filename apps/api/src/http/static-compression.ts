@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { promisify } from "node:util";
 import { brotliCompress, gzip, constants as zlibConstants } from "node:zlib";
@@ -132,6 +133,102 @@ function appendVaryHeader(headers: Headers, token: string): void {
   headers.set("vary", appendVaryValue(existing ?? undefined, token));
 }
 
+function parseEntityTag(token: string): { weak: boolean; opaqueTag: string } | null {
+  const trimmed = token.trim();
+  let weak = false;
+  let rest = trimmed;
+  if (rest.startsWith("W/")) {
+    weak = true;
+    rest = rest.slice(2);
+  }
+  if (rest.length < 2 || !rest.startsWith('"') || !rest.endsWith('"')) {
+    return null;
+  }
+  const opaqueTag = rest.slice(1, -1);
+  if (opaqueTag.includes('"')) {
+    return null;
+  }
+  return { weak, opaqueTag };
+}
+
+function normalizeOpaqueEtag(raw: string): string {
+  const parsed = parseEntityTag(raw);
+  if (parsed) {
+    return parsed.opaqueTag;
+  }
+  return raw.trim().replaceAll('"', "");
+}
+
+export function formatStrongEtag(baseOpaqueTag: string, encoding?: StaticEncoding | null): string {
+  return encoding ? `"${baseOpaqueTag}-${encoding}"` : `"${baseOpaqueTag}"`;
+}
+
+// RFC 9110 §13.1.2: If-None-Match uses weak comparison across comma-separated entity-tags or "*".
+export function matchesIfNoneMatch(ifNoneMatch: string | null, currentEtag: string): boolean {
+  if (!ifNoneMatch) {
+    return false;
+  }
+  const trimmed = ifNoneMatch.trim();
+  if (trimmed === "*") {
+    return true;
+  }
+  const target = parseEntityTag(currentEtag);
+  if (!target) {
+    return false;
+  }
+  let start = 0;
+  let inQuotes = false;
+  for (let i = 0; i <= trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+    } else if ((ch === "," && !inQuotes) || i === trimmed.length) {
+      const candidate = parseEntityTag(trimmed.slice(start, i));
+      if (candidate && candidate.opaqueTag === target.opaqueTag) {
+        return true;
+      }
+      start = i + 1;
+    }
+  }
+  return false;
+}
+
+// RFC 9110 §13.1.5: If-Range requires strong entity-tag comparison; weak tags and dates fail closed.
+function matchesIfRangeStrong(ifRange: string, strongEtag: string): boolean {
+  const candidate = parseEntityTag(ifRange);
+  const target = parseEntityTag(strongEtag);
+  if (!candidate || !target || candidate.weak || target.weak) {
+    return false;
+  }
+  return candidate.opaqueTag === target.opaqueTag;
+}
+
+function hashBytesToEtag(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("base64url").slice(0, 22);
+}
+
+function buildHeadersFromSet(
+  headerRecord: Record<string, string | number>,
+  options: { contentType?: string; compressible: boolean; etag?: string },
+): Headers {
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(headerRecord)) {
+    if (value !== undefined) {
+      headers.set(key, String(value));
+    }
+  }
+  if (options.contentType && !headers.has("content-type")) {
+    headers.set("content-type", options.contentType);
+  }
+  if (options.compressible) {
+    appendVaryHeader(headers, "Accept-Encoding");
+  }
+  if (options.etag) {
+    headers.set("etag", options.etag);
+  }
+  return headers;
+}
+
 export interface StaticCompressorOptions {
   maxEntries?: number;
   maxTotalBytes?: number;
@@ -148,7 +245,7 @@ export interface StaticCompressor {
     request: Request,
     blob: Blob,
     set: ElysiaHeaderSet,
-  ) => Promise<Response> | undefined;
+  ) => Promise<Response | undefined>;
   createFallbackResponse: (request: Request, blob: Blob, baseHeaders: Headers) => Promise<Response>;
 }
 
@@ -161,10 +258,89 @@ export function createStaticCompressor(options: StaticCompressorOptions = {}): S
   const maxEntries = options.maxEntries ?? DEFAULT_MAX_CACHE_ENTRIES;
   const maxTotalBytes = options.maxTotalBytes ?? DEFAULT_MAX_CACHE_BYTES;
   const maxEntryBytes = options.maxEntryBytes ?? DEFAULT_MAX_ENTRY_BYTES;
+  const maxEtagEntries = maxEntries * 4;
 
   const cache = new Map<string, Uint8Array<ArrayBuffer>>();
   const inFlight = new Map<string, Promise<Uint8Array<ArrayBuffer>>>();
+  const etagCache = new Map<string, string>();
+  const etagInFlight = new Map<string, Promise<string>>();
   let totalBytes = 0;
+
+  const touchEtag = (key: string): string | undefined => {
+    const hit = etagCache.get(key);
+    if (hit === undefined) {
+      return undefined;
+    }
+    etagCache.delete(key);
+    etagCache.set(key, hit);
+    return hit;
+  };
+
+  const storeEtag = (key: string, etag: string): void => {
+    if (etagCache.has(key)) {
+      etagCache.delete(key);
+    }
+    while (etagCache.size >= maxEtagEntries) {
+      const oldestKey = etagCache.keys().next().value;
+      if (oldestKey === undefined) {
+        break;
+      }
+      etagCache.delete(oldestKey);
+    }
+    etagCache.set(key, etag);
+  };
+
+  const resolveFileKey = async (blob: Blob): Promise<string | null> => {
+    const filePath = blobFilePath(blob);
+    if (!filePath) {
+      return null;
+    }
+    try {
+      const fileStat = await stat(filePath);
+      return `file:${filePath}\0${fileStat.size}\0${fileStat.mtimeMs}`;
+    } catch {
+      return null;
+    }
+  };
+
+  const resolveBlobIdentity = async (
+    blob: Blob,
+    existingEtag: string | number | undefined,
+  ): Promise<{ baseEtag: string; cacheIdentity: string | null }> => {
+    if (existingEtag !== undefined) {
+      const baseEtag = normalizeOpaqueEtag(String(existingEtag));
+      if (baseEtag.length > 0) {
+        const filePath = blobFilePath(blob);
+        return { baseEtag, cacheIdentity: `etag:${filePath ?? ""}\0${baseEtag}` };
+      }
+    }
+
+    const fileKey = await resolveFileKey(blob);
+    if (fileKey) {
+      const cached = touchEtag(fileKey);
+      if (cached !== undefined) {
+        return { baseEtag: cached, cacheIdentity: fileKey };
+      }
+      const pending = etagInFlight.get(fileKey);
+      if (pending) {
+        return { baseEtag: await pending, cacheIdentity: fileKey };
+      }
+      const run = (async (): Promise<string> => {
+        const hash = hashBytesToEtag(new Uint8Array(await blob.arrayBuffer()));
+        storeEtag(fileKey, hash);
+        return hash;
+      })();
+      etagInFlight.set(fileKey, run);
+      try {
+        return { baseEtag: await run, cacheIdentity: fileKey };
+      } finally {
+        etagInFlight.delete(fileKey);
+      }
+    }
+
+    const hash = hashBytesToEtag(new Uint8Array(await blob.arrayBuffer()));
+    return { baseEtag: hash, cacheIdentity: null };
+  };
 
   const touch = (key: string): Uint8Array<ArrayBuffer> | undefined => {
     const hit = cache.get(key);
@@ -200,32 +376,12 @@ export function createStaticCompressor(options: StaticCompressorOptions = {}): S
     totalBytes += data.byteLength;
   };
 
-  const resolveCacheKey = async (
-    blob: Blob,
-    etag: string | null,
-    encoding: StaticEncoding,
-  ): Promise<string | null> => {
-    const filePath = blobFilePath(blob);
-    if (etag) {
-      return `etag:${filePath ?? ""}\0${etag}\0${encoding}`;
-    }
-    if (!filePath) {
-      return null;
-    }
-    try {
-      const fileStat = await stat(filePath);
-      return `file:${filePath}\0${fileStat.size}\0${fileStat.mtimeMs}\0${encoding}`;
-    } catch {
-      return null;
-    }
-  };
-
   const compressBlob = async (
     blob: Blob,
-    etag: string | null,
+    cacheIdentity: string | null,
     encoding: StaticEncoding,
   ): Promise<Uint8Array<ArrayBuffer>> => {
-    const cacheKey = await resolveCacheKey(blob, etag, encoding);
+    const cacheKey = cacheIdentity ? `${cacheIdentity}\0${encoding}` : null;
     if (cacheKey) {
       const cached = touch(cacheKey);
       if (cached) {
@@ -261,7 +417,7 @@ export function createStaticCompressor(options: StaticCompressorOptions = {}): S
     return run;
   };
 
-  const compressStaticBlob: StaticCompressor["compressStaticBlob"] = (request, blob, set) => {
+  const compressStaticBlob: StaticCompressor["compressStaticBlob"] = async (request, blob, set) => {
     if (set.status !== undefined && set.status !== 200 && set.status !== "OK") {
       return undefined;
     }
@@ -274,45 +430,81 @@ export function createStaticCompressor(options: StaticCompressorOptions = {}): S
 
     const contentType =
       typeof set.headers["content-type"] === "string" ? set.headers["content-type"] : blob.type;
-    if (!isCompressibleContentType(contentType)) {
+    const compressible = isCompressibleContentType(contentType);
+    if (compressible) {
+      set.headers.vary = appendVaryValue(set.headers.vary, "Accept-Encoding");
+    }
+
+    const { baseEtag, cacheIdentity } = await resolveBlobIdentity(blob, set.headers.etag);
+    const identityEtag = formatStrongEtag(baseEtag);
+    const negotiatedEncoding: StaticEncoding | null =
+      compressible && blob.size > 0
+        ? negotiateStaticEncoding(request.headers.get("accept-encoding"))
+        : null;
+    const negotiatedEtag = formatStrongEtag(baseEtag, negotiatedEncoding);
+
+    // RFC 9110 §13.2.2: evaluate If-None-Match before Range; include Vary, ETag, Cache-Control and security headers.
+    if (matchesIfNoneMatch(request.headers.get("if-none-match"), negotiatedEtag)) {
+      const headers = buildHeadersFromSet(set.headers, {
+        compressible,
+        etag: negotiatedEtag,
+      });
+      headers.delete("content-encoding");
+      headers.delete("content-length");
+      headers.delete("content-range");
+      headers.delete("accept-ranges");
+      return new Response(null, { status: 304, headers });
+    }
+
+    const hasRange = request.headers.has("range");
+    const ifRange = request.headers.get("if-range");
+    const honorRange =
+      hasRange &&
+      blob.size > 0 &&
+      (ifRange === null || matchesIfRangeStrong(ifRange, identityEtag));
+
+    if (honorRange) {
+      set.headers.etag = identityEtag;
       return undefined;
     }
 
-    set.headers.vary = appendVaryValue(set.headers.vary, "Accept-Encoding");
-
-    if (request.headers.has("range") || blob.size === 0) {
-      return undefined;
-    }
-
-    const encoding = negotiateStaticEncoding(request.headers.get("accept-encoding"));
-    if (!encoding) {
-      return undefined;
-    }
-
-    const headers = new Headers();
-    for (const [key, value] of Object.entries(set.headers)) {
-      if (value !== undefined) {
-        headers.set(key, String(value));
-      }
-    }
-    if (!headers.has("content-type") && contentType) {
-      headers.set("content-type", contentType);
-    }
-    appendVaryHeader(headers, "Accept-Encoding");
-
-    return (async (): Promise<Response> => {
-      try {
-        const compressed = await compressBlob(blob, headers.get("etag"), encoding);
-        headers.set("content-encoding", encoding);
-        headers.set("content-length", String(compressed.byteLength));
+    if (!negotiatedEncoding) {
+      if (hasRange) {
+        // Range was ignored (If-Range mismatch or empty file); return full 200 explicitly so Elysia does not slice.
+        const headers = buildHeadersFromSet(set.headers, {
+          contentType,
+          compressible,
+          etag: identityEtag,
+        });
+        headers.set("content-length", String(blob.size));
         headers.delete("content-range");
         headers.delete("accept-ranges");
-        return new Response(compressed, { status: 200, headers });
-      } catch {
-        headers.set("content-length", String(blob.size));
         return new Response(blob, { status: 200, headers });
       }
-    })();
+      set.headers.etag = identityEtag;
+      return undefined;
+    }
+
+    const headers = buildHeadersFromSet(set.headers, {
+      contentType,
+      compressible: true,
+      etag: negotiatedEtag,
+    });
+
+    try {
+      const compressed = await compressBlob(blob, cacheIdentity, negotiatedEncoding);
+      headers.set("content-encoding", negotiatedEncoding);
+      headers.set("content-length", String(compressed.byteLength));
+      headers.delete("content-range");
+      headers.delete("accept-ranges");
+      return new Response(compressed, { status: 200, headers });
+    } catch {
+      headers.set("etag", identityEtag);
+      headers.set("content-length", String(blob.size));
+      headers.delete("content-range");
+      headers.delete("accept-ranges");
+      return new Response(blob, { status: 200, headers });
+    }
   };
 
   const createFallbackResponse: StaticCompressor["createFallbackResponse"] = async (
@@ -331,7 +523,11 @@ export function createStaticCompressor(options: StaticCompressorOptions = {}): S
           : null;
       if (encoding) {
         try {
-          const compressed = await compressBlob(blob, headers.get("etag"), encoding);
+          const existingEtag = headers.get("etag");
+          const cacheIdentity = existingEtag
+            ? `etag:${blobFilePath(blob) ?? ""}\0${normalizeOpaqueEtag(existingEtag)}`
+            : await resolveFileKey(blob);
+          const compressed = await compressBlob(blob, cacheIdentity, encoding);
           headers.set("content-encoding", encoding);
           headers.set("content-length", String(compressed.byteLength));
           return new Response(compressed, { status: 200, headers });

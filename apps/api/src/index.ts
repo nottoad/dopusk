@@ -890,7 +890,7 @@ export function createApp(deps: ApiDeps): ApiApp {
   if (existsSync(staticDir)) {
     return toApiApp(
       baseApp
-        .mapResponse({ as: "global" }, ({ request, responseValue, set }) => {
+        .mapResponse({ as: "global" }, async ({ request, responseValue, set }) => {
           if (isApiPath(request.url) || !(responseValue instanceof Blob)) {
             return undefined;
           }
@@ -902,6 +902,10 @@ export function createApp(deps: ApiDeps): ApiApp {
             prefix: "/",
             indexHTML: true,
             silent: true,
+            etag: false,
+            headers: {
+              "cache-control": "public, max-age=86400",
+            },
           }),
         ),
       port,
