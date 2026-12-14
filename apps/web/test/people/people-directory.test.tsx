@@ -198,14 +198,16 @@ describe("@dopusk/web people directory", () => {
     expect(screen.queryByText("Merged Person")).toBeNull();
     expect(requestedIncludeMerged).toEqual([null]);
 
-    fireEvent.click(screen.getByRole("checkbox", { name: "Show offboarded" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Offboarded" }));
     await screen.findByText("Offboarded Person");
     expect(screen.queryByText("Merged Person")).toBeNull();
 
-    fireEvent.click(screen.getByRole("checkbox", { name: "Show merged" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Merged" }));
     await screen.findByText("Merged Person");
     expect(requestedIncludeMerged).toContain("true");
-    expect(screen.getByText("Merged")).toBeDefined();
+    const directoryTable = document.querySelector<HTMLElement>("table.people-directory-table");
+    if (!directoryTable) throw new Error("directory table not rendered");
+    expect(within(directoryTable).getByText("Merged")).toBeDefined();
 
     fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
     await waitFor(() => {
@@ -342,5 +344,47 @@ describe("@dopusk/web people directory", () => {
     renderRoute("/people");
     await screen.findByText("Person One");
     expect(screen.queryByText("Possible duplicates")).toBeNull();
+  });
+
+  it("keeps status, type and the two toggles in one toolbar row with short labels, and every filter in the Filters drawer", async () => {
+    const requestedIncludeMerged: Array<string | null> = [];
+    mockServer.use(
+      http.get("*/api/me", () =>
+        HttpResponse.json(createMeResponse({ role: "admin", adminCount: 2 })),
+      ),
+      http.get("*/api/people/duplicates", () => HttpResponse.json({ items: [] })),
+      http.get("*/api/people", ({ request }) => {
+        requestedIncludeMerged.push(new URL(request.url).searchParams.get("includeMerged"));
+        return HttpResponse.json({
+          items: [createPersonDirectoryItem({ id: 1, fullName: "Person One", status: "active" })],
+          nextCursor: null,
+        });
+      }),
+    );
+
+    renderRoute("/people");
+    await screen.findByText("Person One");
+    const toolbar = document.querySelector<HTMLElement>(".panel-h.tools");
+    if (!toolbar) throw new Error("toolbar not rendered");
+
+    expect(within(toolbar).getByRole("searchbox", { name: "Search people" })).toBeTruthy();
+    expect(within(toolbar).getByRole("combobox", { name: /Status/ })).toBeTruthy();
+    expect(within(toolbar).getByRole("combobox", { name: /Type/ })).toBeTruthy();
+    expect(within(toolbar).getByTitle("Show merged")).toBeTruthy();
+    expect(within(toolbar).getByTitle("Show offboarded")).toBeTruthy();
+    expect(within(toolbar).queryByRole("button", { name: "Reset filters" })).toBeNull();
+
+    fireEvent.click(within(toolbar).getByRole("button", { name: "Filters" }));
+    const drawer = await screen.findByRole("dialog", { name: "Filters" });
+    expect(within(drawer).getByLabelText("Status")).toBeTruthy();
+    expect(within(drawer).getByLabelText("Type")).toBeTruthy();
+    fireEvent.click(within(drawer).getByRole("checkbox", { name: "Show merged" }));
+
+    await waitFor(() => expect(requestedIncludeMerged).toContain("true"));
+    // The open drawer hides the page from the accessibility tree.
+    expect(
+      within(toolbar).getByRole("button", { name: "Reset filters", hidden: true }),
+    ).toBeTruthy();
+    expect(within(toolbar).getByRole("button", { name: "Filters · 1", hidden: true })).toBeTruthy();
   });
 });

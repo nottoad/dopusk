@@ -89,7 +89,7 @@ describe("@dopusk/web people directory table stability and scroll reset", () => 
     scrollBox.scrollLeft = 140;
     expect(scrollBox.scrollLeft).toBe(140);
 
-    fireEvent.click(screen.getByRole("checkbox", { name: "Show merged" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Merged" }));
     await screen.findByText("Alex Legacy");
 
     await waitFor(() => {

@@ -36,7 +36,7 @@ export const myAccess = {
   "myAccess.now.extendAll": "Extend all {count}",
   "myAccess.searchPlaceholder": "Access or group",
   "myAccess.searchAria": "Filter my access",
-  "myAccess.filterAria": "Filter by expiry or class",
+  "myAccess.filterLabel": "Show",
   "myAccess.filter.all": "All",
   "myAccess.filter.expiring": "Expiring",
   "myAccess.filter.privileged": "Privileged",

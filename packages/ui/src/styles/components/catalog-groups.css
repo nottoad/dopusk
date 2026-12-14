@@ -33,17 +33,6 @@
     height: var(--size-12);
   }
 
-  .catalog-group-ctl {
-    display: inline-flex;
-    align-items: center;
-    gap: calc(var(--spacing) * 2);
-    flex-wrap: wrap;
-  }
-
-  .catalog-group-ctl-label {
-    white-space: nowrap;
-  }
-
   .catalog-grp-row .grp {
     flex-wrap: wrap;
     row-gap: var(--spacing);

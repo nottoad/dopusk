@@ -19,6 +19,7 @@ const KEPT_AS_EN = new Set<Key>([
   "catalogAdmin.form.groupPathPlaceholder",
   "common.countPlus",
   "coverage.level",
+  "drift.managedByDopuskShort",
   "github.connection.appId",
   "github.connection.installationId",
   "github.connector",

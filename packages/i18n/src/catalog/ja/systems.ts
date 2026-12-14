@@ -30,4 +30,11 @@ export const systems = {
   "systems.guideLinkAria": "{system}の構成ガイド",
   "systems.workerNotPicked":
     "workerは{seconds}秒以内にジョブを取得しませんでした。workerが起動していて、コネクタのシークレットを持っていることを確認してください。",
+  "systems.kind.identity": "サインインとアプリ",
+  "systems.kind.code": "コード",
+  "systems.kind.database": "データベース",
+  "systems.kind.network": "ネットワーク",
+  "systems.kind.infrastructure": "インフラ",
+  "systems.kind.other": "その他",
+  "systems.allApplications": "すべてのアプリ",
 } as const;

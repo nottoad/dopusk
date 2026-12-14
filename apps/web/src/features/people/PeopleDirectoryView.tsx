@@ -10,6 +10,8 @@ import {
   CountBadge,
   EmptyState,
   FilterSelect,
+  FiltersButton,
+  FiltersDrawer,
   GroupHeader,
   PageHead,
   Panel,
@@ -17,6 +19,7 @@ import {
   PanelFooter,
   PanelHeader,
   SearchIcon,
+  SelectField,
   SkeletonRows,
   StatusBadge,
   type SummaryProps,
@@ -25,7 +28,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
-import { Fragment, useCallback, useEffect, useMemo, useRef } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { SpaHrefLink } from "../../lib/SpaHrefLink";
@@ -120,6 +123,7 @@ export function PeopleDirectoryView({
   onResetFilters,
 }: PeopleDirectoryViewProps) {
   const { t, locale } = useI18n();
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const meQuery = useQuery(meQueryOptions());
   const me = meQuery.data;
@@ -404,6 +408,21 @@ export function PeopleDirectoryView({
     { value: "legacy" as const, label: t("people.kindLegacy") },
   ];
 
+  const offboardedChecked = showOffboarded || statusFilter === "disabled";
+  const handleOffboardedChange = (checked: boolean) => {
+    onShowOffboardedChange(checked);
+    if (!checked && statusFilter === "disabled") {
+      onStatusChange("all");
+    }
+  };
+  const activeFilterCount =
+    (statusFilter !== "all" ? 1 : 0) +
+    (kindFilter !== "all" ? 1 : 0) +
+    (showOffboarded && statusFilter !== "disabled" ? 1 : 0) +
+    (showMerged ? 1 : 0);
+  const renderAllAsShort = (option: { label: string } | undefined, value: string) =>
+    value === "all" ? t("common.all") : (option?.label ?? value);
+
   const coreRows = table.getCoreRowModel().rows;
   const colSpan = columns.length;
 
@@ -536,8 +555,8 @@ export function PeopleDirectoryView({
 
       <Panel>
         <PanelHeader tools>
-          <div className="fld c fld-filter">
-            <SearchIcon />
+          <div className="fld c fld-filter tb-q">
+            <SearchIcon size={16} />
             <input
               type="search"
               value={queryText}
@@ -549,46 +568,104 @@ export function PeopleDirectoryView({
 
           <FilterSelect
             id="people-status-filter"
-            ariaLabel={t("people.filterStatusAria")}
+            label={t("people.filterStatus")}
             value={statusFilter}
             options={statusOptions}
+            active={statusFilter !== "all"}
+            renderValue={renderAllAsShort}
             onValueChange={onStatusChange}
+            className="tb-1"
           />
 
           <FilterSelect
             id="people-kind-filter"
-            ariaLabel={t("people.filterKindAria")}
+            label={t("people.filterKind")}
             value={kindFilter}
             options={kindOptions}
+            active={kindFilter !== "all"}
+            renderValue={renderAllAsShort}
             onValueChange={onKindChange}
+            className="tb-wide"
           />
 
-          <Checkbox
-            id="people-show-offboarded"
-            label={t("people.showOffboarded")}
-            checked={showOffboarded || statusFilter === "disabled"}
-            onCheckedChange={(checked) => {
-              onShowOffboardedChange(checked);
-              if (!checked && statusFilter === "disabled") {
-                onStatusChange("all");
-              }
-            }}
-          />
+          <span className="tb-wide" title={t("people.showOffboarded")}>
+            <Checkbox
+              id="people-show-offboarded"
+              label={t("people.showOffboardedShort")}
+              checked={offboardedChecked}
+              onCheckedChange={handleOffboardedChange}
+            />
+          </span>
 
-          <Checkbox
-            id="people-show-merged"
-            label={t("people.showMerged")}
-            checked={showMerged}
-            onCheckedChange={onShowMergedChange}
-          />
+          <span className="tb-wide" title={t("people.showMerged")}>
+            <Checkbox
+              id="people-show-merged"
+              label={t("people.showMergedShort")}
+              checked={showMerged}
+              onCheckedChange={onShowMergedChange}
+            />
+          </span>
 
-          <span className="sp" />
+          <FiltersButton
+            label={t("common.filters")}
+            activeCount={activeFilterCount}
+            onClick={() => setFiltersOpen(true)}
+          />
 
           {hasActiveFilters ? (
-            <Button variant="tertiary" size="sm" onClick={onResetFilters}>
-              {t("common.resetFilters")}
+            <Button
+              variant="tertiary"
+              size="sm"
+              className="tb-x"
+              aria-label={t("common.resetFilters")}
+              onClick={onResetFilters}
+            >
+              {t("common.reset")}
             </Button>
           ) : null}
+
+          <FiltersDrawer
+            open={filtersOpen}
+            onOpenChange={setFiltersOpen}
+            title={t("common.filters")}
+            closeLabel={t("common.close")}
+            applyLabel={t("common.showCount", {
+              count: formatCountWithMore(visiblePeople.length, canLoadMore, t),
+            })}
+            resetLabel={t("common.resetFilters")}
+            onReset={() => {
+              onResetFilters();
+              setFiltersOpen(false);
+            }}
+            canReset={hasActiveFilters}
+          >
+            <SelectField
+              id="people-drawer-status-filter"
+              label={t("people.filterStatus")}
+              value={statusFilter}
+              options={statusOptions}
+              onValueChange={onStatusChange}
+            />
+            <SelectField
+              id="people-drawer-kind-filter"
+              label={t("people.filterKind")}
+              value={kindFilter}
+              options={kindOptions}
+              onValueChange={onKindChange}
+            />
+            <Checkbox
+              id="people-drawer-show-offboarded"
+              label={t("people.showOffboarded")}
+              checked={offboardedChecked}
+              onCheckedChange={handleOffboardedChange}
+            />
+            <Checkbox
+              id="people-drawer-show-merged"
+              label={t("people.showMerged")}
+              checked={showMerged}
+              onCheckedChange={onShowMergedChange}
+            />
+          </FiltersDrawer>
         </PanelHeader>
 
         <PanelBody>

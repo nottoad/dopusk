@@ -57,6 +57,14 @@ function renderRoute(initialPath: string, locale: "en" | "ru" = "en") {
   return { ...rendered, router, queryClient };
 }
 
+async function chooseState(name: string) {
+  fireEvent.click(screen.getByRole("combobox", { name: "State" }));
+  const option = await screen.findByRole("option", { name });
+  fireEvent.pointerDown(option);
+  fireEvent.mouseDown(option);
+  fireEvent.click(option);
+}
+
 it("requests catalog rows without a short description and keeps the filter in the URL", async () => {
   const system = createSystemSummaryRef();
   const described = createAdminCatalogItem({
@@ -87,12 +95,12 @@ it("requests catalog rows without a short description and keeps the filter in th
 
   const { router } = renderRoute("/admin/catalog");
   await screen.findByRole("link", { name: described.name });
-  fireEvent.click(screen.getByRole("button", { name: "No description" }));
+  await chooseState("No description");
   await waitFor(() => expect(screen.queryByRole("link", { name: described.name })).toBeNull());
   expect(screen.getByRole("link", { name: missing.name })).toBeDefined();
   expect(router.state.location.search).toMatchObject({ noDescription: true });
 
-  fireEvent.click(screen.getByRole("button", { name: "All" }));
+  await chooseState("All");
   await screen.findByRole("link", { name: described.name });
 });
 

@@ -28,6 +28,14 @@ function findPositionerElement(node: ReactNode): ReactElement | null {
   return null;
 }
 
+// Reads the raw element tree: Children.toArray would rewrite the keys under test.
+function sectionKeys(node: ReactNode): (string | null)[] {
+  if (Array.isArray(node)) return node.flatMap(sectionKeys);
+  if (!isValidElement<{ className?: string; children?: ReactNode }>(node)) return [];
+  if (node.props.className === "fsel-g") return [node.key];
+  return sectionKeys(node.props.children);
+}
+
 describe("FilterSelect", () => {
   it("renders muted label inside the trigger and marks non-default state with .on", () => {
     const options: FilterSelectOption[] = [
@@ -47,6 +55,7 @@ describe("FilterSelect", () => {
     expect(idleHtml).toContain('class="fld c fsel tb-wide"');
     expect(idleHtml).not.toContain("fsel on");
     expect(idleHtml).toContain('title="Status: All"');
+    expect(idleHtml).toContain('aria-label="Status"');
     expect(idleHtml).toContain('<span class="fsel-l">Status</span>');
     expect(idleHtml).toContain('<span class="fsel-v">All</span>');
 
@@ -214,6 +223,21 @@ describe("FilterSelect", () => {
     expect(popupHtml).not.toContain("fsel-gl");
     expect(popupHtml).not.toContain('role="group"');
   });
+
+  it("gives every section its own key when labels are empty", () => {
+    const element = FilterSelect({
+      label: "System",
+      groups: [
+        { label: "", options: [{ value: "gitlab", label: "GitLab" }] },
+        { label: "", options: [{ value: "github", label: "GitHub" }] },
+      ],
+      value: "gitlab",
+      onValueChange: () => {},
+    });
+    const keys = sectionKeys(findPositionerElement(element));
+    expect(keys).toHaveLength(2);
+    expect(new Set(keys).size).toBe(2);
+  });
 });
 
 describe("GroupIcon and FiltersButton", () => {
@@ -229,6 +253,7 @@ describe("GroupIcon and FiltersButton", () => {
     const idle = renderToStaticMarkup(<FiltersButton label="Filters" onClick={() => {}} />);
     expect(idle).toContain("tb-filters at-compact at-mobile");
     expect(idle).toContain("<span>Filters</span>");
+    expect(idle).toContain('title="Filters"');
     expect(idle).not.toContain("mono");
 
     const active = renderToStaticMarkup(
@@ -241,6 +266,7 @@ describe("GroupIcon and FiltersButton", () => {
     );
     expect(active).toContain("tb-filters at-wide at-compact at-mobile");
     expect(active).toContain('Filters · <span class="mono">2</span>');
+    expect(active).toContain('title="Filters · 2"');
   });
 
   it("wires FiltersDrawer body and footer actions into SlideDrawer", () => {

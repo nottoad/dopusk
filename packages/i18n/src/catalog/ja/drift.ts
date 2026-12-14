@@ -41,9 +41,7 @@ export const drift = {
 
   "drift.searchPlaceholder": "アクセス、アカウント、またはメンバー",
   "drift.searchAria": "ドリフト項目と実行履歴を検索",
-  "drift.filterSystemAria": "システムで絞り込み",
   "drift.filterAllSystems": "すべてのシステム",
-  "drift.filterKindAria": "ドリフトの種類で絞り込み",
   "drift.filterAllManagement": "すべての管理形態",
   "drift.filterAllKinds": "すべて",
   "drift.filterExtra": "過剰",
@@ -52,6 +50,10 @@ export const drift = {
   "drift.filterAccount": "アカウント状態",
   "drift.filterDirectRole": "直接ロール",
 
+  "drift.filterGroupDirection": "方向",
+  "drift.filterGroupDiffers": "相違点",
+  "drift.managedByDopuskShort": "dopusk",
+  "drift.managedByLeadsShort": "リード",
   "drift.col.access": "アクセス",
   "drift.col.mode": "実効モード",
   "drift.col.account": "アカウントとメンバー",

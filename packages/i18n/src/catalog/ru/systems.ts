@@ -32,4 +32,11 @@ export const systems = {
   "systems.guideLinkAria": "Руководство по\u00a0настройке: {system}",
   "systems.workerNotPicked":
     "Worker не\u00a0взял задание за\u00a0{seconds}\u00a0с. Проверьте, что он запущен и\u00a0получил секреты коннектора.",
+  "systems.kind.identity": "Вход и\u00a0приложения",
+  "systems.kind.code": "Код",
+  "systems.kind.database": "Базы данных",
+  "systems.kind.network": "Сеть",
+  "systems.kind.infrastructure": "Инфраструктура",
+  "systems.kind.other": "Другие",
+  "systems.allApplications": "все приложения",
 } as const;

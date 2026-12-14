@@ -14,7 +14,7 @@ export const users = {
   "users.summary.regularOther": "位普通用户",
   "users.searchPlaceholder": "姓名、电子邮箱或登录名",
   "users.searchAria": "搜索用户",
-  "users.filterRoleAria": "按角色或状态筛选",
+  "users.filterLabel": "显示",
   "users.filter.all": "全部",
   "users.filter.admins": "管理员",
   "users.filter.blocked": "已封禁",
