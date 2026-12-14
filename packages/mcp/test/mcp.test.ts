@@ -1083,6 +1083,14 @@ systems:
           planDigest: plan.planDigest,
           idempotencyKey: "mcp-offboard-0001",
         };
+        expect(
+          (
+            await call(offboardToken, "execute_offboarding", {
+              ...args,
+              effectiveAt: "2026-07-02T10:00:00.000Z",
+            })
+          ).result,
+        ).toMatchObject({ isError: true, structuredContent: { code: "validation" } });
         const { idempotencyKey: _omitted, ...withoutKey } = args;
         expect((await call(offboardToken, "execute_offboarding", withoutKey)).result).toMatchObject(
           {

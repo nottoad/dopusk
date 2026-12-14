@@ -1054,6 +1054,27 @@ export async function findOpenOffboardingPlanId(
   return open?.id;
 }
 
+// Locks the active service identities the person owns in ascending ID order, after the owner lock
+// and before any audit insert, so concurrent retirements or offboardings serialize cleanly.
+export async function lockOwnedServiceIdentities(
+  trx: Transaction<DB>,
+  owner: Pick<Selectable<Person>, "id" | "kind">,
+): Promise<Selectable<Person>[]> {
+  if (owner.kind === "service") {
+    return [];
+  }
+  return trx
+    .selectFrom("person")
+    .selectAll()
+    .where("kind", "=", "service")
+    .where("owner_id", "=", owner.id)
+    .where("status", "!=", "disabled")
+    .where("merged_into", "is", null)
+    .orderBy("id", "asc")
+    .forUpdate()
+    .execute();
+}
+
 export interface OffboardingRun {
   readonly request: Selectable<Request>;
   readonly receipt: AuditReceipt;
@@ -1082,21 +1103,7 @@ export async function runOffboarding(
   const admin = { personId: input.authorPersonId };
   const attemptUnconfigured = new Set<string>();
 
-  // Lock active service identities owned by this person in ascending ID order after the owner
-  // lock and before any audit insert so concurrent retirements or offboardings serialize cleanly.
-  const ownedServiceIdentities =
-    person.kind === "service"
-      ? []
-      : await trx
-          .selectFrom("person")
-          .selectAll()
-          .where("kind", "=", "service")
-          .where("owner_id", "=", person.id)
-          .where("status", "!=", "disabled")
-          .where("merged_into", "is", null)
-          .orderBy("id", "asc")
-          .forUpdate()
-          .execute();
+  const ownedServiceIdentities = await lockOwnedServiceIdentities(trx, person);
 
   if (ownershipTransfer && ownershipTransfer.serviceIdentities.size > 0) {
     const ownedSiIds = new Set(ownedServiceIdentities.map((s) => s.id));

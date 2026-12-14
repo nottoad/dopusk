@@ -478,10 +478,10 @@ export const offboardRetryResponseSchema = z.object({
 });
 export type OffboardRetryResponse = z.infer<typeof offboardRetryResponseSchema>;
 
+// No effective date: a plan scheduled by an agent would run later without the agent's refusals.
 export const offboardPreviewQuerySchema = z.object({
   personId: positiveIdSchema,
   ownershipTransfer: offboardOwnershipTransferSchema.optional(),
-  effectiveAt: isoDatetimeSchema.optional(),
   allowRetireServiceIdentities: z.boolean().optional(),
 });
 export type OffboardPreviewQuery = z.infer<typeof offboardPreviewQuerySchema>;
@@ -501,7 +501,7 @@ export type OffboardPreviewBlocker = z.infer<typeof offboardPreviewBlockerSchema
 
 export const planDigestSchema = z.string().regex(/^[0-9a-f]{64}$/);
 
-export const offboardOutcomeSchema = z.enum(["offboarded", "pending_approval", "scheduled"]);
+export const offboardOutcomeSchema = z.enum(["offboarded", "pending_approval"]);
 export type OffboardOutcome = z.infer<typeof offboardOutcomeSchema>;
 
 export const offboardPreviewSchema = z.object({
@@ -509,7 +509,6 @@ export const offboardPreviewSchema = z.object({
   planDigest: planDigestSchema,
   requiresApproval: z.boolean(),
   outcome: offboardOutcomeSchema,
-  effectiveAt: isoDatetimeSchema.optional(),
   blockers: z.array(offboardPreviewBlockerSchema),
   accounts: z.array(
     z.object({
@@ -583,6 +582,5 @@ export const mcpOffboardResponseSchema = z.object({
   planDigest: planDigestSchema,
   requestId: positiveIdSchema.optional(),
   planId: positiveIdSchema.optional(),
-  effectiveAt: isoDatetimeSchema.optional(),
 });
 export type McpOffboardResponse = z.infer<typeof mcpOffboardResponseSchema>;

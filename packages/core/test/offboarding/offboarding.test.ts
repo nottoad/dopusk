@@ -3144,7 +3144,6 @@ systems:
       );
 
       for (const input of [
-        { effectiveAt: "2026-10-20T10:00:00.000Z" },
         { ownershipTransfer: { defaultToPersonId: Number(successor.personId) } },
         { allowRetireServiceIdentities: true },
       ]) {
@@ -3152,9 +3151,7 @@ systems:
         expect(seen.has(changed)).toBe(false);
         seen.add(changed);
       }
-      expect(await digestOf({ effectiveAt: "2026-10-20T13:00:00.000+03:00" })).toBe(
-        await digestOf({ effectiveAt: "2026-10-20T10:00:00.000Z" }),
-      );
+      expect(await digestOf({ ownershipTransfer: {} })).toBe(baseline);
     });
 
     it("names every refusal of an agent offboarding as a blocker", async () => {
@@ -3520,6 +3517,92 @@ systems:
         );
         expect(await statusOf(owner.personId)).toBe("disabled");
         expect(await statusOf(serviceIdentity)).toBe("disabled");
+      });
+
+      it("waits for the owner's service identities before recomputing the plan, so an account protected meanwhile refuses the run", async () => {
+        const owner = await createPersonWithUser({
+          login: "exec.si.race",
+          fullName: "Exec SI Race",
+          email: "exec.si.race@example.com",
+        });
+        const serviceIdentity = await seedServiceIdentity("exec.si.race.bot", owner.personId);
+        const personId = Number(owner.personId);
+        const preview = await previewFor({ personId, allowRetireServiceIdentities: true });
+        expect(preview.blockers).toEqual([]);
+
+        const blockerDb = openNamedDb(tdb.appUrl, "exec-si-blocker");
+        const runDb = openNamedDb(tdb.appUrl, "exec-si-run");
+        const held = holdTransaction(blockerDb, async (trx) => {
+          await trx
+            .selectFrom("person")
+            .select("id")
+            .where("id", "=", serviceIdentity)
+            .forUpdate()
+            .executeTakeFirstOrThrow();
+          await trx
+            .insertInto("external_account")
+            .values({
+              system_id: glSystemId,
+              external_id: "gl-exec-si-race",
+              login: "exec.si.race.bot",
+              person_id: serviceIdentity,
+            })
+            .execute();
+          await trx
+            .insertInto("external_object")
+            .values({
+              system_id: glSystemId,
+              kind: "account",
+              external_id: "gl-exec-si-race",
+              parent_external_id: "",
+              name: "exec.si.race.bot",
+              attrs: JSON.stringify({ tokenAccount: true }),
+            })
+            .execute();
+        });
+        try {
+          await held.held;
+          let settled = false;
+          const run = Promise.allSettled([
+            executeMcpOffboarding(
+              runDb,
+              executor,
+              {
+                personId,
+                allowRetireServiceIdentities: true,
+                justification: "Leaves",
+                planDigest: preview.planDigest,
+                idempotencyKey: newKey(),
+              },
+              executeOptions(),
+            ),
+          ]).then(([outcome]) => outcome);
+          void run.then(() => {
+            settled = true;
+          });
+          expect(
+            await waitForLockWait({
+              observer: tdb.ownerDb,
+              waiter: "exec-si-run",
+              blocker: "exec-si-blocker",
+              settled: () => settled,
+            }),
+          ).toBe("waited");
+          held.release();
+          await held.done;
+
+          expect(await run).toMatchObject({
+            status: "rejected",
+            reason: { code: "conflict", details: { reason: "protected_account" } },
+          });
+          expect(await statusOf(owner.personId)).toBe("active");
+          expect(await statusOf(serviceIdentity)).toBe("active");
+        } finally {
+          held.release();
+          await held.done.catch(() => {});
+          await blockerDb.destroy();
+          await runDb.destroy();
+        }
       });
 
       it("settles two concurrent calls with the same key as one offboarding", async () => {

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import type { ConnectorSchemaMap } from "@dopusk/connector-kit";
 import { FAKE_CONNECTOR_SCHEMA } from "@dopusk/connector-kit/testing";
-import { offboardOwnershipTransferSchema } from "@dopusk/contract";
+import { type OffboardOwnershipTransfer, offboardOwnershipTransferSchema } from "@dopusk/contract";
 import {
   createApiBoss,
   type DopuskDatabase,
@@ -1401,7 +1401,7 @@ describe("offboarding approval and scheduled effective date", () => {
       agent: Actor,
       personId: string,
       idempotencyKey: string,
-      input: { effectiveAt?: string } = {},
+      input: { ownershipTransfer?: OffboardOwnershipTransfer } = {},
     ) => {
       const preview = await previewOffboarding(
         db,
@@ -1420,11 +1420,13 @@ describe("offboarding approval and scheduled effective date", () => {
       return { preview, execute };
     };
 
-    it("leaves the offboarding to a second admin when approval is required, and schedules it otherwise", async () => {
+    it("leaves the offboarding to a second admin when approval is required", async () => {
       await setApproval(true);
       const agent = await agentOf(adminOneId, "plan.admin1");
       const leaver = await newLeaver();
-      const { preview, execute } = await runThroughAgent(agent, leaver, "agent-plan-0001");
+      const { preview, execute } = await runThroughAgent(agent, leaver, "agent-plan-0001", {
+        ownershipTransfer: {},
+      });
       expect(preview).toMatchObject({
         requiresApproval: true,
         outcome: "pending_approval",
@@ -1439,7 +1441,12 @@ describe("offboarding approval and scheduled effective date", () => {
         planDigest: preview.planDigest,
         planId: Number(plan?.id),
       });
-      expect(plan).toMatchObject({ status: "pending_approval", initiated_by: adminOneId });
+      expect(plan).toMatchObject({
+        status: "pending_approval",
+        initiated_by: adminOneId,
+        effective_at: null,
+        ownership_transfer: null,
+      });
       expect(await statusOf(leaver)).toBe("active");
       expect(await offboardingRequests(leaver)).toEqual([]);
       const requested = await db
@@ -1471,16 +1478,31 @@ describe("offboarding approval and scheduled effective date", () => {
         "completed",
       );
       expect(await statusOf(leaver)).toBe("disabled");
-
       await setApproval(false);
-      const later = await newLeaver();
-      const effectiveAt = at(DAY);
-      const planned = await runThroughAgent(agent, later, "agent-plan-0002", { effectiveAt });
-      expect(planned.preview.outcome).toBe("scheduled");
-      const scheduled = await planned.execute();
-      expect(scheduled).toMatchObject({ status: "scheduled", effectiveAt });
-      expect(await executionJobs(Number(scheduled.planId))).toEqual([{ effectiveAt }]);
-      expect(await statusOf(later)).toBe("active");
+    });
+
+    it("refuses an effective date, so no plan of an agent runs later without its checks", async () => {
+      await setApproval(false);
+      const agent = await agentOf(adminOneId, "plan.admin1");
+      const leaver = await newLeaver();
+      const dated = { personId: Number(leaver), effectiveAt: at(DAY) };
+      await expect(
+        previewOffboarding(db, agent, dated, { clock, systems: [] }),
+      ).rejects.toMatchObject({ code: "validation" });
+
+      const { preview } = await runThroughAgent(agent, leaver, "agent-plan-0002");
+      const body = {
+        ...dated,
+        justification: "Leaves the team",
+        planDigest: preview.planDigest,
+        idempotencyKey: "agent-plan-0002",
+      };
+      await expect(
+        executeMcpOffboarding(db, agent, body, { ...options, systems: [] }),
+      ).rejects.toMatchObject({ code: "validation" });
+      expect(await planOf(leaver)).toEqual([]);
+      expect(await offboardingRequests(leaver)).toEqual([]);
+      expect(await statusOf(leaver)).toBe("active");
     });
 
     it("counts a reschedule recorded for an admin's agent as that admin's own", async () => {

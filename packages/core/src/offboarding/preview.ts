@@ -43,12 +43,11 @@ export interface OffboardPreviewOptions extends OffboardPlanContext {
 export interface OffboardPlanInput {
   readonly targetPersonId: string;
   readonly transfer: NormalizedOwnershipTransfer | undefined;
-  readonly effectiveAt: Date | undefined;
   readonly allowRetireServiceIdentities: boolean;
 }
 
 export function normalizeOffboardPlanInput(raw: OffboardPreviewQuery): OffboardPlanInput {
-  const parsed = offboardPreviewQuerySchema.safeParse(raw);
+  const parsed = offboardPreviewQuerySchema.strict().safeParse(raw);
   if (!parsed.success) {
     throw new AppError("validation", "Invalid offboarding preview", {
       issues: parsed.error.issues.map((issue) => ({
@@ -61,8 +60,6 @@ export function normalizeOffboardPlanInput(raw: OffboardPreviewQuery): OffboardP
   return {
     targetPersonId,
     transfer: normalizeOwnershipTransfer(parsed.data.ownershipTransfer, targetPersonId),
-    effectiveAt:
-      parsed.data.effectiveAt !== undefined ? new Date(parsed.data.effectiveAt) : undefined,
     allowRetireServiceIdentities: parsed.data.allowRetireServiceIdentities === true,
   };
 }
@@ -90,7 +87,6 @@ export function offboardPlanParams(input: OffboardPlanInput) {
           serviceIdentities: pairs(transfer.serviceIdentities),
         }
       : null,
-    effectiveAt: input.effectiveAt?.toISOString() ?? null,
     allowRetireServiceIdentities: input.allowRetireServiceIdentities,
   };
 }
@@ -439,11 +435,7 @@ export async function computeOffboardPlan(
     (blocker) => blocked[blocker],
   );
 
-  const outcome: OffboardOutcome = requiresApproval
-    ? "pending_approval"
-    : input.effectiveAt !== undefined && input.effectiveAt > now
-      ? "scheduled"
-      : "offboarded";
+  const outcome: OffboardOutcome = requiresApproval ? "pending_approval" : "offboarded";
 
   const state = {
     person: {
@@ -454,6 +446,7 @@ export async function computeOffboardPlan(
       admin: isAdmin,
     },
     requiresApproval,
+    outcome,
     openPlanId: openPlanId ?? null,
     accounts: accounts.map((account) => ({
       id: account.id,
@@ -493,7 +486,6 @@ export async function computeOffboardPlan(
     planDigest: await sha256Hex(JSON.stringify(state)),
     requiresApproval,
     outcome,
-    ...(input.effectiveAt !== undefined ? { effectiveAt: input.effectiveAt.toISOString() } : {}),
     blockers,
     accounts: targetAccounts.map((account) => ({
       accountId: Number(account.id),

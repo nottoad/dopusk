@@ -22,6 +22,7 @@ import {
 } from "./preview";
 import {
   lockAndValidateOffboardingTarget,
+  lockOwnedServiceIdentities,
   normalizeJustification,
   runOffboarding,
   warnUnconfiguredAccountSystems,
@@ -115,7 +116,7 @@ export async function executeMcpOffboarding(
   if (admin.kind !== "agent") {
     throw new AppError("forbidden", "Offboarding through MCP needs an agent credential");
   }
-  const parsed = mcpOffboardBodySchema.safeParse(body);
+  const parsed = mcpOffboardBodySchema.strict().safeParse(body);
   if (!parsed.success) {
     throw new AppError("validation", "Invalid offboarding", {
       issues: parsed.error.issues.map((issue) => ({
@@ -124,12 +125,12 @@ export async function executeMcpOffboarding(
       })),
     });
   }
-  const input = normalizeOffboardPlanInput(parsed.data);
+  const { justification: rawJustification, planDigest, idempotencyKey, ...query } = parsed.data;
+  const input = normalizeOffboardPlanInput(query);
   if (Number(input.targetPersonId) === admin.personId) {
     throw new AppError("forbidden", "Cannot offboard yourself", { reason: "own_account" });
   }
-  const justification = normalizeJustification(parsed.data.justification);
-  const { planDigest, idempotencyKey } = parsed.data;
+  const justification = normalizeJustification(rawJustification);
   const requestHash = await sha256Hex(
     JSON.stringify({ ...offboardPlanParams(input), justification, planDigest }),
   );
@@ -157,6 +158,7 @@ export async function executeMcpOffboarding(
             input.transfer,
             now,
           );
+          await lockOwnedServiceIdentities(trx, target.person);
           const plan = await computeOffboardPlan(trx, admin.personId, input, options, now);
           const blocker = plan.blockers.find((code) => code !== "own_account");
           if (blocker !== undefined) {
@@ -203,8 +205,9 @@ export async function executeMcpOffboarding(
                 target,
                 initiatedBy: admin.personId,
                 justification,
-                effectiveAt: input.effectiveAt,
-                ownershipTransfer: parsed.data.ownershipTransfer,
+                effectiveAt: undefined,
+                ownershipTransfer:
+                  input.transfer !== undefined ? query.ownershipTransfer : undefined,
                 requiresApproval: plan.requiresApproval,
                 now,
                 auditDetails,
@@ -216,9 +219,6 @@ export async function executeMcpOffboarding(
               status: plan.outcome,
               planDigest,
               planId: Number(opened.plan.id),
-              ...(input.effectiveAt !== undefined
-                ? { effectiveAt: input.effectiveAt.toISOString() }
-                : {}),
             };
             audits = opened.audits;
           }
