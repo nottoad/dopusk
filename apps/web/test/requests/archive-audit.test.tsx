@@ -192,3 +192,156 @@ it("keeps item history when the detail refresh after cancellation fails", async 
   await waitFor(() => expect(refreshes).toBeGreaterThan(0));
   expect(screen.getAllByText(reason).length).toBeGreaterThan(0);
 });
+
+it("archives a completed request without a comment and sends an empty body", async () => {
+  const detail = createRequestDetail({
+    id: 726,
+    status: "completed",
+    closedAt: "2026-11-28T10:00:00Z",
+    canCancel: false,
+    canArchive: true,
+    items: [createRequestItemDetail({ status: "provisioned", canCancel: false, canDecide: false })],
+  });
+  let receivedBody: unknown;
+  let posts = 0;
+  mockServer.use(
+    http.get("*/api/me", () => HttpResponse.json(createMeResponse())),
+    http.get("*/api/requests/:id", () =>
+      HttpResponse.json(
+        posts > 0 ? { ...detail, canArchive: false, archivedAt: "2026-11-29T12:00:00Z" } : detail,
+      ),
+    ),
+    http.post("*/api/requests/:id/archive", async ({ request }) => {
+      posts += 1;
+      receivedBody = await request.json();
+      return HttpResponse.json({
+        ...detail,
+        canArchive: false,
+        archivedAt: "2026-11-29T12:00:00Z",
+      });
+    }),
+  );
+  const router = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: ["/requests/726"] }),
+    context: { productName: "dopusk" },
+  });
+  render(
+    <QueryClientProvider client={createQueryClient({ retry: false })}>
+      <I18nProvider initialLocale="en">
+        <RouterProvider router={router} />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+  const archiveButton = (await screen.findAllByRole("button", { name: "Archive request" }))[0];
+  if (!archiveButton) throw new Error("Missing archive button");
+  fireEvent.click(archiveButton);
+  const dialog = await screen.findByRole("alertdialog");
+  expect(within(dialog).getByText("Optional.")).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Archive request" }));
+  await waitFor(() => expect(posts).toBe(1));
+  expect(receivedBody).toEqual({});
+});
+
+it("requires a comment when archiving a failed request and accepts an optional comment for completed offboarding", async () => {
+  const failedDetail = createRequestDetail({
+    id: 727,
+    kind: "onboarding",
+    status: "failed",
+    canCancel: false,
+    canArchive: true,
+    accountStep: { status: "failed", error: "system_unavailable" },
+    items: [createRequestItemDetail({ status: "provisioned", canCancel: false, canDecide: false })],
+  });
+  const bodies: unknown[] = [];
+  mockServer.use(
+    http.get("*/api/me", () => HttpResponse.json(createMeResponse())),
+    http.get("*/api/requests/:id", () => HttpResponse.json(failedDetail)),
+    http.post("*/api/requests/:id/archive", async ({ request }) => {
+      bodies.push(await request.json());
+      return HttpResponse.json({
+        ...failedDetail,
+        canArchive: false,
+        archivedAt: "2026-11-29T12:00:00Z",
+      });
+    }),
+  );
+  const failedRouter = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: ["/requests/727"] }),
+    context: { productName: "dopusk" },
+  });
+  render(
+    <QueryClientProvider client={createQueryClient({ retry: false })}>
+      <I18nProvider initialLocale="en">
+        <RouterProvider router={failedRouter} />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+  const failedArchiveButton = (
+    await screen.findAllByRole("button", { name: "Archive request" })
+  )[0];
+  if (!failedArchiveButton) throw new Error("Missing archive button");
+  fireEvent.click(failedArchiveButton);
+  const failedDialog = await screen.findByRole("alertdialog");
+  fireEvent.click(within(failedDialog).getByRole("button", { name: "Archive request" }));
+  await waitFor(() =>
+    expect(failedDialog.querySelector(".err-tx")?.textContent).toBe("Enter a comment."),
+  );
+  expect(bodies).toHaveLength(0);
+
+  fireEvent.change(within(failedDialog).getByLabelText("Comment"), {
+    target: { value: "  Account failed  " },
+  });
+  fireEvent.click(within(failedDialog).getByRole("button", { name: "Archive request" }));
+  await waitFor(() => expect(bodies).toEqual([{ comment: "Account failed" }]));
+
+  cleanup();
+  bodies.length = 0;
+
+  const offboardingDetail = createRequestDetail({
+    id: 728,
+    kind: "offboarding",
+    status: "completed",
+    closedAt: "2026-11-28T10:00:00Z",
+    canCancel: false,
+    canArchive: true,
+    items: [],
+  });
+  mockServer.use(
+    http.get("*/api/me", () => HttpResponse.json(createMeResponse())),
+    http.get("*/api/requests/:id", () => HttpResponse.json(offboardingDetail)),
+    http.post("*/api/requests/:id/archive", async ({ request }) => {
+      bodies.push(await request.json());
+      return HttpResponse.json({
+        ...offboardingDetail,
+        canArchive: false,
+        archivedAt: "2026-11-29T12:00:00Z",
+      });
+    }),
+  );
+  const offboardRouter = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: ["/requests/728"] }),
+    context: { productName: "dopusk" },
+  });
+  render(
+    <QueryClientProvider client={createQueryClient({ retry: false })}>
+      <I18nProvider initialLocale="en">
+        <RouterProvider router={offboardRouter} />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+  const offboardArchiveButton = (
+    await screen.findAllByRole("button", { name: "Archive request" })
+  )[0];
+  if (!offboardArchiveButton) throw new Error("Missing archive button");
+  fireEvent.click(offboardArchiveButton);
+  const offboardDialog = await screen.findByRole("alertdialog");
+  expect(within(offboardDialog).getByText("Optional.")).toBeTruthy();
+  fireEvent.change(within(offboardDialog).getByLabelText("Comment"), {
+    target: { value: "  Done  " },
+  });
+  fireEvent.click(within(offboardDialog).getByRole("button", { name: "Archive request" }));
+  await waitFor(() => expect(bodies).toEqual([{ comment: "Done" }]));
+});
