@@ -89,6 +89,7 @@ CI runs the full backend suite with testcontainers, telemetry tests, web tests, 
 
   GitHub `users.noreply.github.com` addresses are accepted. No CLA is required.
 - Use `git commit -S -s` to sign the commit and add the `Signed-off-by` trailer. Register your signing key with GitHub so that the commit shows as **Verified**.
+- `main` accepts only signed commits: a pull request that contains an unsigned commit cannot be merged, even with squash.
 - Local `commit-msg` hooks (`lefthook` + `commitlint`, installed by `bun install`) validate both Conventional Commits and `Signed-off-by`.
 - CI verifies DCO sign-off on every non-merge commit in a pull request (automated `dependabot[bot]` updates are exempt).
 
