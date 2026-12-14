@@ -50,7 +50,7 @@ CI 会将这三个示例文件与 Helm chart 一同渲染并校验；`bun run ne
 
 ### 匿名使用统计与出站流量
 
-默认情况下，`worker` 每天一次通过 HTTPS 向 `telemetry.dopusk.dev/v1/report` 发送[匿名使用统计](../TELEMETRY.md)。该连接受 Helm chart 中 `worker` 的出站网络策略控制；若接收端不可达，`worker` 会跳过本次上报。可在初始设置向导或 **Settings** 的 **Usage statistics** 中预览报告或关闭上报。如需在 Helm 部署中全局禁用，请设置 `telemetry.enabled: false`；非 Helm 部署请在 `api` 与 `worker` 中设置环境变量 `DOPUSK_TELEMETRY=off`。
+在管理员于初始设置向导（**Sign-in** 步骤）、**Settings → Usage statistics** 或管理员页面提醒中选择 **Send anonymous usage reports** 之前，匿名使用统计保持关闭；选择 **Don’t send** 不会生成实例 ID 也不会发送任何内容。已有部署经迁移 `042_telemetry_consent` 升级后，系统会重置已保存的选择并清除已存实例 ID，以重新询问管理员。经允许后，`worker` 每天一次通过 HTTPS 向 `telemetry.dopusk.dev/v1/report` 发送[匿名使用统计](../TELEMETRY.md)。该连接受 Helm chart 中 `worker` 的出站网络策略控制；若接收端不可达，`worker` 会跳过本次上报。如需在 Helm 部署中全局禁用且不再于面板中询问，请设置 `telemetry.enabled: false`；非 Helm 部署请在 `api` 与 `worker` 中设置环境变量 `DOPUSK_TELEMETRY=off`（或在配置文件中设置 `telemetry.enabled: false`）。
 
 ### Worker 云身份认证
 
@@ -1318,7 +1318,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-lo
 | `app.baseUrl` | `https://dopusk.example.com` | Web 面板公开 URL，用于生成通知链接及 OIDC 回调地址 `{app.baseUrl}/api/auth/callback/{auth.providers[].id}` |
 | `bootstrapAdmin` | 空 | 首位管理员邮箱地址；为空或有效邮箱 |
 | `reconcileCeiling` | 空 | 对账全局紧急开关：将所有系统限制为不超过此模式。可选 `observe` 或 `off`；留空则保留各系统自身上限。禁止设为 `enforce`（需按系统单独配置） |
-| `telemetry.enabled` | `true` | 允许 `worker` 发送每日[匿名使用统计](../TELEMETRY.md)。设为 `false` 可为整套部署禁用统计上报 |
+| `telemetry.enabled` | `true` | 允许 `worker` 在管理员于面板中选择 **Send anonymous usage reports** 后发送每日[匿名使用统计](../TELEMETRY.md)（未选择时不发送）。设为 `false` 可为整套部署禁用统计上报且不再询问 |
 | `auth.providers[].issuer` | `https://idp.example.com/realms/main` | `type: oidc`：用于登录的签发方地址 |
 | `auth.providers[].baseUrl` | `https://api.github.com` | `type: github`：GitHub Enterprise Server 的 API 地址 |
 | `auth.providers[].id` | `keycloak` | 登录提供方的稳定标识，用于回调 URL 及已存账号的身份归属 |
@@ -1455,4 +1455,4 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-lo
 - **备份：** 必须保持每日数据库备份并完成恢复演练；详见[运维手册要求](../runbooks/index.md#requirements)。
 - **从备份恢复：** 按照 [database-restore.md](../runbooks/database-restore.md) 执行恢复流程。
 
-[//]: # (dopusk-en-source: dd98b0d99fee744960cf3524c4dfcfeea6d8989da0dea2f058e9f469f18ef89d)
+[//]: # (dopusk-en-source: 49eae6b747ee15ade466f8b6f9657e650ea14a275c23999290607c9552df56c1)

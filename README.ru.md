@@ -115,6 +115,8 @@ dopusk рассчитан на небольшие и средние инжене
 
 Подробности: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+Анонимная статистика использования остаётся выключенной, пока администратор не выберет отправку в мастере первой настройки ([Статистика использования](docs/TELEMETRY.md), англ.).
+
 ## Технологический стек
 
 | Слой | Выбор |
@@ -223,4 +225,4 @@ sign-off DCO (`git commit -s`, без CLA). Чтобы поднять рабоч
 
 [Apache License 2.0](LICENSE).
 
-[//]: # (dopusk-en-source: a6aa1c1b40e3cfd85892ce9518ef374a4eae54b49ace4f66848cd6fce3fcc299)
+[//]: # (dopusk-en-source: 2cbe07e8d5b7d09e42161efecb08f17d57bd6f70e43748b06d00bbe7af57b9b7)

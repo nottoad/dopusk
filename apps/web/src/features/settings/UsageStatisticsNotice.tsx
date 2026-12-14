@@ -39,6 +39,58 @@ export function UsageStatisticsNotice() {
     return () => window.clearTimeout(timer);
   }, [firstSendOn, queryClient]);
 
+  if (data && telemetry?.reason === "unanswered" && data.settings.telemetry.enabled === null) {
+    const choose = (enabled: boolean) =>
+      update.mutate(
+        { revision: data.revision, settings: { telemetry: { enabled } } },
+        {
+          onSuccess: () => void queryClient.invalidateQueries({ queryKey: settingsKeys.admin }),
+          onError: () => void settings.refetch(),
+        },
+      );
+    return (
+      <>
+        <Banner
+          tone="warn"
+          action={
+            <div className="acts">
+              <Button variant="tertiary" size="sm" onClick={() => setDialog("report")}>
+                {t("settings.telemetry.preview")}
+              </Button>
+              <Button
+                variant="tertiary"
+                size="sm"
+                disabled={update.isPending}
+                onClick={() => choose(true)}
+              >
+                {t("settings.telemetry.send")}
+              </Button>
+              <Button
+                variant="tertiary"
+                size="sm"
+                disabled={update.isPending}
+                onClick={() => choose(false)}
+              >
+                {t("settings.telemetry.dontSend")}
+              </Button>
+            </div>
+          }
+        >
+          <div className="col gap-ui-4">
+            <span>{t("settings.telemetry.ask")}</span>
+            {update.error ? <span>{getErrorDisplay(update.error, locale).description}</span> : null}
+          </div>
+        </Banner>
+        <UsageReportDrawer
+          open={dialog === "report"}
+          onClose={() => setDialog(null)}
+          payload={telemetry.preview}
+          sampleId={telemetry.previewUsesSampleId}
+        />
+      </>
+    );
+  }
+
   if (!data || telemetry?.status !== "notice" || !telemetry.firstSendOn) return null;
   if (!data.settings.telemetry.enabled) return null;
   const dismissKey = `dopusk.usageNotice.${telemetry.preview.installationId}`;

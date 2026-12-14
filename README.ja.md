@@ -113,6 +113,8 @@ dopuskは、自社のツール全体で申請、期限付きの付与、再認�
 
 詳細は[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)を参照してください。
 
+匿名の利用統計は、管理者が初期設定ウィザードで送信を選択するまでオフのままです（[TELEMETRY.md](docs/TELEMETRY.md)（英語））。
+
 ## 技術スタック
 
 | レイヤー | 選択 |
@@ -219,4 +221,4 @@ Issueとプルリクエストを歓迎します。メンテナーがすべての
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: a6aa1c1b40e3cfd85892ce9518ef374a4eae54b49ace4f66848cd6fce3fcc299)
+[//]: # (dopusk-en-source: 2cbe07e8d5b7d09e42161efecb08f17d57bd6f70e43748b06d00bbe7af57b9b7)

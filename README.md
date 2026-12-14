@@ -113,6 +113,8 @@ One image, one PostgreSQL database, one entry point `dopusk <command>`:
 
 Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+Anonymous usage statistics stay off until an administrator chooses to send them in the setup wizard ([Usage statistics](docs/TELEMETRY.md)).
+
 ## Tech stack
 
 | Layer | Choice |

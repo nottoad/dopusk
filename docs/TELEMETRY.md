@@ -1,13 +1,9 @@
 ---
 title: "Usage statistics"
-description: "What the anonymous daily usage report contains, how to preview it and how to opt out."
+description: "What the anonymous daily usage report contains, how administrator consent works, how to preview it and how to turn it off."
 ---
 
-The worker sends an anonymous usage report once a day by default. It helps the
-dopusk maintainers decide which releases, deployment types and connectors to
-support. The first report is eligible 24 hours after the worker first starts
-with usage statistics enabled. The worker schedules it for the next whole
-minute and skips the report if the receiver is unreachable.
+Usage statistics start unanswered and stay off: the worker creates no installation ID and sends nothing until an administrator chooses **Send anonymous usage reports**. Once an administrator allows reporting (and it is not disabled in deployment configuration or on a stand), the worker sends one anonymous usage report a day to help the dopusk maintainers decide which releases, deployment types and connectors to support. The first report is eligible 24 hours after the worker runs with usage statistics allowed, scheduled for the next whole minute, and the worker skips the report if the receiver is unreachable.
 
 The worker sends the JSON over HTTPS to `https://telemetry.dopusk.dev/v1/report`.
 The receiver can determine the country from the HTTPS connection. The JSON
@@ -30,17 +26,15 @@ The ranges are `0`, `1-10`, `11-50`, `51-200`, `201-1000`,
 `1001-5000`, and `5001+`. The worker omits names, logins, email addresses,
 domains, groups, labels, secrets, and exact counts from the report.
 
-## Review or turn off usage statistics
+## Choose, preview, or turn off usage statistics
 
-- In the setup wizard, open **Usage statistics** to review the report JSON or turn it off before continuing.
-- In **Settings → Usage statistics**, review the report or clear the setting and save.
-- Set `DOPUSK_TELEMETRY=off` for the API and worker, or set `telemetry.enabled: false` in the configuration file.
-- For Helm, set `telemetry.enabled: false` in the chart values.
+- In the setup wizard (**Sign-in** step, **Usage statistics**), review the report preview and choose **Send anonymous usage reports** or **Don’t send**. Neither option is preselected, and the step does not advance via **Continue** or **Save and continue** until an administrator chooses (unless reporting is disabled in configuration or on a stand). Choosing **Don’t send** creates no installation ID and sends nothing.
+- On other admin pages, a reminder banner appears until an administrator chooses, letting you preview the report, choose **Send anonymous usage reports**, or choose **Don’t send**.
+- In **Settings → Usage statistics**, review the report preview (or the last sent report) and switch between **Send anonymous usage reports** and **Don’t send**, then save.
+- Set `DOPUSK_TELEMETRY=off` for the API and worker, or set `telemetry.enabled: false` in the configuration file, to disable reporting across the installation without asking in the panel.
+- For Helm, set `telemetry.enabled: false` in the chart values (which sets `DOPUSK_TELEMETRY=off`).
 
-The environment, configuration file, and Helm opt-outs take precedence over the
-panel setting. Stands (`DOPUSK_ENV=stand`) skip reporting. Turning off usage
-statistics deletes the locally stored installation ID. Enabling it again starts
-with a new ID and a new 24-hour wait.
+The environment, configuration file, and Helm disables take precedence over the panel setting and skip the prompt. Stands (`DOPUSK_ENV` other than `production`, including `DOPUSK_ENV=stand`) also skip reporting without prompting. Turning off usage statistics (or choosing **Don’t send**) deletes any stored installation ID and creates none; enabling reporting again starts with a new ID and a new 24-hour wait. Existing installations upgrading past migration `042_telemetry_consent` have their saved choice reset to unanswered and any stored installation ID cleared so an administrator is asked again.
 
 ## Network egress and receiver
 
