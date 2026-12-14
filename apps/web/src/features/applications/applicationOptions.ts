@@ -64,10 +64,10 @@ export interface SystemFilterModel {
 
 const squash = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
-// The connector type to name next to a system, unless its own name already says it.
 const counted = (label: string, count: number | undefined) =>
   count === undefined ? label : `${label} · ${count}`;
 
+// The connector type to name next to a system, unless its own name already says it.
 function unnamedType({ name, type }: SystemFilterSystem): string | undefined {
   if (!type) return undefined;
   const typeName = CONNECTORS.get(type)?.name ?? type;
