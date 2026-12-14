@@ -12,7 +12,7 @@ import { createApiBoss, migrateDatabase } from "@dopusk/db";
 import { createNotifier, type Notifier } from "@dopusk/notify";
 import { verifyAuditChain } from "./audit";
 import { withDatabase } from "./database";
-import { createCli, executeAdminCommand } from "./index";
+import { CLI_USAGE, createCli, executeAdminCommand, isUsageRequest } from "./index";
 import { keycloakSetup } from "./keycloak-setup/command";
 import { sensitiveValues } from "./keycloak-setup/config";
 import { runVpnCa } from "./vpn-ca";
@@ -102,6 +102,10 @@ async function runKeycloakSetup(args: readonly string[]): Promise<number> {
 
 async function main(): Promise<void> {
   const argv = Bun.argv.slice(2);
+  if (isUsageRequest(argv)) {
+    console.log(CLI_USAGE);
+    return;
+  }
   if (argv[0] === "vpn-ca") {
     process.exitCode = await runVpnCa(argv.slice(1));
     return;
