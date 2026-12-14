@@ -15,7 +15,7 @@ Only the maintainer decides whether a new criterion gets the "— test" marker, 
 
 - **`bun test`** (PostgreSQL in testcontainers) — critical rules only:
   - Governance approvals — test: disabled settings preserve direct execution; enabling a control needs two active administrators; a second administrator can approve or reject, the requester cannot approve, cancellation does not apply the change, stale targets and changed import plans are refused, audit records include both actors and the mode diff, and API and panel consumers report a pending request instead of a completed change;
-  - Request archive — test authorization, final failed item eligibility, audit without delivery, concurrent archive and retry, and archived list visibility and pagination;
+  - Request archive — test authorization, finished request eligibility (including completed offboarding and optional vs required comment rules), reopening archived offboarding on failure, audit without delivery, concurrent archive and retry, and archived list visibility and pagination;
   - GitLab top-level group ownership — test level changes, revocation and extension refuse the last owner before any request, audit, notification or task, while a second human owner or subgroup permits the change and a bot owner does not;
   - Approver eligibility and separation of duties: refusal of own requests, privileged access, two approvals by different people, item-owner override of system owners in primary pools with system-owner fallback and oversight visibility, and dynamic owner recalculation;
   - durations and revocation on expiry;

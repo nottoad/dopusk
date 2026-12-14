@@ -494,7 +494,7 @@ export async function recalculateOffboardingStatus(
 
   const request = await trx
     .selectFrom("request")
-    .select(["id", "status", "created_at", "closed_at"])
+    .select(["id", "status", "created_at", "closed_at", "archived_at"])
     .where("beneficiary_id", "=", personId)
     .where("kind", "=", "offboarding")
     .orderBy("created_at", "desc")
@@ -554,15 +554,18 @@ export async function recalculateOffboardingStatus(
         : now
       : null;
 
+  const clearArchive = nextStatus !== "completed" && request.archived_at !== null;
   if (
     request.status !== nextStatus ||
-    (request.closed_at?.getTime() ?? null) !== (nextClosedAt?.getTime() ?? null)
+    (request.closed_at?.getTime() ?? null) !== (nextClosedAt?.getTime() ?? null) ||
+    clearArchive
   ) {
     await trx
       .updateTable("request")
       .set({
         status: nextStatus,
         closed_at: nextClosedAt,
+        ...(nextStatus !== "completed" ? { archived_at: null } : {}),
       })
       .where("id", "=", request.id)
       .execute();

@@ -405,10 +405,10 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
     );
   };
 
-  const handleArchive = (comment: string) => {
+  const handleArchive = (comment: string | undefined) => {
     setArchiveError(undefined);
     archiveMutation.mutate(
-      { id: requestId, body: { comment } },
+      { id: requestId, body: comment ? { comment } : {} },
       {
         onSuccess: (updated) => {
           queryClient.setQueryData<RequestDetail>(requestKeys.detail(requestId), (current) =>
@@ -845,6 +845,9 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
   const isReadOnlyViewer = !isRequester && !isRecipient && !isApprover && !isAdmin;
   const canRequestAgain =
     !isReadOnlyViewer && detail.kind === "access" && detail.items.length > 0 && !isLevelChange;
+  const archiveCommentRequired =
+    detail.items.some((item) => item.status === "failed") ||
+    detail.accountStep?.status === "failed";
   const showHeaderActions = detail.canCancel || detail.canArchive || canRequestAgain;
 
   const requestAgainIds = detail.items.map((item) => item.entitlement.id).join(",");
@@ -977,7 +980,14 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
           showHeaderActions ? (
             <div className="acts d-only">
               {detail.canArchive ? (
-                <Button variant="secondary" size="sm" onClick={() => setArchiveOpen(true)}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setArchiveError(undefined);
+                    setArchiveOpen(true);
+                  }}
+                >
                   {t("requests.archiveRequest")}
                 </Button>
               ) : null}
@@ -1648,7 +1658,14 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
       {showHeaderActions ? (
         <div className="m-bar">
           {detail.canArchive ? (
-            <Button variant="secondary" size="sm" onClick={() => setArchiveOpen(true)}>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setArchiveError(undefined);
+                setArchiveOpen(true);
+              }}
+            >
               {t("requests.archiveRequest")}
             </Button>
           ) : null}
@@ -1699,6 +1716,7 @@ export function RequestDetailView({ requestId }: RequestDetailViewProps) {
         onOpenChange={setArchiveOpen}
         busy={archiveMutation.isPending}
         error={archiveError}
+        commentRequired={archiveCommentRequired}
         onConfirm={handleArchive}
       />
       <CancelRequestDialog

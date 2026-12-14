@@ -162,13 +162,15 @@ export function ArchiveRequestDialog({
   onOpenChange,
   busy,
   error,
+  commentRequired = true,
   onConfirm,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   busy: boolean;
   error?: string;
-  onConfirm: (comment: string) => void;
+  commentRequired?: boolean;
+  onConfirm: (comment: string | undefined) => void;
 }) {
   const { t } = useI18n();
   return (
@@ -179,15 +181,17 @@ export function ArchiveRequestDialog({
       description={t("requests.archiveDescription")}
       fieldId="archive-request-comment"
       label={t("requests.archiveComment")}
-      hint={t("requests.archiveCommentRequired")}
+      hint={t(
+        commentRequired ? "requests.archiveCommentRequired" : "requests.archiveCommentOptional",
+      )}
       confirmLabel={t("requests.archiveRequest")}
       cancelLabel={t("common.keep")}
       busyLabel={t("common.sending")}
       busy={busy}
       intent="default"
       serverError={error}
-      minLength={1}
-      onSubmitComment={(comment) => onConfirm(comment ?? "")}
+      minLength={commentRequired ? 1 : 0}
+      onSubmitComment={onConfirm}
     />
   );
 }

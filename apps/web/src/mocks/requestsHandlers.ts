@@ -28,6 +28,56 @@ import { matchesMockPersonSearch, mockPersonEmail, mockPersonLogin } from "./dem
 import { getMockPeopleDirectory } from "./people";
 import { getMockActor } from "./sessionHandlers";
 
+const FINAL_ITEM_STATUSES = new Set(["failed", "cancelled", "rejected", "provisioned"]);
+
+function evaluateMockArchivability(detail: RequestDetail): {
+  archivable: boolean;
+  commentRequired: boolean;
+} {
+  if (detail.archivedAt) {
+    return { archivable: false, commentRequired: false };
+  }
+  if (detail.kind === "offboarding") {
+    return {
+      archivable: detail.status === "completed" && Boolean(detail.closedAt),
+      commentRequired: false,
+    };
+  }
+  if (detail.kind !== "access" && detail.kind !== "onboarding") {
+    return { archivable: false, commentRequired: false };
+  }
+  if (
+    detail.items.length === 0 ||
+    !detail.items.every((item) => FINAL_ITEM_STATUSES.has(item.status))
+  ) {
+    return { archivable: false, commentRequired: false };
+  }
+  if (detail.kind === "onboarding") {
+    if (!detail.accountStep || detail.accountStep.status === "creating") {
+      return { archivable: false, commentRequired: false };
+    }
+    if (
+      detail.accountStep.status === "awaiting_approval" &&
+      detail.items.some((item) => item.status === "provisioned")
+    ) {
+      return { archivable: false, commentRequired: false };
+    }
+  }
+  const hasFailed =
+    detail.items.some((item) => item.status === "failed") ||
+    detail.accountStep?.status === "failed";
+  return { archivable: true, commentRequired: hasFailed };
+}
+
+function mayMockArchiveRequest(detail: RequestDetail): boolean {
+  const actor = getMockActor();
+  return (
+    actor.role === "admin" ||
+    detail.author.id === actor.person.id ||
+    detail.beneficiary.id === actor.person.id
+  );
+}
+
 const ELENA = createPersonSummary();
 const OLEG = createSecondPersonSummary();
 const DMITRY: PersonSummary = createPersonSummary({
@@ -1033,15 +1083,9 @@ export const requestsDevHandlers = [
         offboardingRetryPolls.set(id, poll);
       }
     }
-    const canArchive =
-      !detail.archivedAt &&
-      detail.items.some((item) => item.status === "failed") &&
-      detail.items.every((item) =>
-        ["failed", "cancelled", "rejected", "provisioned"].includes(item.status),
-      ) &&
-      detail.accountStep?.status !== "creating" &&
-      (detail.author.id === ELENA.id || detail.beneficiary.id === ELENA.id);
     const advanced = advanceMockLevelRequest(detail);
+    const canArchive =
+      mayMockArchiveRequest(advanced) && evaluateMockArchivability(advanced).archivable;
     if (advanced.kind === "offboarding" && getMockActor().role !== "admin") {
       const { offboarding: _offboarding, ...visible } = advanced;
       return HttpResponse.json({ ...visible, canArchive });
@@ -1123,14 +1167,18 @@ export const requestsDevHandlers = [
     const detail = requestsStore.get(id);
     if (!detail)
       return HttpResponse.json({ code: "not_found", message: "Not found" }, { status: 404 });
-    const body = archiveRequestBodySchema.safeParse(await request.json());
+    if (!mayMockArchiveRequest(detail)) {
+      return HttpResponse.json(
+        createErrorEnvelope("forbidden", { details: { reason: "archive_not_allowed" } }),
+        { status: 403 },
+      );
+    }
+    const rawBody = await request.json().catch(() => undefined);
+    const body = archiveRequestBodySchema.safeParse(rawBody);
     if (!body.success)
       return HttpResponse.json({ code: "validation", message: "Invalid comment" }, { status: 422 });
-    if (
-      detail.archivedAt ||
-      !detail.items.some((item) => item.status === "failed") ||
-      detail.items.some((item) => item.status === "approved" || item.status === "pending")
-    ) {
+    const archivability = evaluateMockArchivability(detail);
+    if (!archivability.archivable) {
       return HttpResponse.json(
         {
           code: "conflict",
@@ -1140,9 +1188,20 @@ export const requestsDevHandlers = [
         { status: 409 },
       );
     }
+    const comment = body.data.comment?.trim() ?? "";
+    if (archivability.commentRequired && !comment) {
+      return HttpResponse.json(
+        {
+          code: "validation",
+          message: "Comment is required",
+          details: { issues: [{ path: "comment", message: "Comment is required" }] },
+        },
+        { status: 422 },
+      );
+    }
     const updated = { ...detail, archivedAt: new Date().toISOString(), canArchive: false };
     requestsStore.set(id, updated);
-    recordArchivedRequest(id, body.data.comment, updated.archivedAt);
+    recordArchivedRequest(id, comment, updated.archivedAt);
     return HttpResponse.json(updated);
   }),
 
