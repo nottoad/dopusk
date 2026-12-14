@@ -29,4 +29,11 @@ export const systems = {
   "systems.guideLinkAria": "{system} 的配置指南",
   "systems.workerNotPicked":
     "worker 在 {seconds} 秒内未接取任务。检查 worker 是否正在运行并持有连接器密钥。",
+  "systems.kind.identity": "登录与应用",
+  "systems.kind.code": "代码",
+  "systems.kind.database": "数据库",
+  "systems.kind.network": "网络",
+  "systems.kind.infrastructure": "基础设施",
+  "systems.kind.other": "其他",
+  "systems.allApplications": "全部应用",
 } as const;

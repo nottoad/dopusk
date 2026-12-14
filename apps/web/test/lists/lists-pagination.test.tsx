@@ -329,7 +329,7 @@ describe("@dopusk/web infinite lists pagination (#61)", () => {
     await screen.findByRole("button", { name: "Next: duration and justification" });
     expect(screen.queryByText("Access unavailable · will not be included")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    const toggle = screen.getByRole("checkbox", { name: "Hide access I already have" });
+    const toggle = screen.getByRole("checkbox", { name: "Hide granted" });
     const nativeInput =
       toggle.parentElement?.querySelector<HTMLInputElement>("input[type=checkbox]");
     if (!nativeInput) throw new Error("Missing checkbox input");

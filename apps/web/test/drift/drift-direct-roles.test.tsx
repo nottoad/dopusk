@@ -95,6 +95,7 @@ describe("drift direct_role filter, details, enforcement, bulk removal, and defa
   it.each([
     {
       locale: "en" as const,
+      kindLabel: "Kind",
       filterLabel: "Direct roles",
       catalogLine: "Catalog roles: client:dashboards:writer, realm:dashboard-editor",
       compositeLine: "Via composite realm:ops-bundle: client:dashboards:writer",
@@ -114,6 +115,7 @@ describe("drift direct_role filter, details, enforcement, bulk removal, and defa
     },
     {
       locale: "ru" as const,
+      kindLabel: "Вид",
       filterLabel: "Прямые роли",
       catalogLine: "Роли каталога: client:dashboards:writer, realm:dashboard-editor",
       compositeLine: "Через композит realm:ops-bundle: client:dashboards:writer",
@@ -135,6 +137,7 @@ describe("drift direct_role filter, details, enforcement, bulk removal, and defa
     "filters direct_role drift, enforces manually and in bulk, shows default role warning, and disables own-account enforce in $locale",
     async ({
       locale,
+      kindLabel,
       filterLabel,
       catalogLine,
       compositeLine,
@@ -333,7 +336,11 @@ describe("drift direct_role filter, details, enforcement, bulk removal, and defa
       expect(within(ownDirectRow).getByText(compositeLine)).toBeTruthy();
 
       // Filter pill
-      fireEvent.click(screen.getByRole("button", { name: filterLabel }));
+      fireEvent.click(screen.getByRole("combobox", { name: kindLabel }));
+      const kindOption = await screen.findByRole("option", { name: filterLabel });
+      fireEvent.pointerDown(kindOption);
+      fireEvent.mouseDown(kindOption);
+      fireEvent.click(kindOption);
       await waitFor(() => {
         expect(requestedKinds).toContain("direct_role");
       });

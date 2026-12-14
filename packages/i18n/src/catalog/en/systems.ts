@@ -32,4 +32,11 @@ export const systems = {
   "systems.guideLinkAria": "Configuration guide for {system}",
   "systems.workerNotPicked":
     "The worker did not pick up the job in {seconds} s. Check that it is running and has the connector secrets.",
+  "systems.kind.identity": "Sign-in and applications",
+  "systems.kind.code": "Code",
+  "systems.kind.database": "Databases",
+  "systems.kind.network": "Network",
+  "systems.kind.infrastructure": "Infrastructure",
+  "systems.kind.other": "Other",
+  "systems.allApplications": "all applications",
 } as const;

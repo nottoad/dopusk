@@ -95,7 +95,7 @@ export function FilterSelect<T extends string = string>({
       <BaseSelect.Trigger
         title={computedTitle}
         id={id}
-        aria-label={ariaLabel}
+        aria-label={ariaLabel ?? label}
         className={triggerClassName}
       >
         <span className="fsel-t">
@@ -125,7 +125,7 @@ export function FilterSelect<T extends string = string>({
                     <div className="fsel-g">{flatOptions.map(renderOption)}</div>
                   ) : null}
                   {nonEmptyGroups.map((group, idx) => {
-                    const groupKey = group.label ?? `group-${idx}`;
+                    const groupKey = group.label ? `${group.label}-${idx}` : `group-${idx}`;
                     return group.label ? (
                       <BaseSelect.Group key={groupKey} className="fsel-g">
                         <BaseSelect.GroupLabel className="fsel-gl">
