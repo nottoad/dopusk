@@ -4,6 +4,9 @@ import {
   Avatar,
   Button,
   EmptyState,
+  FilterSelect,
+  FiltersButton,
+  FiltersDrawer,
   GroupHeader,
   MoreHorizontalIcon,
   PageHead,
@@ -11,10 +14,10 @@ import {
   PanelBody,
   PanelFooter,
   PanelHeader,
-  PillGroup,
   PopoverMenu,
   type PopoverMenuItem,
   SearchIcon,
+  SelectField,
   SkeletonRows,
   StatusBadge,
   Tag,
@@ -106,6 +109,7 @@ export function UsersRolesView({
     enabled: isAdmin && Boolean(normalizedQuery || roleFilter),
   });
 
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [grantTarget, setGrantTarget] = useState<AdminUser | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<AdminUser | null>(null);
   const [roleChange, setRoleChange] = useState<AdminRoleChange | null>(null);
@@ -142,6 +146,12 @@ export function UsersRolesView({
     : roleFilter === "admin"
       ? "admin"
       : "all";
+
+  const filterOptions: { value: UsersFilterPill; label: string }[] = [
+    { value: "all", label: t("users.filter.all") },
+    { value: "admin", label: t("users.filter.admins") },
+    { value: "blocked", label: t("users.filter.blocked") },
+  ];
 
   const handlePillChange = (nextPill: UsersFilterPill) => {
     if (nextPill === "all") {
@@ -499,8 +509,8 @@ export function UsersRolesView({
 
       <Panel>
         <PanelHeader tools>
-          <div className="fld c fld-filter">
-            <SearchIcon />
+          <div className="fld c fld-filter tb-q">
+            <SearchIcon size={16} />
             <input
               type="search"
               value={queryText}
@@ -509,22 +519,56 @@ export function UsersRolesView({
               onChange={(event) => onQueryChange?.(event.target.value || undefined)}
             />
           </div>
-          <PillGroup<UsersFilterPill>
-            label={t("users.filterRoleAria")}
+          <FilterSelect<UsersFilterPill>
+            id="users-filter"
+            label={t("users.filterLabel")}
             value={activePill}
+            active={activePill !== "all"}
             onValueChange={handlePillChange}
-            options={[
-              { value: "all", label: t("users.filter.all") },
-              { value: "admin", label: t("users.filter.admins") },
-              { value: "blocked", label: t("users.filter.blocked") },
-            ]}
+            options={filterOptions}
+            className="tb-1"
+          />
+          <FiltersButton
+            label={t("common.filters")}
+            activeCount={activePill !== "all" ? 1 : 0}
+            tiers={["mobile"]}
+            onClick={() => setFiltersOpen(true)}
           />
           {hasActiveFilter ? (
-            <Button variant="tertiary" size="sm" onClick={() => onResetFilters?.()}>
-              {t("users.resetFilters")}
+            <Button
+              variant="tertiary"
+              size="sm"
+              className="tb-x"
+              aria-label={t("users.resetFilters")}
+              onClick={() => onResetFilters?.()}
+            >
+              {t("common.reset")}
             </Button>
           ) : null}
           <span className="sp" />
+          <FiltersDrawer
+            open={filtersOpen}
+            onOpenChange={setFiltersOpen}
+            title={t("common.filters")}
+            closeLabel={t("common.close")}
+            applyLabel={t("common.showCount", {
+              count: formatCountWithMore(sortedUsers.length, canLoadMore, t),
+            })}
+            resetLabel={t("users.resetFilters")}
+            onReset={() => {
+              onResetFilters?.();
+              setFiltersOpen(false);
+            }}
+            canReset={hasActiveFilter}
+          >
+            <SelectField<UsersFilterPill>
+              id="users-drawer-filter"
+              label={t("users.filterLabel")}
+              value={activePill}
+              options={filterOptions}
+              onValueChange={handlePillChange}
+            />
+          </FiltersDrawer>
         </PanelHeader>
 
         <PanelBody>

@@ -36,7 +36,7 @@ export const myAccess = {
   "myAccess.now.extendAll": "{count}件すべてを延長",
   "myAccess.searchPlaceholder": "アクセスまたはグループ",
   "myAccess.searchAria": "マイアクセスを絞り込み",
-  "myAccess.filterAria": "有効期限またはクラスで絞り込み",
+  "myAccess.filterLabel": "表示",
   "myAccess.filter.all": "すべて",
   "myAccess.filter.expiring": "期限が近い",
   "myAccess.filter.privileged": "特権",
