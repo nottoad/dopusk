@@ -404,7 +404,12 @@ export const systemOwnersResponseSchema = z.object({
 });
 export type SystemOwnersResponse = z.infer<typeof systemOwnersResponseSchema>;
 
+export const systemListItemSchema = systemSummaryRefSchema.extend({
+  type: z.string().min(1),
+});
+export type SystemListItem = z.infer<typeof systemListItemSchema>;
+
 export const systemsListResponseSchema = z.object({
-  items: z.array(systemSummaryRefSchema),
+  items: z.array(systemListItemSchema),
 });
 export type SystemsListResponse = z.infer<typeof systemsListResponseSchema>;

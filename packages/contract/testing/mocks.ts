@@ -1002,7 +1002,10 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
         return HttpResponse.json({ items: [] });
       }
       return HttpResponse.json({
-        items: [createSystemSummaryRef(), createGitLabSystemRef()],
+        items: [
+          { ...createSystemSummaryRef(), type: "keycloak" },
+          { ...createGitLabSystemRef(), type: "gitlab" },
+        ],
       });
     }),
 
