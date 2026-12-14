@@ -48,7 +48,7 @@ export interface SettingsFormValues {
   allowedDomains: string[];
   extensionWindowDays: string;
   defaultLanguage: Locale;
-  telemetryEnabled: boolean;
+  telemetryEnabled: boolean | null;
   recertificationEnabled: boolean;
   recertificationPeriodDays: string;
   recertificationDueDays: string;
@@ -86,7 +86,7 @@ export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
   },
   extensionWindowDays: 14,
   defaultLanguage: "en",
-  telemetry: { enabled: true },
+  telemetry: { enabled: null },
   recertificationEnabled: false,
   recertificationPeriodDays: 90,
   recertificationDueDays: 14,
@@ -598,7 +598,7 @@ export function buildUpdateSettingsBody(
   if (modified.has("defaultLanguage")) {
     settings.defaultLanguage = values.defaultLanguage;
   }
-  if (modified.has("telemetryEnabled")) {
+  if (modified.has("telemetryEnabled") && values.telemetryEnabled !== null) {
     settings.telemetry = { enabled: values.telemetryEnabled };
   }
   if (modified.has("recertificationEnabled")) {

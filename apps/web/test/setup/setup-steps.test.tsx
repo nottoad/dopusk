@@ -313,4 +313,61 @@ describe("initial setup: step statuses, hints and count", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Finish setup" }));
     await waitFor(() => expect(completionRequests).toBe(1));
   });
+
+  it("keeps the admin on sign-in until usage statistics are answered", async () => {
+    const base = createAdminSettingsResponse({ revision: 1 });
+    let settings = {
+      ...base,
+      settings: { ...base.settings, telemetry: { enabled: null } },
+      telemetry: { ...base.telemetry, reason: "unanswered" as const },
+    };
+    let sent: unknown;
+    mockServer.use(
+      http.get("*/api/me", () => HttpResponse.json(createMeResponse({ role: "admin" }))),
+      http.get("*/api/admin/settings", () => HttpResponse.json(settings)),
+      http.put("*/api/admin/settings", async ({ request }) => {
+        const body = (await request.json()) as {
+          settings?: { telemetry?: { enabled: boolean } };
+          revision?: number;
+        };
+        sent = body.settings?.telemetry;
+        const updated = createUpdateAdminSettingsResponse({
+          revision: (body.revision ?? 1) + 1,
+          settings: { ...settings.settings, telemetry: { enabled: false } },
+        });
+        settings = { ...settings, settings: updated.settings, revision: updated.revision };
+        return HttpResponse.json(updated);
+      }),
+      http.get("*/api/admin/setup", () =>
+        HttpResponse.json(
+          createSetupState({
+            openSteps: 1,
+            systems: { total: 2, ready: 2 },
+            catalog: { entitlements: 5, notRequestable: 0, withoutOwners: 0, bySystem: [] },
+            admins: 1,
+          }),
+        ),
+      ),
+    );
+
+    const router = renderApp("/admin/setup?step=sign-in");
+    const send = await screen.findByRole("radio", { name: "Send anonymous usage reports" });
+    const dontSend = screen.getByRole("radio", { name: "Don’t send" });
+    expect(send.getAttribute("aria-checked")).toBe("false");
+    expect(dontSend.getAttribute("aria-checked")).toBe("false");
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "Continue" }))[0] as HTMLElement);
+    await screen.findByText("Choose whether to send usage reports");
+    expect(router.state.location.search).toMatchObject({ step: "sign-in" });
+
+    fireEvent.click(dontSend);
+    fireEvent.click(
+      (await screen.findAllByRole("button", { name: "Save and continue" }))[0] as HTMLElement,
+    );
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ step: "systems" }));
+    expect(sent).toEqual({ enabled: false });
+  });
 });

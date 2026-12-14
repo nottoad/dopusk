@@ -67,7 +67,7 @@ import {
   type SettingsValidationErrors,
   validateSettingsForm,
 } from "./settingsModel";
-import { UsageStatisticsPanel } from "./UsageStatisticsPanel";
+import { telemetryChoiceKey, UsageStatisticsPanel } from "./UsageStatisticsPanel";
 
 interface ConflictBannerState {
   person?: string;
@@ -445,10 +445,8 @@ export function SettingsView() {
     if (modifiedFields.has("telemetryEnabled")) {
       entries.push({
         field: "telemetryEnabled",
-        was: t(
-          serverSettings.telemetry.enabled ? "settings.telemetry.on" : "settings.telemetry.off",
-        ),
-        willBe: t(values.telemetryEnabled ? "settings.telemetry.on" : "settings.telemetry.off"),
+        was: t(telemetryChoiceKey(serverSettings.telemetry.enabled)),
+        willBe: t(telemetryChoiceKey(values.telemetryEnabled)),
       });
     }
     if (modifiedFields.has("recertificationEnabled")) {

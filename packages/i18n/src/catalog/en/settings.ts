@@ -9,8 +9,11 @@ export const settings = {
 
   "settings.telemetry.title": "Usage statistics",
   "settings.telemetry.description":
-    "The worker sends an anonymous report with the version and size ranges once a day.",
-  "settings.telemetry.checkbox": "Send usage reports",
+    "With your permission, the worker sends an anonymous report with the version and size ranges once a day.",
+  "settings.telemetry.send": "Send anonymous usage reports",
+  "settings.telemetry.dontSend": "Don’t send",
+  "settings.telemetry.unanswered": "Not chosen",
+  "settings.telemetry.required": "Choose whether to send usage reports",
   "settings.telemetry.on": "On",
   "settings.telemetry.off": "Off",
   "settings.telemetry.summaryOn": "usage statistics on",
@@ -54,6 +57,8 @@ export const settings = {
   "settings.telemetry.report.lastDate": "Last attempt",
   "settings.telemetry.report.json": "Raw JSON",
   "settings.telemetry.notice": "Daily anonymous usage reports start on {date}.",
+  "settings.telemetry.ask":
+    "Choose whether this installation sends anonymous usage reports. Nothing is sent until you choose.",
   "settings.telemetry.dismiss": "Hide usage statistics notice",
   "settings.telemetry.turnOff": "Turn off usage statistics",
   "settings.telemetry.turnOffDescription":

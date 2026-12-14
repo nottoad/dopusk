@@ -20,7 +20,7 @@ import {
 } from "./recertification";
 import { telemetryStatusSchema } from "./telemetry";
 
-export const telemetrySettingSchema = z.strictObject({ enabled: z.boolean() });
+export const telemetrySettingSchema = z.strictObject({ enabled: z.boolean().nullable() });
 
 const effectiveTermConfigSchema = z.object({
   perpetualDefault: z.boolean(),
@@ -208,7 +208,7 @@ export const updateAdminSettingsBodySchema = z.object({
       .optional(),
     extensionWindowDays: extensionWindowDaysSchema.optional(),
     defaultLanguage: localeSchema.optional(),
-    telemetry: telemetrySettingSchema.optional(),
+    telemetry: z.strictObject({ enabled: z.boolean() }).optional(),
     recertificationEnabled: recertificationEnabledSchema.optional(),
     recertificationPeriodDays: recertificationPeriodDaysSchema.optional(),
     recertificationDueDays: recertificationDueDaysSchema.optional(),

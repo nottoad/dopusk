@@ -6,15 +6,36 @@ import {
   usageReportSchema,
 } from "@dopusk/contract";
 import { formatDateTime, formatNumber, type Locale } from "@dopusk/i18n";
-import { Button, Checkbox, Panel, PanelBody, PanelHeader, SettingRow, SidePanel } from "@dopusk/ui";
+import {
+  Button,
+  Panel,
+  PanelBody,
+  PanelHeader,
+  RadioGroup,
+  SettingRow,
+  SidePanel,
+} from "@dopusk/ui";
 import { useState } from "react";
 import { useI18n } from "../../lib/i18n";
 
 interface UsageStatisticsPanelProps {
   telemetry: TelemetryStatus;
-  enabled: boolean;
+  enabled: boolean | null;
   modified: boolean;
   onChange: (enabled: boolean) => void;
+  controlId?: string;
+  error?: string;
+}
+
+type TelemetryChoice = "send" | "dontSend" | "unanswered";
+
+export function telemetryChoiceKey(enabled: boolean | null) {
+  if (enabled === null) return "settings.telemetry.unanswered";
+  return enabled ? "settings.telemetry.on" : "settings.telemetry.off";
+}
+
+export function isTelemetryLocked(telemetry: TelemetryStatus): boolean {
+  return telemetry.reason === "stand" || telemetry.reason === "config";
 }
 
 interface UsageReportDrawerProps {
@@ -138,10 +159,13 @@ export function UsageStatisticsPanel({
   enabled,
   modified,
   onChange,
+  controlId,
+  error,
 }: UsageStatisticsPanelProps) {
   const { t, locale } = useI18n();
   const [report, setReport] = useState<"preview" | "last" | null>(null);
-  const locked = telemetry.reason === "stand" || telemetry.reason === "config";
+  const locked = isTelemetryLocked(telemetry);
+  const choice: TelemetryChoice = enabled === null ? "unanswered" : enabled ? "send" : "dontSend";
   const title = t("settings.telemetry.title");
   const lastOutcome = telemetry.lastOutcome;
   const lastAttemptOn = telemetry.lastAttemptOn;
@@ -154,13 +178,23 @@ export function UsageStatisticsPanel({
           label={title}
           description={t("settings.telemetry.description")}
           modified={modified}
+          error={error}
         >
-          <Checkbox
-            label={t("settings.telemetry.checkbox")}
-            checked={!locked && enabled}
-            disabled={locked}
-            onCheckedChange={onChange}
-          />
+          {locked ? (
+            <span className="sm mu">{t("settings.telemetry.off")}</span>
+          ) : (
+            <div id={controlId}>
+              <RadioGroup<TelemetryChoice>
+                label={title}
+                value={choice}
+                onValueChange={(next) => onChange(next === "send")}
+                options={[
+                  { value: "send", label: t("settings.telemetry.send") },
+                  { value: "dontSend", label: t("settings.telemetry.dontSend") },
+                ]}
+              />
+            </div>
+          )}
         </SettingRow>
         <div className="col gap-ui-8 wrap-anywhere">
           {locked ? (
