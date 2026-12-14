@@ -1579,6 +1579,984 @@ describe("People directory, person cards and access holders API", () => {
         mergedItem?.mergedInto,
       );
     });
+
+    it("merges a disabled source keeping its accounts and sign-in user, moves closed grants and history, and hides it from duplicates", async () => {
+      const kept = await insertPerson(
+        "merge.off.kept",
+        "Offboarded Duplicate",
+        "merge.off.dup@example.com",
+      );
+      const disabledSource = Number(
+        (
+          await db
+            .insertInto("person")
+            .values({
+              login: "merge.off.source",
+              full_name: "Offboarded Duplicate",
+              email: null,
+              kind: "employee",
+              status: "disabled",
+              disabled_at: new Date("2026-06-18T10:00:00.000Z"),
+            })
+            .returning("id")
+            .executeTakeFirstOrThrow()
+        ).id,
+      );
+      const third = await insertPerson(
+        "merge.off.third",
+        "Merge Off Third",
+        "merge.off.third@example.com",
+      );
+
+      await db
+        .insertInto("external_account")
+        .values([
+          {
+            system_id: keycloakId,
+            external_id: "kc-off-kept",
+            login: "merge.off.kept",
+            person_id: String(kept),
+            created_by_dopusk: true,
+          },
+          {
+            system_id: gitlabId,
+            external_id: "gl-off-kept",
+            login: "merge.off.kept",
+            person_id: String(kept),
+            created_by_dopusk: false,
+          },
+          {
+            system_id: keycloakId,
+            external_id: "kc-off-source",
+            login: "merge.off.source",
+            person_id: String(disabledSource),
+            created_by_dopusk: true,
+            synced_email: "merge.off.source@example.com",
+            disabled_at: new Date("2026-06-18T10:00:00.000Z"),
+          },
+          {
+            system_id: gitlabId,
+            external_id: "gl-off-source",
+            login: "merge.off.source",
+            person_id: String(disabledSource),
+            created_by_dopusk: false,
+            disabled_at: new Date("2026-06-18T10:00:00.000Z"),
+          },
+        ])
+        .execute();
+
+      await db
+        .insertInto("auth_user")
+        .values({
+          id: "auth-merge-off-source",
+          name: "Offboarded Duplicate",
+          email: "merge.off.auth@example.com",
+          role: "user",
+          banned: true,
+          ban_reason: "Offboarded",
+          person_id: String(disabledSource),
+          locale: "en",
+        })
+        .execute();
+
+      const entRevoked = await db
+        .insertInto("entitlement")
+        .values({
+          system_id: gitlabId,
+          code: "gl-off-revoked",
+          name: "GL Off Revoked",
+          external_ref: { object: "group:off-revoked" },
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const entFailed = await db
+        .insertInto("entitlement")
+        .values({
+          system_id: gitlabId,
+          code: "gl-off-failed",
+          name: "GL Off Failed",
+          external_ref: { object: "group:off-failed" },
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+
+      const revokedValidFrom = new Date("2026-06-01T08:00:00.000Z");
+      const revokedExpiresAt = new Date("2026-09-01T08:00:00.000Z");
+      const revokedAt = new Date("2026-06-18T10:00:00.000Z");
+      const failedValidFrom = new Date("2026-06-02T08:00:00.000Z");
+      const failedExpiresAt = new Date("2026-08-02T08:00:00.000Z");
+
+      const revokedGrant = await db
+        .insertInto("access_grant")
+        .values({
+          person_id: String(disabledSource),
+          entitlement_id: entRevoked.id,
+          origin: "import",
+          status: "revoked",
+          valid_from: revokedValidFrom,
+          expires_at: revokedExpiresAt,
+          revoked_at: revokedAt,
+          revoke_reason: "offboarding",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const failedGrant = await db
+        .insertInto("access_grant")
+        .values({
+          person_id: String(disabledSource),
+          entitlement_id: entFailed.id,
+          origin: "import",
+          status: "failed",
+          valid_from: failedValidFrom,
+          expires_at: failedExpiresAt,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+
+      const closedReq = await db
+        .insertInto("request")
+        .values({
+          kind: "access",
+          author_id: String(disabledSource),
+          beneficiary_id: String(disabledSource),
+          justification: "Historical request",
+          status: "completed",
+          created_at: new Date("2026-06-03T09:00:00.000Z"),
+          closed_at: new Date("2026-06-03T10:00:00.000Z"),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const bundle = await db
+        .insertInto("access_bundle")
+        .values({ code: "off-bundle-closed", name: "Off Bundle Closed" })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const revokedBundle = await db
+        .insertInto("bundle_grant")
+        .values({
+          person_id: String(disabledSource),
+          bundle_id: bundle.id,
+          request_id: closedReq.id,
+          status: "revoked",
+          valid_from: revokedValidFrom,
+          expires_at: revokedExpiresAt,
+          revoked_at: revokedAt,
+          revoke_reason: "offboarding",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+
+      const foreignReq = await db
+        .insertInto("request")
+        .values({
+          kind: "access",
+          author_id: String(third),
+          beneficiary_id: String(third),
+          justification: "Approved by disabled source",
+          status: "completed",
+          created_at: new Date("2026-06-04T09:00:00.000Z"),
+          closed_at: new Date("2026-06-04T10:00:00.000Z"),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const foreignItem = await db
+        .insertInto("request_item")
+        .values({
+          request_id: foreignReq.id,
+          entitlement_id: entRevoked.id,
+          kind: "grant",
+          status: "provisioned",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto("approval")
+        .values({
+          request_item_id: foreignItem.id,
+          step: 1,
+          approver_id: String(disabledSource),
+          decision: "approved",
+          decided_at: new Date("2026-06-04T09:30:00.000Z"),
+        })
+        .execute();
+
+      const dupBefore = peopleDuplicatesResponseSchema.parse(
+        (await call("GET", "/api/people/duplicates", "admin")).body,
+      );
+      expect(
+        dupBefore.items.some(
+          (pair) =>
+            (pair.leftPerson.id === kept && pair.rightPerson.id === disabledSource) ||
+            (pair.leftPerson.id === disabledSource && pair.rightPerson.id === kept),
+        ),
+      ).toBe(true);
+
+      const expected = {
+        canMerge: true,
+        blockers: [],
+        moves: { accounts: 0, grants: 2, bundleGrants: 1, requests: 1, approvals: 1, owners: 0 },
+      };
+      const tasksBefore = await outboxCount();
+
+      const preview = await call("GET", previewPath(kept, disabledSource), "admin");
+      expect(preview.status).toBe(200);
+      expect(personMergePreviewResponseSchema.parse(preview.body)).toEqual(expected);
+
+      const merged = await call("POST", mergePath(kept), "admin", { sourceId: disabledSource });
+      expect(merged.status).toBe(200);
+      expect(merged.body).toEqual(preview.body);
+      expect(await outboxCount()).toBe(tasksBefore);
+
+      expect(await personRow(disabledSource)).toMatchObject({
+        status: "disabled",
+        email: null,
+        merged_into: String(kept),
+      });
+
+      const accounts = await db
+        .selectFrom("external_account")
+        .select(["external_id", "person_id", "synced_email"])
+        .where("external_id", "in", [
+          "kc-off-kept",
+          "gl-off-kept",
+          "kc-off-source",
+          "gl-off-source",
+        ])
+        .orderBy("external_id")
+        .execute();
+      expect(accounts).toEqual([
+        { external_id: "gl-off-kept", person_id: String(kept), synced_email: null },
+        { external_id: "gl-off-source", person_id: String(disabledSource), synced_email: null },
+        { external_id: "kc-off-kept", person_id: String(kept), synced_email: null },
+        {
+          external_id: "kc-off-source",
+          person_id: String(disabledSource),
+          synced_email: "merge.off.source@example.com",
+        },
+      ]);
+
+      const sourceAuthUser = await db
+        .selectFrom("auth_user")
+        .select(["id", "person_id"])
+        .where("id", "=", "auth-merge-off-source")
+        .executeTakeFirstOrThrow();
+      expect(sourceAuthUser.person_id).toBe(String(disabledSource));
+
+      const movedGrants = await db
+        .selectFrom("access_grant")
+        .select([
+          "id",
+          "person_id",
+          "status",
+          "valid_from",
+          "expires_at",
+          "revoked_at",
+          "revoke_reason",
+        ])
+        .where("id", "in", [revokedGrant.id, failedGrant.id])
+        .orderBy("id")
+        .execute();
+      expect(movedGrants).toEqual([
+        {
+          id: revokedGrant.id,
+          person_id: String(kept),
+          status: "revoked",
+          valid_from: revokedValidFrom,
+          expires_at: revokedExpiresAt,
+          revoked_at: revokedAt,
+          revoke_reason: "offboarding",
+        },
+        {
+          id: failedGrant.id,
+          person_id: String(kept),
+          status: "failed",
+          valid_from: failedValidFrom,
+          expires_at: failedExpiresAt,
+          revoked_at: null,
+          revoke_reason: null,
+        },
+      ]);
+
+      const movedBundle = await db
+        .selectFrom("bundle_grant")
+        .select(["person_id", "status", "revoked_at", "revoke_reason"])
+        .where("id", "=", revokedBundle.id)
+        .executeTakeFirstOrThrow();
+      expect(movedBundle).toEqual({
+        person_id: String(kept),
+        status: "revoked",
+        revoked_at: revokedAt,
+        revoke_reason: "offboarding",
+      });
+
+      const dupAfter = peopleDuplicatesResponseSchema.parse(
+        (await call("GET", "/api/people/duplicates", "admin")).body,
+      );
+      expect(
+        dupAfter.items.some(
+          (pair) => pair.leftPerson.id === disabledSource || pair.rightPerson.id === disabledSource,
+        ),
+      ).toBe(false);
+
+      // Sign-in via the merged disabled source's auth_user or identity account is refused,
+      // while the kept person's own identity account still signs in.
+      expect(
+        await evaluateOidcSignIn(db, {
+          action: "sign-in",
+          userId: "auth-merge-off-source",
+          email: "merge.off.auth@example.com",
+          emailVerified: true,
+          identitySystem: "keycloak",
+          clock,
+        }),
+      ).toEqual({ allowed: false, reason: "sign_in_blocked" });
+      expect(
+        await evaluateOidcSignIn(db, {
+          action: "create-user",
+          sub: "kc-off-source",
+          email: "merge.off.other@example.com",
+          emailVerified: false,
+          identitySystem: "keycloak",
+          clock,
+        }),
+      ).toEqual({ allowed: false, reason: "person_disabled" });
+      expect(
+        await evaluateOidcSignIn(db, {
+          action: "create-user",
+          sub: "kc-off-kept",
+          email: "merge.off.kept.signin@example.com",
+          emailVerified: false,
+          identitySystem: "keycloak",
+          clock,
+        }),
+      ).toEqual({ allowed: true, matchedStep: "external_account", personId: String(kept) });
+
+      // An already-merged disabled person never merges again even though its accounts stay on it.
+      const repeatPreview = await call("GET", previewPath(third, disabledSource), "admin");
+      expect(repeatPreview.status).toBe(200);
+      expect(repeatPreview.body).toEqual({
+        canMerge: false,
+        blockers: [{ reason: "merge_person_disabled", personId: disabledSource }],
+        moves: { accounts: 0, grants: 0, bundleGrants: 0, requests: 0, approvals: 0, owners: 0 },
+      });
+      const repeatMerge = await call("POST", mergePath(third), "admin", {
+        sourceId: disabledSource,
+      });
+      expect(repeatMerge.status).toBe(409);
+      expect(repeatMerge.body).toMatchObject({
+        code: "conflict",
+        details: {
+          reason: "merge_blocked",
+          blockers: [{ reason: "merge_person_disabled", personId: disabledSource }],
+        },
+      });
+    });
+
+    it("refuses a disabled source with open grants, active bundle grants, ownerships or active service identities, and checks untrusted trust only on moving/kept accounts", async () => {
+      const target = await insertPerson(
+        "merge.off.guard.kept",
+        "Guard Kept",
+        "merge.off.guard.kept@example.com",
+      );
+      const mkDisabled = async (
+        login: string,
+        kind: "employee" | "legacy" = "employee",
+        email: string | null = null,
+      ) =>
+        Number(
+          (
+            await db
+              .insertInto("person")
+              .values({
+                login,
+                full_name: login,
+                email,
+                kind,
+                status: "disabled",
+                disabled_at: new Date("2026-06-18T10:00:00.000Z"),
+              })
+              .returning("id")
+              .executeTakeFirstOrThrow()
+          ).id,
+        );
+
+      // (1) Open grants in pending / active / revoking still block disabled source.
+      for (const grantStatus of ["pending", "active", "revoking"] as const) {
+        const src = await mkDisabled(`merge.off.open.${grantStatus}`);
+        const ent = await db
+          .insertInto("entitlement")
+          .values({
+            system_id: gitlabId,
+            code: `gl-off-open-${grantStatus}`,
+            name: `GL Off Open ${grantStatus}`,
+            external_ref: { object: `group:off-open-${grantStatus}` },
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow();
+        await db
+          .insertInto("access_grant")
+          .values({
+            person_id: String(src),
+            entitlement_id: ent.id,
+            origin: "import",
+            status: grantStatus,
+            valid_from: clock.now(),
+          })
+          .execute();
+        const preview = await call("GET", previewPath(target, src), "admin");
+        expect(preview.status).toBe(200);
+        expect(preview.body).toMatchObject({
+          canMerge: false,
+          blockers: expect.arrayContaining([{ reason: "merge_person_disabled", personId: src }]),
+          moves: { accounts: 0 },
+        });
+        const refused = await call("POST", mergePath(target), "admin", { sourceId: src });
+        expect(refused.status).toBe(409);
+      }
+
+      // (2) Active bundle_grant blocks disabled source with merge_person_disabled.
+      const srcBundle = await mkDisabled("merge.off.active.bundle");
+      const req = await db
+        .insertInto("request")
+        .values({
+          kind: "access",
+          author_id: String(srcBundle),
+          beneficiary_id: String(srcBundle),
+          justification: "Active bundle fixture",
+          status: "completed",
+          created_at: clock.now(),
+          closed_at: clock.now(),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const bundle = await db
+        .insertInto("access_bundle")
+        .values({ code: "off-bundle-active", name: "Off Bundle Active" })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto("bundle_grant")
+        .values({
+          person_id: String(srcBundle),
+          bundle_id: bundle.id,
+          request_id: req.id,
+          status: "active",
+          valid_from: clock.now(),
+        })
+        .execute();
+      const bundlePreview = await call("GET", previewPath(target, srcBundle), "admin");
+      expect(bundlePreview.status).toBe(200);
+      expect(bundlePreview.body).toMatchObject({
+        canMerge: false,
+        blockers: [{ reason: "merge_person_disabled", personId: srcBundle }],
+        moves: { accounts: 0, bundleGrants: 1 },
+      });
+      expect((await call("POST", mergePath(target), "admin", { sourceId: srcBundle })).status).toBe(
+        409,
+      );
+
+      // (3) Entitlement owner, system owner, and active owned service identity still block.
+      const srcEntOwner = await mkDisabled("merge.off.ent.owner");
+      const ownedEnt = await db
+        .insertInto("entitlement")
+        .values({
+          system_id: gitlabId,
+          code: "gl-off-owned-ent",
+          name: "GL Off Owned",
+          external_ref: { object: "group:off-owned" },
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto("entitlement_owner")
+        .values({ entitlement_id: ownedEnt.id, person_id: String(srcEntOwner) })
+        .execute();
+      expect(
+        (await call("POST", mergePath(target), "admin", { sourceId: srcEntOwner })).body,
+      ).toMatchObject({
+        code: "conflict",
+        details: {
+          reason: "merge_blocked",
+          blockers: [{ reason: "merge_person_disabled", personId: srcEntOwner }],
+        },
+      });
+
+      const srcSysOwner = await mkDisabled("merge.off.sys.owner");
+      await db
+        .insertInto("system_owner")
+        .values({ system_id: gitlabId, person_id: String(srcSysOwner) })
+        .execute();
+      expect(
+        (await call("POST", mergePath(target), "admin", { sourceId: srcSysOwner })).body,
+      ).toMatchObject({
+        code: "conflict",
+        details: {
+          reason: "merge_blocked",
+          blockers: [{ reason: "merge_person_disabled", personId: srcSysOwner }],
+        },
+      });
+
+      const srcActiveSi = await mkDisabled("merge.off.active.si");
+      await db
+        .insertInto("person")
+        .values({
+          login: "merge.off.owned.bot",
+          full_name: "Owned Bot",
+          kind: "service",
+          status: "active",
+          owner_id: String(srcActiveSi),
+          purpose: "CI",
+        })
+        .execute();
+      expect(
+        (await call("POST", mergePath(target), "admin", { sourceId: srcActiveSi })).body,
+      ).toMatchObject({
+        code: "conflict",
+        details: {
+          reason: "merge_blocked",
+          blockers: [{ reason: "merge_person_disabled", personId: srcActiveSi }],
+        },
+      });
+
+      // (4) Untrusted sign-in link on disabled source does not block (account stays on source),
+      // while untrusted sign-in link on target still blocks when source moves an import grant.
+      const sharedEmail = "merge.off.trust.shared@example.com";
+      await insertPerson("merge.off.trust.owner", "Trust Owner", sharedEmail);
+      const emptyTarget = await insertPerson("merge.off.trust.target", "Trust Target", null);
+      const untrustedSource = await mkDisabled("merge.off.trust.source", "legacy", sharedEmail);
+      await db
+        .insertInto("external_account")
+        .values({
+          system_id: keycloakId,
+          external_id: "kc-off-untrusted-source",
+          login: "merge.off.trust.source",
+          person_id: String(untrustedSource),
+          person_imported_at: clock.now(),
+        })
+        .execute();
+      const untrustedSourcePreview = await call(
+        "GET",
+        previewPath(emptyTarget, untrustedSource),
+        "admin",
+      );
+      expect(untrustedSourcePreview.status).toBe(200);
+      expect(untrustedSourcePreview.body).toEqual({
+        canMerge: true,
+        blockers: [],
+        moves: { accounts: 0, grants: 0, bundleGrants: 0, requests: 0, approvals: 0, owners: 0 },
+      });
+      expect(
+        (await call("POST", mergePath(emptyTarget), "admin", { sourceId: untrustedSource })).status,
+      ).toBe(200);
+
+      const targetWithUntrusted = await insertPerson(
+        "merge.off.trust.target-link",
+        "Target With Untrusted",
+        null,
+      );
+      const targetAccount = await db
+        .insertInto("external_account")
+        .values({
+          system_id: keycloakId,
+          external_id: "kc-off-target-untrusted",
+          login: "merge.off.trust.target-link",
+          person_id: String(targetWithUntrusted),
+          created_by_dopusk: false,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const sourceWithClosedImport = await mkDisabled("merge.off.trust.closed-import");
+      const kcEnt = await db
+        .insertInto("entitlement")
+        .values({
+          system_id: keycloakId,
+          code: "kc-off-import-closed",
+          name: "KC Off Import Closed",
+          external_ref: { object: "/off-import" },
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto("access_grant")
+        .values({
+          person_id: String(sourceWithClosedImport),
+          entitlement_id: kcEnt.id,
+          origin: "import",
+          status: "revoked",
+          valid_from: new Date("2026-06-01T08:00:00.000Z"),
+          revoked_at: new Date("2026-06-18T10:00:00.000Z"),
+          revoke_reason: "offboarding",
+        })
+        .execute();
+      const targetTrustPreview = await call(
+        "GET",
+        previewPath(targetWithUntrusted, sourceWithClosedImport),
+        "admin",
+      );
+      expect(targetTrustPreview.status).toBe(200);
+      expect(targetTrustPreview.body).toMatchObject({
+        canMerge: false,
+        blockers: [
+          { reason: "merge_identity_link_untrusted", accountId: Number(targetAccount.id) },
+        ],
+      });
+      expect(
+        (
+          await call("POST", mergePath(targetWithUntrusted), "admin", {
+            sourceId: sourceWithClosedImport,
+          })
+        ).status,
+      ).toBe(409);
+
+      // (5) Unbanned auth_user on a disabled+merged source is still refused by person_disabled.
+      const unbannedTarget = await insertPerson(
+        "merge.off.unbanned.kept",
+        "Unbanned Kept",
+        "merge.off.unbanned.kept@example.com",
+      );
+      const unbannedSource = await mkDisabled("merge.off.unbanned.source");
+      await db
+        .insertInto("auth_user")
+        .values({
+          id: "auth-merge-off-unbanned",
+          name: "Unbanned Source",
+          email: "merge.off.unbanned.source@example.com",
+          role: "user",
+          banned: false,
+          person_id: String(unbannedSource),
+          locale: "en",
+        })
+        .execute();
+      expect(
+        (await call("POST", mergePath(unbannedTarget), "admin", { sourceId: unbannedSource }))
+          .status,
+      ).toBe(200);
+      expect(
+        await evaluateOidcSignIn(db, {
+          action: "sign-in",
+          userId: "auth-merge-off-unbanned",
+          email: "merge.off.unbanned.source@example.com",
+          emailVerified: true,
+          identitySystem: "keycloak",
+          clock,
+        }),
+      ).toEqual({ allowed: false, reason: "person_disabled" });
+
+      // (6) Active source with same-system account still triggers merge_same_system_account.
+      const activeA = await insertPerson(
+        "merge.active.same.a",
+        "Active Same A",
+        "merge.active.same.a@example.com",
+      );
+      const activeB = await insertPerson(
+        "merge.active.same.b",
+        "Active Same B",
+        "merge.active.same.b@example.com",
+      );
+      await db
+        .insertInto("external_account")
+        .values([
+          {
+            system_id: keycloakId,
+            external_id: "kc-active-same-a",
+            login: "merge.active.same.a",
+            person_id: String(activeA),
+          },
+          {
+            system_id: keycloakId,
+            external_id: "kc-active-same-b",
+            login: "merge.active.same.b",
+            person_id: String(activeB),
+          },
+        ])
+        .execute();
+      expect(await call("GET", previewPath(activeA, activeB), "admin")).toMatchObject({
+        status: 200,
+        body: {
+          canMerge: false,
+          blockers: [{ reason: "merge_same_system_account", systemCode: "keycloak" }],
+        },
+      });
+      expect((await call("POST", mergePath(activeA), "admin", { sourceId: activeB })).status).toBe(
+        409,
+      );
+    });
+
+    it("keeps sign-in refused as person_disabled for every trust branch of a disabled source's unmoved sign-in account after merge", async () => {
+      const mkDisabled = async (login: string, email: string | null) =>
+        Number(
+          (
+            await db
+              .insertInto("person")
+              .values({
+                login,
+                full_name: login,
+                email,
+                kind: "employee",
+                status: "disabled",
+                disabled_at: new Date("2026-06-18T10:00:00.000Z"),
+              })
+              .returning("id")
+              .executeTakeFirstOrThrow()
+          ).id,
+        );
+
+      const setRegistration = async (registration: {
+        mode: "closed" | "domain" | "open";
+        allowedDomains?: string[];
+      }) => {
+        const current = await call("GET", "/api/admin/settings", "admin");
+        expect(current.status).toBe(200);
+        const updated = await call("PUT", "/api/admin/settings", "admin", {
+          settings: { registration },
+          revision: (current.body as { revision: number }).revision,
+        });
+        expect(updated.status).toBe(200);
+      };
+
+      const kcEnt = await db
+        .insertInto("entitlement")
+        .values({
+          system_id: keycloakId,
+          code: "kc-off-member-import-trust",
+          name: "KC Off Member Import Trust",
+          external_ref: { object: "/off-member-import-trust" },
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const glEnt = await db
+        .insertInto("entitlement")
+        .values({
+          system_id: gitlabId,
+          code: "gl-off-member-import-trust",
+          name: "GL Off Member Import Trust",
+          external_ref: { object: "group:off-member-import-trust" },
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+
+      // (1A) Member-imported identity account (created_by_dopusk=false, person_imported_at=null)
+      // backed by a closed revoked import grant, merged into an active target with email=null.
+      const kept1a = await insertPerson("merge.f1.1a.kept", "F1 1A Kept", null);
+      const src1a = await mkDisabled("merge.f1.1a.source", "f1.1a@example.com");
+      await db
+        .insertInto("external_account")
+        .values({
+          system_id: keycloakId,
+          external_id: "kc-f1-1a-source",
+          login: "merge.f1.1a.source",
+          person_id: String(src1a),
+          created_by_dopusk: false,
+          synced_email: "f1.1a@example.com",
+          person_imported_at: null,
+        })
+        .execute();
+      await db
+        .insertInto("access_grant")
+        .values({
+          person_id: String(src1a),
+          entitlement_id: kcEnt.id,
+          origin: "import",
+          status: "revoked",
+          valid_from: new Date("2026-06-01T08:00:00.000Z"),
+          revoked_at: new Date("2026-06-18T10:00:00.000Z"),
+          revoke_reason: "offboarding",
+        })
+        .execute();
+      expect(
+        await evaluateOidcSignIn(db, {
+          action: "create-user",
+          sub: "kc-f1-1a-source",
+          email: "f1.1a@example.com",
+          emailVerified: true,
+          identitySystem: "keycloak",
+          clock,
+        }),
+      ).toEqual({ allowed: false, reason: "person_disabled" });
+      expect((await call("POST", mergePath(kept1a), "admin", { sourceId: src1a })).status).toBe(
+        200,
+      );
+      expect(await personRow(kept1a)).toMatchObject({ email: "f1.1a@example.com" });
+      expect(
+        await evaluateOidcSignIn(db, {
+          action: "create-user",
+          sub: "kc-f1-1a-source",
+          email: "f1.1a@example.com",
+          emailVerified: true,
+          identitySystem: "keycloak",
+          clock,
+        }),
+      ).toEqual({ allowed: false, reason: "person_disabled" });
+
+      // (1B) Member-imported identity account backed by a closed failed import grant under
+      // domain registration mode, merged into an active target that already has its own email.
+      await setRegistration({ mode: "domain", allowedDomains: ["example.com"] });
+      try {
+        const kept1b = await insertPerson(
+          "merge.f1.1b.kept",
+          "F1 1B Kept",
+          "f1.1b.kept@example.com",
+        );
+        const src1b = await mkDisabled("merge.f1.1b.source", "f1.1b.source@example.com");
+        await db
+          .insertInto("external_account")
+          .values({
+            system_id: keycloakId,
+            external_id: "kc-f1-1b-source",
+            login: "merge.f1.1b.source",
+            person_id: String(src1b),
+            created_by_dopusk: false,
+            synced_email: "f1.1b.source@example.com",
+            person_imported_at: null,
+          })
+          .execute();
+        await db
+          .insertInto("access_grant")
+          .values({
+            person_id: String(src1b),
+            entitlement_id: kcEnt.id,
+            origin: "import",
+            status: "failed",
+            valid_from: new Date("2026-06-01T08:00:00.000Z"),
+          })
+          .execute();
+        expect(
+          await evaluateOidcSignIn(db, {
+            action: "create-user",
+            sub: "kc-f1-1b-source",
+            email: "f1.1b.source@example.com",
+            emailVerified: true,
+            identitySystem: "keycloak",
+            clock,
+          }),
+        ).toEqual({ allowed: false, reason: "person_disabled" });
+        expect((await call("POST", mergePath(kept1b), "admin", { sourceId: src1b })).status).toBe(
+          200,
+        );
+        expect(
+          await evaluateOidcSignIn(db, {
+            action: "create-user",
+            sub: "kc-f1-1b-source",
+            email: "f1.1b.source@example.com",
+            emailVerified: true,
+            identitySystem: "keycloak",
+            clock,
+          }),
+        ).toEqual({ allowed: false, reason: "person_disabled" });
+
+        // (1C) Secondary sign-in provider (gitlab) with member-imported account and closed import grant.
+        const kept1c = await insertPerson("merge.f1.1c.kept", "F1 1C Kept", null);
+        const src1c = await mkDisabled("merge.f1.1c.source", "f1.1c@example.com");
+        await db
+          .insertInto("external_account")
+          .values({
+            system_id: gitlabId,
+            external_id: "gl-f1-1c-source",
+            login: "merge.f1.1c.source",
+            person_id: String(src1c),
+            created_by_dopusk: false,
+            synced_email: "f1.1c@example.com",
+            person_imported_at: null,
+          })
+          .execute();
+        await db
+          .insertInto("access_grant")
+          .values({
+            person_id: String(src1c),
+            entitlement_id: glEnt.id,
+            origin: "import",
+            status: "revoked",
+            valid_from: new Date("2026-06-01T08:00:00.000Z"),
+            revoked_at: new Date("2026-06-18T10:00:00.000Z"),
+            revoke_reason: "offboarding",
+          })
+          .execute();
+        expect((await call("POST", mergePath(kept1c), "admin", { sourceId: src1c })).status).toBe(
+          200,
+        );
+        expect(
+          await evaluateOidcSignIn(db, {
+            action: "create-user",
+            sub: "gl-f1-1c-source",
+            email: "f1.1c@example.com",
+            emailVerified: true,
+            identitySystem: "gitlab",
+            clock,
+          }),
+        ).toEqual({ allowed: false, reason: "person_disabled" });
+
+        // (2) People-imported account (person_imported_at != null, no import grant) when B donates email to A.
+        const kept2 = await insertPerson("merge.f1.2.kept", "F1 2 Kept", null);
+        const src2 = await mkDisabled("merge.f1.2.source", "f1.2@example.com");
+        await db
+          .insertInto("external_account")
+          .values({
+            system_id: keycloakId,
+            external_id: "kc-f1-2-source",
+            login: "merge.f1.2.source",
+            person_id: String(src2),
+            created_by_dopusk: false,
+            synced_email: "f1.2@example.com",
+            person_imported_at: new Date("2026-06-01T08:00:00.000Z"),
+          })
+          .execute();
+        expect((await call("POST", mergePath(kept2), "admin", { sourceId: src2 })).status).toBe(
+          200,
+        );
+        expect(
+          await evaluateOidcSignIn(db, {
+            action: "create-user",
+            sub: "kc-f1-2-source",
+            email: "f1.2@example.com",
+            emailVerified: true,
+            identitySystem: "keycloak",
+            clock,
+          }),
+        ).toEqual({ allowed: false, reason: "person_disabled" });
+
+        // (3) Snapshot emailVerified account (created_by_dopusk=false, person_imported_at=null, no import grant).
+        const kept3 = await insertPerson("merge.f1.3.kept", "F1 3 Kept", null);
+        const src3 = await mkDisabled("merge.f1.3.source", "f1.3@example.com");
+        await db
+          .insertInto("external_account")
+          .values({
+            system_id: keycloakId,
+            external_id: "kc-f1-3-source",
+            login: "merge.f1.3.source",
+            person_id: String(src3),
+            created_by_dopusk: false,
+            person_imported_at: null,
+          })
+          .execute();
+        await db
+          .insertInto("external_object")
+          .values({
+            system_id: keycloakId,
+            kind: "account",
+            parent_external_id: "",
+            external_id: "kc-f1-3-source",
+            name: "F1 3 Source",
+            attrs: JSON.stringify({ emailVerified: true }),
+            seen_at: clock.now(),
+          })
+          .execute();
+        expect((await call("POST", mergePath(kept3), "admin", { sourceId: src3 })).status).toBe(
+          200,
+        );
+        expect(
+          await evaluateOidcSignIn(db, {
+            action: "create-user",
+            sub: "kc-f1-3-source",
+            email: "f1.3@example.com",
+            emailVerified: true,
+            identitySystem: "keycloak",
+            clock,
+          }),
+        ).toEqual({ allowed: false, reason: "person_disabled" });
+      } finally {
+        await setRegistration({ mode: "closed", allowedDomains: [] });
+      }
+    });
   });
 
   describe("GET /api/people/duplicates (#284)", () => {

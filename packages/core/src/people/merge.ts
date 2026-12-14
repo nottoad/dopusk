@@ -44,7 +44,18 @@ interface MergeEvaluation {
 }
 
 const OPEN_GRANT_STATUSES = ["pending", "active", "revoking"] as const;
+const CLOSED_GRANT_STATUSES = ["revoked", "failed"] as const;
 const OPEN_REQUEST_STATUSES = ["pending", "in_progress"] as const;
+
+// A disabled source keeps its external accounts and sign-in user so disabled accounts cannot
+// wake up on the kept person; only closed grants, requests, approvals, and history move.
+function movesSourceAccounts(source: MergePerson): boolean {
+  return source.status !== "disabled";
+}
+
+function keptAccountHolders(targetId: string, source: MergePerson): string[] {
+  return movesSourceAccounts(source) ? [targetId, source.id] : [targetId];
+}
 
 function assertValidPair(targetId: number, sourceId: number): void {
   for (const [path, id] of [
@@ -104,23 +115,27 @@ async function evaluate(
   const { connectorSchemas, signInSystems } = options;
   const targetId = target.id;
   const sourceId = source.id;
+  const moveAccounts = movesSourceAccounts(source);
+  const accountHolders = keptAccountHolders(targetId, source);
   const blockers: PersonMergeBlocker[] = [];
 
-  const sharedSystems = await db
-    .selectFrom("external_account as kept_account")
-    .innerJoin(
-      "external_account as source_account",
-      "source_account.system_id",
-      "kept_account.system_id",
-    )
-    .innerJoin("target_system", "target_system.id", "kept_account.system_id")
-    .select("target_system.code")
-    .where("kept_account.person_id", "=", targetId)
-    .where("source_account.person_id", "=", sourceId)
-    .orderBy("target_system.code")
-    .execute();
-  for (const { code } of sharedSystems) {
-    blockers.push({ reason: "merge_same_system_account", systemCode: code });
+  if (moveAccounts) {
+    const sharedSystems = await db
+      .selectFrom("external_account as kept_account")
+      .innerJoin(
+        "external_account as source_account",
+        "source_account.system_id",
+        "kept_account.system_id",
+      )
+      .innerJoin("target_system", "target_system.id", "kept_account.system_id")
+      .select("target_system.code")
+      .where("kept_account.person_id", "=", targetId)
+      .where("source_account.person_id", "=", sourceId)
+      .orderBy("target_system.code")
+      .execute();
+    for (const { code } of sharedSystems) {
+      blockers.push({ reason: "merge_same_system_account", systemCode: code });
+    }
   }
 
   const sharedGrants = await db
@@ -155,14 +170,16 @@ async function evaluate(
     blockers.push({ reason: "merge_open_bundle_conflict", bundleId: Number(bundle_id) });
   }
 
-  const signIns = await db
-    .selectFrom("auth_user")
-    .select("id")
-    .where("person_id", "=", sourceId)
-    .limit(1)
-    .execute();
-  if (signIns.length > 0) {
-    blockers.push({ reason: "merge_source_has_sign_in" });
+  if (moveAccounts) {
+    const signIns = await db
+      .selectFrom("auth_user")
+      .select("id")
+      .where("person_id", "=", sourceId)
+      .limit(1)
+      .execute();
+    if (signIns.length > 0) {
+      blockers.push({ reason: "merge_source_has_sign_in" });
+    }
   }
 
   const inFlightGrants = await db
@@ -241,29 +258,31 @@ async function evaluate(
       blockers.push({ reason: "merge_derived_account_grant", grantId: Number(id) });
     }
   }
-  const derivedAccounts = await db
-    .selectFrom("external_account")
-    .innerJoin("target_system", "target_system.id", "external_account.system_id")
-    .select(["external_account.id", "target_system.code"])
-    .where("external_account.person_id", "=", sourceId)
-    .where((eb) =>
-      eb.not(
-        eb.exists(
-          eb
-            .selectFrom("access_grant")
-            .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
-            .select("access_grant.id")
-            .where("access_grant.person_id", "=", sourceId)
-            .whereRef("entitlement.system_id", "=", "external_account.system_id")
-            .where("access_grant.status", "in", [...OPEN_GRANT_STATUSES]),
+  if (moveAccounts) {
+    const derivedAccounts = await db
+      .selectFrom("external_account")
+      .innerJoin("target_system", "target_system.id", "external_account.system_id")
+      .select(["external_account.id", "target_system.code"])
+      .where("external_account.person_id", "=", sourceId)
+      .where((eb) =>
+        eb.not(
+          eb.exists(
+            eb
+              .selectFrom("access_grant")
+              .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
+              .select("access_grant.id")
+              .where("access_grant.person_id", "=", sourceId)
+              .whereRef("entitlement.system_id", "=", "external_account.system_id")
+              .where("access_grant.status", "in", [...OPEN_GRANT_STATUSES]),
+          ),
         ),
-      ),
-    )
-    .orderBy("external_account.id")
-    .execute();
-  for (const { id, code } of derivedAccounts) {
-    if (connectorSchemas[code]?.accountDirectory === "derived") {
-      blockers.push({ reason: "merge_derived_account_row", accountId: Number(id) });
+      )
+      .orderBy("external_account.id")
+      .execute();
+    for (const { id, code } of derivedAccounts) {
+      if (connectorSchemas[code]?.accountDirectory === "derived") {
+        blockers.push({ reason: "merge_derived_account_row", accountId: Number(id) });
+      }
     }
   }
 
@@ -312,7 +331,7 @@ async function evaluate(
     .innerJoin("target_system", "target_system.id", "external_account.system_id")
     .select("external_account.id")
     .where("target_system.code", "in", [...signInSystems])
-    .where("external_account.person_id", "in", [targetId, sourceId])
+    .where("external_account.person_id", "in", accountHolders)
     .where((eb) =>
       eb.and([
         eb.not(
@@ -338,7 +357,9 @@ async function evaluate(
   const [
     accounts,
     grants,
+    openGrants,
     bundleGrants,
+    activeBundleGrants,
     requests,
     approvals,
     entitlementOwners,
@@ -348,13 +369,15 @@ async function evaluate(
     ownedServiceIdentities,
     activeOwnedServiceIdentities,
   ] = await Promise.all([
-    count(
-      db
-        .selectFrom("external_account")
-        .select((eb) => eb.fn.countAll<string>().as("count"))
-        .where("person_id", "=", sourceId)
-        .executeTakeFirst(),
-    ),
+    moveAccounts
+      ? count(
+          db
+            .selectFrom("external_account")
+            .select((eb) => eb.fn.countAll<string>().as("count"))
+            .where("person_id", "=", sourceId)
+            .executeTakeFirst(),
+        )
+      : Promise.resolve(0),
     count(
       db
         .selectFrom("access_grant")
@@ -364,9 +387,25 @@ async function evaluate(
     ),
     count(
       db
+        .selectFrom("access_grant")
+        .select((eb) => eb.fn.countAll<string>().as("count"))
+        .where("person_id", "=", sourceId)
+        .where("status", "not in", [...CLOSED_GRANT_STATUSES])
+        .executeTakeFirst(),
+    ),
+    count(
+      db
         .selectFrom("bundle_grant")
         .select((eb) => eb.fn.countAll<string>().as("count"))
         .where("person_id", "=", sourceId)
+        .executeTakeFirst(),
+    ),
+    count(
+      db
+        .selectFrom("bundle_grant")
+        .select((eb) => eb.fn.countAll<string>().as("count"))
+        .where("person_id", "=", sourceId)
+        .where("status", "!=", "revoked")
         .executeTakeFirst(),
     ),
     count(
@@ -439,12 +478,13 @@ async function evaluate(
   if (target.status === "disabled") {
     blockers.push({ reason: "merge_person_disabled", personId: Number(targetId) });
   }
-  // A disabled source must be empty, and a person already merged into another never merges again.
+  // A disabled source keeps its accounts and sign-in user, so only open access, active packages,
+  // ownerships, active owned service identities, or an earlier merge refuse it.
   if (
     source.status === "disabled" &&
     (source.merged_into !== null ||
-      accounts > 0 ||
-      grants > 0 ||
+      openGrants > 0 ||
+      activeBundleGrants > 0 ||
       entitlementOwners > 0 ||
       systemOwners > 0 ||
       activeOwnedServiceIdentities > 0)
@@ -548,8 +588,7 @@ async function resolveKeptEmail(
 async function trustedIdentityLinks(
   trx: Transaction<DB>,
   signInSystems: readonly string[],
-  targetId: string,
-  sourceId: string,
+  personIds: readonly string[],
 ): Promise<{ id: string; synced_email: string | null }[]> {
   return trx
     .selectFrom("external_account")
@@ -557,7 +596,7 @@ async function trustedIdentityLinks(
     .innerJoin("target_system", "target_system.id", "external_account.system_id")
     .select(["external_account.id", "external_account.synced_email"])
     .where("target_system.code", "in", [...signInSystems])
-    .where("external_account.person_id", "in", [targetId, sourceId])
+    .where("external_account.person_id", "in", [...personIds])
     .where((eb) =>
       addressKeepsIdentityLinkTrusted(eb, {
         personIds: [sql.ref("external_account.person_id")],
@@ -628,7 +667,11 @@ export async function mergePersons(
             blockers,
           });
         }
-        const links = await trustedIdentityLinks(trx, options.signInSystems, target.id, source.id);
+        const links = await trustedIdentityLinks(
+          trx,
+          options.signInSystems,
+          keptAccountHolders(target.id, source),
+        );
         const { moves: moved, movedServiceIdentities } = await moveRows(
           trx,
           target,
@@ -729,13 +772,36 @@ async function moveRows(
   const updated = async (query: Promise<{ numUpdatedRows: bigint | number } | undefined>) =>
     Number((await query)?.numUpdatedRows ?? 0);
 
-  const accounts = await updated(
-    trx
+  let accounts = 0;
+  if (movesSourceAccounts(source)) {
+    accounts = await updated(
+      trx
+        .updateTable("external_account")
+        .set({ person_id: targetId })
+        .where("person_id", "=", sourceId)
+        .executeTakeFirst(),
+    );
+  } else {
+    // Preserve import provenance on unmoved accounts before moving import grants to the kept person
+    // so findPersonByIdentityExternalAccount keeps matching the disabled source as person_disabled.
+    await trx
       .updateTable("external_account")
-      .set({ person_id: targetId })
+      .set({ person_imported_at: now })
       .where("person_id", "=", sourceId)
-      .executeTakeFirst(),
-  );
+      .where("person_imported_at", "is", null)
+      .where((eb) =>
+        eb.exists(
+          eb
+            .selectFrom("access_grant")
+            .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
+            .select("access_grant.id")
+            .where("access_grant.person_id", "=", sourceId)
+            .whereRef("entitlement.system_id", "=", "external_account.system_id")
+            .where("access_grant.origin", "=", "import"),
+        ),
+      )
+      .execute();
+  }
   await trx
     .selectFrom("bundle_grant")
     .select("id")
