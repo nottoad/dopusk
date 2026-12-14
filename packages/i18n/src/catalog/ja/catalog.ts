@@ -22,6 +22,7 @@ export const catalog = {
   "catalog.tags.remove": "タグ{tag}を削除",
   "catalog.searchAria": "カタログを検索",
   "catalog.systemFilterLabel": "システム",
+  "catalog.systemFilterAll": "すべてのシステム",
   "catalog.applicationFilterLabel": "アプリケーション",
   "catalog.applicationFilterAll": "すべてのアプリケーション",
   "catalog.groupBy": "グループ化",

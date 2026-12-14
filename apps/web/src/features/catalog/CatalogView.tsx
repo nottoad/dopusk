@@ -12,7 +12,6 @@ import {
   PanelHeader,
   PillGroup,
   SearchIcon,
-  SelectField,
   SkeletonRows,
   StatusBadge,
   SystemMark,
@@ -36,7 +35,7 @@ import {
   personDetailQueryOptions,
   systemsQueryOptions,
 } from "../../services";
-import { applicationOptions } from "../applications/applicationOptions";
+import { type SystemSelection, systemFilterModel } from "../applications/applicationOptions";
 import { CatalogBundlesSection } from "../bundles/CatalogBundlesSection";
 import { OwnerNames } from "../lists/OwnerNames";
 import { formatCountWithMore, ShowMoreButton } from "../lists/ShowMoreButton";
@@ -63,6 +62,7 @@ import {
   readStoredGroupMode,
   writeStoredGroupMode,
 } from "./grouping";
+import { SystemFilterSelect } from "./SystemFilter";
 import { useDraftReconcile } from "./useDraftReconcile";
 
 export interface CatalogViewSearchState {
@@ -756,10 +756,17 @@ export function CatalogView({
     other: t("catalog.summarySystemsOther", { count: systemsCount }),
   });
 
-  const systemOptions = [
-    { value: "", label: t("common.all") },
-    ...systems.map((sys) => ({ value: sys.code, label: sys.name })),
-  ];
+  const systemFilter = systemFilterModel({
+    systems,
+    applications,
+    selection: { system: search.system, applicationId: search.applicationId },
+    filterLabel: t("catalog.systemFilterLabel"),
+    allLabel: t("catalog.systemFilterAll"),
+    t,
+  });
+  const selectSystem = ({ system, applicationId }: SystemSelection) => {
+    onUpdateSearch((prev) => ({ ...prev, system, applicationId }), { replace: true });
+  };
 
   const selectionCount = draft.items.length;
   const sendableCount = catalogReconciledLoaded
@@ -794,52 +801,11 @@ export function CatalogView({
         />
       </div>
 
-      {systemOptions.length > 1 ? (
-        systemOptions.length <= 4 ? (
-          <PillGroup
-            label={t("catalog.systemFilterLabel")}
-            value={search.system ?? ""}
-            onValueChange={(nextSystem) => {
-              onUpdateSearch(
-                (prev) => ({
-                  ...prev,
-                  system: nextSystem || undefined,
-                }),
-                { replace: true },
-              );
-            }}
-            options={systemOptions}
-          />
-        ) : (
-          <SelectField
-            label={t("catalog.systemFilterLabel")}
-            compact
-            value={search.system ?? ""}
-            onValueChange={(nextSystem) => {
-              onUpdateSearch(
-                (prev) => ({
-                  ...prev,
-                  system: nextSystem || undefined,
-                }),
-                { replace: true },
-              );
-            }}
-            options={systemOptions}
-          />
-        )
-      ) : null}
-
-      {applications.length > 0 ? (
-        <SelectField
-          label={t("catalog.applicationFilterLabel")}
-          compact
-          value={search.applicationId ?? ""}
-          onValueChange={(nextApplication) => {
-            onUpdateSearch((prev) => ({ ...prev, applicationId: nextApplication || undefined }), {
-              replace: true,
-            });
-          }}
-          options={applicationOptions(applications, t("catalog.applicationFilterAll"))}
+      {systemFilter.shown ? (
+        <SystemFilterSelect
+          model={systemFilter}
+          label={t("catalog.systemFilterLabel")}
+          onSelect={selectSystem}
         />
       ) : null}
 

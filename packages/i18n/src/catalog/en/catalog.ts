@@ -22,6 +22,7 @@ export const catalog = {
   "catalog.tags.remove": "Remove tag {tag}",
   "catalog.searchAria": "Search the catalog",
   "catalog.systemFilterLabel": "System",
+  "catalog.systemFilterAll": "All systems",
   "catalog.applicationFilterLabel": "Application",
   "catalog.applicationFilterAll": "All applications",
   "catalog.groupBy": "Group by",

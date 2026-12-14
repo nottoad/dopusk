@@ -22,6 +22,7 @@ export const catalog = {
   "catalog.tags.remove": "Удалить тег {tag}",
   "catalog.searchAria": "Поиск по\u00a0каталогу",
   "catalog.systemFilterLabel": "Система",
+  "catalog.systemFilterAll": "Все системы",
   "catalog.applicationFilterLabel": "Приложение",
   "catalog.applicationFilterAll": "Все приложения",
   "catalog.groupBy": "Группировка",

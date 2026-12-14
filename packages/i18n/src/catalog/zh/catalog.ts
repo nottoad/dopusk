@@ -22,6 +22,7 @@ export const catalog = {
   "catalog.tags.remove": "移除标签 {tag}",
   "catalog.searchAria": "搜索权限目录",
   "catalog.systemFilterLabel": "系统",
+  "catalog.systemFilterAll": "全部系统",
   "catalog.applicationFilterLabel": "应用",
   "catalog.applicationFilterAll": "所有应用",
   "catalog.groupBy": "分组方式",
