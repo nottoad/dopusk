@@ -5,13 +5,8 @@ import type {
   ReconcileMode,
   RequestOffboarding,
 } from "@dopusk/contract";
-import {
-  formatDateTime,
-  getReasonText,
-  type Locale,
-  selectPlural,
-  type TranslationKey,
-} from "@dopusk/i18n";
+import { formatDateTime, type Locale, selectPlural, type TranslationKey } from "@dopusk/i18n";
+import { getReasonText } from "@dopusk/i18n/client";
 import {
   Button,
   EmptyState,

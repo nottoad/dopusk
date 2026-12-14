@@ -1,5 +1,6 @@
 import type { AuditEvent } from "@dopusk/contract";
-import { formatDateTime, getReasonText, type Locale } from "@dopusk/i18n";
+import { formatDateTime, type Locale } from "@dopusk/i18n";
+import { getReasonText } from "@dopusk/i18n/client";
 import { EmptyState, Panel, PanelBody, PanelFooter, PanelHeader, SkeletonRows } from "@dopusk/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";

@@ -10,10 +10,10 @@ import {
   formatDateTime,
   formatUnitDays,
   formatUtcDate,
-  getReasonText,
   selectPlural,
   type TranslationKey,
 } from "@dopusk/i18n";
+import { getReasonText } from "@dopusk/i18n/client";
 import {
   Avatar,
   Banner,

@@ -8,7 +8,8 @@ import type {
   ImportMembersApplyResponse,
   OutboxStatus,
 } from "@dopusk/contract";
-import { formatUnitDays, getReasonText, type Locale } from "@dopusk/i18n";
+import { formatUnitDays, type Locale } from "@dopusk/i18n";
+import { getReasonText } from "@dopusk/i18n/client";
 import {
   Avatar,
   Button,

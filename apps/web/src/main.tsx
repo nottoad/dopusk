@@ -1,10 +1,11 @@
 import "@dopusk/ui/styles.css";
+import { loadLocale } from "@dopusk/i18n/client";
 import { createHashHistory, RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { isolateDemoStorage } from "./features/demo/storage";
 import { DataProvider } from "./lib/DataProvider";
-import { I18nProvider } from "./lib/i18n";
+import { I18nProvider, needsFullCatalog, resolveInitialLocale } from "./lib/i18n";
 import { createAppRouter } from "./router";
 
 if (import.meta.env.MODE === "demo") {
@@ -42,9 +43,11 @@ export async function bootstrap(): Promise<void> {
     if (start === "unavailable") {
       const { DemoUnavailable } = await import("./features/demo/DemoUnavailable");
       if (rootEl) {
+        const locale = resolveInitialLocale();
+        await loadLocale(locale);
         createRoot(rootEl).render(
           <StrictMode>
-            <I18nProvider>
+            <I18nProvider initialLocale={locale}>
               <DemoUnavailable />
             </I18nProvider>
           </StrictMode>,
@@ -58,10 +61,14 @@ export async function bootstrap(): Promise<void> {
   }
 
   if (rootEl) {
+    // A failed load reaches boot.ts, which offers a reload.
+    const locale = resolveInitialLocale();
+    const full = needsFullCatalog(router.history.location.pathname);
+    await loadLocale(locale, full ? "all" : "core");
     createRoot(rootEl).render(
       <StrictMode>
         <DataProvider>
-          <I18nProvider>
+          <I18nProvider initialLocale={locale}>
             <RouterProvider router={router} />
           </I18nProvider>
         </DataProvider>

@@ -4,7 +4,8 @@ import {
   type TaskResponse,
   type VpnDevice,
 } from "@dopusk/contract";
-import { formatDate, formatDateTime, getReasonText } from "@dopusk/i18n";
+import { formatDate, formatDateTime } from "@dopusk/i18n";
+import { getReasonText } from "@dopusk/i18n/client";
 import { Button, FormDialog, StatusBadge, Tag, TextField, useToast } from "@dopusk/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";

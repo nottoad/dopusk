@@ -1,11 +1,11 @@
 import type { ApprovalQueueItem, MeResponse } from "@dopusk/contract";
 import {
-  getReasonText,
   type Locale,
   selectPlural,
   type TranslationKey,
   type TranslationParams,
 } from "@dopusk/i18n";
+import { getReasonText } from "@dopusk/i18n/client";
 import { z } from "zod";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
 

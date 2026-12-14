@@ -1,5 +1,5 @@
 import type { ConnectorErrorReason } from "@dopusk/contract";
-import { getReasonText } from "@dopusk/i18n";
+import { getReasonText } from "@dopusk/i18n/client";
 import { useI18n } from "../../lib/i18n";
 import type { JobPollFailureInfo } from "./useJobPoll";
 

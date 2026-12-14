@@ -9,7 +9,8 @@ import type {
   ReconcileRun,
   ReconcileSummaryResponse,
 } from "@dopusk/contract";
-import { getCatalog, getReasonText, type Locale, type TranslationKey } from "@dopusk/i18n";
+import type { Locale, TranslationKey } from "@dopusk/i18n";
+import { getCatalog, getReasonText } from "@dopusk/i18n/client";
 
 import type { useI18n } from "../../lib/i18n";
 import { accessLevelLabel } from "../request-form/accessLevel";
@@ -311,7 +312,7 @@ export function getConnectorActionHint(locale: Locale, code: string): string | n
   const catalog = getCatalog(locale);
   const key = `reason.connector.${code}.action`;
   if (Object.hasOwn(catalog, key)) {
-    return catalog[key as TranslationKey];
+    return catalog[key as TranslationKey] ?? null;
   }
   return null;
 }

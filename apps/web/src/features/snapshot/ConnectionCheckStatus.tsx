@@ -1,5 +1,6 @@
 import { type SystemLastCheck, systemLastCheckSchema, type TaskResponse } from "@dopusk/contract";
-import { formatTime, getReasonText } from "@dopusk/i18n";
+import { formatTime } from "@dopusk/i18n";
+import { getReasonText } from "@dopusk/i18n/client";
 import { StatusBadge } from "@dopusk/ui";
 import { useI18n } from "../../lib/i18n";
 import { type JobFailure, toJobFailure, useJobFailureText } from "../tasks/jobFailure";

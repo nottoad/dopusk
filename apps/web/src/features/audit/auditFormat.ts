@@ -13,12 +13,12 @@ import {
 import {
   formatDate,
   formatDateTime,
-  getCatalog,
   type Locale,
   SUPPORTED_LOCALES,
   type TranslationKey,
   type TranslationParams,
 } from "@dopusk/i18n";
+import { getCatalog } from "@dopusk/i18n/client";
 import { LANGUAGE_LABEL_KEY } from "../../lib/language";
 
 export const AUDIT_PAGE_LIMIT = 50;
@@ -177,7 +177,7 @@ export function findMissingAuditLabels(
       continue;
     }
     for (const locale of locales) {
-      const catalog: Readonly<Record<string, string>> = getCatalog(locale);
+      const catalog: Readonly<Record<string, string | undefined>> = getCatalog(locale);
       const value = catalog[key];
       if (typeof value !== "string" || value.trim().length === 0) {
         missing.push(`action:${action}:${locale}:${key}`);
@@ -192,7 +192,7 @@ export function findMissingAuditLabels(
       continue;
     }
     for (const locale of locales) {
-      const catalog: Readonly<Record<string, string>> = getCatalog(locale);
+      const catalog: Readonly<Record<string, string | undefined>> = getCatalog(locale);
       const value = catalog[key];
       if (typeof value !== "string" || value.trim().length === 0) {
         missing.push(`objectType:${objectType}:${locale}:${key}`);
@@ -527,8 +527,8 @@ export function resolveAuditReason(
   const catalog = getCatalog(locale);
   for (const group of REASON_GROUPS) {
     const key = `reason.${group}.${code}`;
-    if (key in catalog) {
-      const template = catalog[key as TranslationKey];
+    const template = catalog[key as TranslationKey];
+    if (template !== undefined) {
       let result = template;
       for (const [paramKey, paramValue] of Object.entries(params)) {
         result = result.replaceAll(`{${paramKey}}`, String(paramValue));

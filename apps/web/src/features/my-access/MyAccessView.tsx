@@ -2,13 +2,8 @@ import { GITHUB_CONNECTOR_TYPE } from "@dopusk/connector-github/schema";
 import { SSH_CA_CONNECTOR_TYPE } from "@dopusk/connector-ssh-ca/schema";
 import { VPN_CONNECTOR_TYPE } from "@dopusk/connector-vpn/schema";
 import type { MyGrant, RevokeReason } from "@dopusk/contract";
-import {
-  formatRelativeTime,
-  formatUnitDays,
-  formatUtcDate,
-  getReasonText,
-  selectPlural,
-} from "@dopusk/i18n";
+import { formatRelativeTime, formatUnitDays, formatUtcDate, selectPlural } from "@dopusk/i18n";
+import { getReasonText } from "@dopusk/i18n/client";
 import {
   Button,
   EmptyState,

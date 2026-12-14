@@ -4,7 +4,8 @@ import type {
   EntitlementHolder,
   GrantOrigin,
 } from "@dopusk/contract";
-import { formatRelativeTime, formatUnitDays, formatUtcDate, getReasonText } from "@dopusk/i18n";
+import { formatRelativeTime, formatUnitDays, formatUtcDate } from "@dopusk/i18n";
+import { getReasonText } from "@dopusk/i18n/client";
 import {
   Button,
   EmptyState,

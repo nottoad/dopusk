@@ -1,5 +1,6 @@
 import type { DriftItem } from "@dopusk/contract";
-import { formatDateTime, getReasonText } from "@dopusk/i18n";
+import { formatDateTime } from "@dopusk/i18n";
+import { getReasonText } from "@dopusk/i18n/client";
 import {
   EmptyState,
   Panel,

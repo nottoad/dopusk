@@ -1,5 +1,6 @@
 import type { RequestDetail, RequestItemDetail } from "@dopusk/contract";
-import { formatDateTime, formatUtcDate, getReasonText, type Locale } from "@dopusk/i18n";
+import { formatDateTime, formatUtcDate, type Locale } from "@dopusk/i18n";
+import { getReasonText } from "@dopusk/i18n/client";
 import type { StepState } from "@dopusk/ui";
 import type { ReactNode } from "react";
 import {

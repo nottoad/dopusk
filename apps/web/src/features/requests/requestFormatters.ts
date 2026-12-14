@@ -13,12 +13,12 @@ import {
   formatDateTime,
   formatUnitDays,
   formatUtcDate,
-  getReasonText,
   type Locale,
   selectPlural,
   type TranslationKey,
   type TranslationParams,
 } from "@dopusk/i18n";
+import { getReasonText } from "@dopusk/i18n/client";
 import type { ActivityLogEntry, AvatarKind, StatusShape, StatusTone } from "@dopusk/ui";
 import { useQuery } from "@tanstack/react-query";
 import { createElement, Fragment } from "react";
