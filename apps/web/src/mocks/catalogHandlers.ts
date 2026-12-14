@@ -9,6 +9,7 @@ import {
   type MyGrant,
   type PersonDirectoryItem,
   type RequestDetail,
+  type SystemListItem,
   type SystemSummaryRef,
 } from "@dopusk/contract";
 import {
@@ -33,6 +34,7 @@ import { getMockAccessLevels } from "./grantLevels";
 import { kubernetesMockEntitlement } from "./kubernetes";
 import { getMockPersonById } from "./people";
 import { getMockActor } from "./sessionHandlers";
+import { vpnMockSystem } from "./vpn";
 
 const SONAR_SYSTEM: SystemSummaryRef = {
   code: "sonarqube",
@@ -40,14 +42,28 @@ const SONAR_SYSTEM: SystemSummaryRef = {
   mark: 7,
 };
 
+const ANALYTICS_DB_SYSTEM: SystemSummaryRef = {
+  code: "analytics-db",
+  name: "Analytics DB",
+  mark: 3,
+};
+
+const OFFICE_VPN_SYSTEM: SystemSummaryRef = {
+  code: vpnMockSystem.code,
+  name: vpnMockSystem.name,
+  mark: vpnMockSystem.mark,
+};
+
 const KEYCLOAK_SYSTEM = createSystemSummaryRef();
 const GITLAB_SYSTEM = createGitLabSystemRef();
 
-const MOCK_CATALOG_SYSTEMS: readonly SystemSummaryRef[] = [
-  KEYCLOAK_SYSTEM,
-  GITLAB_SYSTEM,
-  SONAR_SYSTEM,
-  kubernetesMockEntitlement.system,
+const MOCK_CATALOG_SYSTEMS: readonly SystemListItem[] = [
+  { ...ANALYTICS_DB_SYSTEM, type: "postgres" },
+  { ...GITLAB_SYSTEM, type: "gitlab" },
+  { ...KEYCLOAK_SYSTEM, type: "keycloak" },
+  { ...kubernetesMockEntitlement.system, type: "kubernetes" },
+  { ...OFFICE_VPN_SYSTEM, type: vpnMockSystem.type },
+  { ...SONAR_SYSTEM, type: "sonarqube" },
 ];
 
 const MOCK_PEOPLE: readonly PersonDirectoryItem[] = [
@@ -282,6 +298,32 @@ export const BASE_CATALOG_ITEMS: readonly CatalogItem[] = [
     approvalClass: kubernetesMockEntitlement.approvalClass,
     approvalsRequired: kubernetesMockEntitlement.approvalsRequired,
     holdersCount: kubernetesMockEntitlement.activeGrantsCount,
+  }),
+  createCatalogItem({
+    id: 20,
+    system: ANALYTICS_DB_SYSTEM,
+    code: "analytics-ro",
+    name: "Analytics Read-Only",
+    description: "Read-only SQL role on the analytics replica",
+    location: { kind: "role", path: "analytics_ro" },
+    owners: [OWNER_DMITRY],
+    term: { perpetual: false, defaultDays: 90, maxDays: 180 },
+    approvalClass: "standard",
+    approvalsRequired: 1,
+    holdersCount: 14,
+  }),
+  createCatalogItem({
+    id: 21,
+    system: OFFICE_VPN_SYSTEM,
+    code: "office-vpn-access",
+    name: "Office VPN Access",
+    description: "Remote access profile for corporate internal networks",
+    location: { path: "office" },
+    owners: [OWNER_MARIA],
+    term: { perpetual: false, defaultDays: 90, maxDays: 180 },
+    approvalClass: "standard",
+    approvalsRequired: 1,
+    holdersCount: 42,
   }),
 ];
 

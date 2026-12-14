@@ -115,7 +115,7 @@ describe("Systems list and favicon (/api/systems)", () => {
     return { res, bytes: new Uint8Array(await res.arrayBuffer()) };
   }
 
-  it("returns mark for every system and iconAt only for a system with a favicon", async () => {
+  it("returns mark and type for every system and iconAt only for a system with a favicon", async () => {
     const unauthenticated = await call("/api/systems");
     expect(unauthenticated.res.status).toBe(401);
     expect(errorEnvelopeSchema.parse(await new Response(unauthenticated.bytes).json()).code).toBe(
@@ -125,25 +125,34 @@ describe("Systems list and favicon (/api/systems)", () => {
     const { res, bytes } = await call("/api/systems", { "x-test-actor": "user" });
     expect(res.status).toBe(200);
     const body = systemsListResponseSchema.parse(await new Response(bytes).json());
-    expect(body.items.map((item) => [item.code, item.mark])).toEqual([
-      ["gitlab", 7],
-      ["keycloak", expect.any(Number)],
-      ["legacy", expect.any(Number)],
+    expect(body.items.map((item) => [item.code, item.type, item.mark])).toEqual([
+      ["gitlab", "gitlab", 7],
+      ["keycloak", "keycloak", expect.any(Number)],
+      ["legacy", "legacy", expect.any(Number)],
     ]);
     expect(body.items.find((item) => item.code === "gitlab")?.iconAt).toBe(
       "2026-06-20T09:00:00.000Z",
     );
     for (const item of body.items.filter((entry) => entry.code !== "gitlab")) {
       expect(item.iconAt).toBeUndefined();
-      expect(Object.keys(item).sort()).toEqual(["code", "mark", "name"]);
+      expect(Object.keys(item).sort()).toEqual(["code", "mark", "name", "type"]);
     }
-    expect(Object.keys(body.items[0] ?? {}).sort()).toEqual(["code", "iconAt", "mark", "name"]);
+    expect(Object.keys(body.items[0] ?? {}).sort()).toEqual([
+      "code",
+      "iconAt",
+      "mark",
+      "name",
+      "type",
+    ]);
     const stored = await sql<{
       code: string;
+      connector_type: string;
       mark: number;
-    }>`SELECT code, mark FROM target_system`.execute(testDb.appDb);
+    }>`SELECT code, connector_type, mark FROM target_system`.execute(testDb.appDb);
     for (const row of stored.rows) {
-      expect(body.items.find((item) => item.code === row.code)?.mark).toBe(row.mark);
+      const listed = body.items.find((item) => item.code === row.code);
+      expect(listed?.mark).toBe(row.mark);
+      expect(listed?.type).toBe(row.connector_type);
     }
   });
 

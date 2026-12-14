@@ -10,7 +10,7 @@ export async function listSystems(
   requireAuth(actor);
   const rows = await db
     .selectFrom("target_system")
-    .select(["code", "name", "mark", "icon_at"])
+    .select(["code", "name", "connector_type", "mark", "icon_at"])
     .orderBy("name", "asc")
     .orderBy("code", "asc")
     .execute();
@@ -18,6 +18,7 @@ export async function listSystems(
     items: rows.map((row) => ({
       code: row.code,
       name: row.name,
+      type: row.connector_type,
       mark: row.mark,
       ...(row.icon_at !== null ? { iconAt: row.icon_at.toISOString() } : {}),
     })),

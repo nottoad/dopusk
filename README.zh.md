@@ -113,6 +113,8 @@ dopusk 面向中小型工程团队：在自有工具中统一处理权限申请�
 
 详细信息：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
+在管理员于初始设置向导中选择发送之前，匿名使用统计保持关闭（见 [TELEMETRY.md](docs/TELEMETRY.md)，英文）。
+
 ## 技术栈
 
 | 层级 | 选型 |
@@ -220,4 +222,4 @@ DCO 签署要求（`git commit -s`，无需签署 CLA）。如需搭建开发环
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: a6aa1c1b40e3cfd85892ce9518ef374a4eae54b49ace4f66848cd6fce3fcc299)
+[//]: # (dopusk-en-source: 2cbe07e8d5b7d09e42161efecb08f17d57bd6f70e43748b06d00bbe7af57b9b7)

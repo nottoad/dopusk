@@ -53,7 +53,7 @@ Default language, sign-in registration mode, allowed email domains and the exten
 | `app.baseUrl` | `https://dopusk.example.com` | Public URL of the panel: the base of links in notifications and of the OIDC redirect URI |
 | `bootstrapAdmin` | `""` | Email of the first administrator; empty or an email address |
 | `reconcileCeiling` | `""` | Emergency switch: lowers every system to at most this mode. `observe` or `off`; empty keeps the ceilings of the systems |
-| `telemetry.enabled` | `true` | Allows anonymous usage reports. Set `false` to disable reporting throughout the installation. [Usage statistics](../../docs/TELEMETRY.md) |
+| `telemetry.enabled` | `true` | Allows anonymous usage reports once an administrator chooses **Send anonymous usage reports** in the setup wizard or **Settings** (nothing is sent while unanswered). Set `false` to disable reporting throughout the installation without asking. [Usage statistics](../../docs/TELEMETRY.md) |
 | `db.urlEnv` | `DOPUSK_DATABASE_URL` | Name of the variable that holds the connection string |
 | `db.maxConnections` | `10` | Connections each process opens to PostgreSQL |
 | `auth.providers[].type` | `oidc` | Sign-in protocol of the provider: `oidc` or `github` (GitHub OAuth) |

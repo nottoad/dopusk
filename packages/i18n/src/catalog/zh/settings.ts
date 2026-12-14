@@ -7,8 +7,12 @@ export const settings = {
   "settings.historyLink": "更改历史",
 
   "settings.telemetry.title": "使用统计",
-  "settings.telemetry.description": "worker 每天发送一次包含版本号和规模范围的匿名报告。",
-  "settings.telemetry.checkbox": "发送使用统计",
+  "settings.telemetry.description":
+    "经您允许后，worker 每天发送一次包含版本号和规模范围的匿名报告。",
+  "settings.telemetry.send": "发送匿名使用统计",
+  "settings.telemetry.dontSend": "不发送",
+  "settings.telemetry.unanswered": "未选择",
+  "settings.telemetry.required": "请选择是否发送使用统计",
   "settings.telemetry.on": "开",
   "settings.telemetry.off": "关",
   "settings.telemetry.summaryOn": "使用统计已开启",
@@ -52,6 +56,8 @@ export const settings = {
   "settings.telemetry.report.lastDate": "最近一次尝试",
   "settings.telemetry.report.json": "原始 JSON",
   "settings.telemetry.notice": "每日匿名使用统计将于 {date} 开始。",
+  "settings.telemetry.ask":
+    "请选择此部署是否发送匿名使用统计。在您做出选择之前，不会发送任何内容。",
   "settings.telemetry.dismiss": "隐藏使用统计通知",
   "settings.telemetry.turnOff": "关闭使用统计",
   "settings.telemetry.turnOffDescription": "worker 将停止发送报告，并清除本地实例 ID。",
