@@ -1506,4 +1506,4 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-lo
 - **Резервные копии**: обязательны ежедневные копии базы и проверенное восстановление; см. [runbooks](../runbooks/index.md#requirements).
 - **Восстановление из копии**: следуйте [database-restore.md](../runbooks/database-restore.md).
 
-[//]: # (dopusk-en-source: 4bc8d5f1c7f8816992c542562dc34acd4dccb60607b195814979123740a15cf3)
+[//]: # (dopusk-en-source: 49eae6b747ee15ade466f8b6f9657e650ea14a275c23999290607c9552df56c1)

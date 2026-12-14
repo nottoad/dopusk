@@ -221,4 +221,4 @@ Issueとプルリクエストを歓迎します。メンテナーがすべての
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: 6efb30a7d60422ef1d5f68f211437e6d53d7f0f5cd70a249ad996eb18c20c5c5)
+[//]: # (dopusk-en-source: 2cbe07e8d5b7d09e42161efecb08f17d57bd6f70e43748b06d00bbe7af57b9b7)
