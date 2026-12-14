@@ -41,9 +41,7 @@ export const drift = {
 
   "drift.searchPlaceholder": "Access, account or person",
   "drift.searchAria": "Search drift items and runs",
-  "drift.filterSystemAria": "Filter by system",
   "drift.filterAllSystems": "All systems",
-  "drift.filterKindAria": "Filter by drift kind",
   "drift.filterAllManagement": "Any management mode",
   "drift.filterAllKinds": "All",
   "drift.filterExtra": "Extra",
@@ -52,6 +50,10 @@ export const drift = {
   "drift.filterAccount": "Account state",
   "drift.filterDirectRole": "Direct roles",
 
+  "drift.filterGroupDirection": "Direction",
+  "drift.filterGroupDiffers": "What differs",
+  "drift.managedByDopuskShort": "dopusk",
+  "drift.managedByLeadsShort": "Leads",
   "drift.col.access": "Access",
   "drift.col.mode": "Effective mode",
   "drift.col.account": "Account & person",

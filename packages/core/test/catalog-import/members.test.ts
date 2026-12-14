@@ -1521,6 +1521,128 @@ systems:
     );
     expect(appliedTailscale).toMatchObject({ created: 0, skipped: 1, orphans: [] });
   });
+
+  it("deduplicates equal firstName and lastName during member import while preserving explicit fullName", async () => {
+    const dedupGroup = "/import/name-dedup";
+    const dedupAccessId = await insertAccess(keycloakSystemId, "import-name-dedup", dedupGroup);
+    const dedupAccounts: Array<{
+      id: string;
+      login: string;
+      email: string;
+      attrs: Record<string, unknown>;
+      expectedFullName: string;
+    }> = [
+      {
+        id: "u-nd-eq",
+        login: "svc.equal",
+        email: "svc.equal@example.com",
+        attrs: { firstName: "svc-equal", lastName: "svc-equal" },
+        expectedFullName: "svc-equal",
+      },
+      {
+        id: "u-nd-case",
+        login: "svc.case",
+        email: "svc.case@example.com",
+        attrs: { firstName: "  Svc-Case  ", lastName: "  SVC-CASE\t" },
+        expectedFullName: "Svc-Case",
+      },
+      {
+        id: "u-nd-ws",
+        login: "svc.ws",
+        email: "svc.ws@example.com",
+        attrs: { firstName: "  Sync   Worker  ", lastName: "sync worker" },
+        expectedFullName: "Sync Worker",
+      },
+      {
+        id: "u-nd-diff",
+        login: "maria.k",
+        email: "maria.k@example.com",
+        attrs: { firstName: "Maria", lastName: "Kuznetsova" },
+        expectedFullName: "Maria Kuznetsova",
+      },
+      {
+        id: "u-nd-first-only",
+        login: "solo.first",
+        email: "solo.first@example.com",
+        attrs: { firstName: "SoloFirst", lastName: "   " },
+        expectedFullName: "SoloFirst",
+      },
+      {
+        id: "u-nd-last-only",
+        login: "solo.last",
+        email: "solo.last@example.com",
+        attrs: { firstName: "", lastName: "SoloLast" },
+        expectedFullName: "SoloLast",
+      },
+      {
+        id: "u-nd-explicit",
+        login: "svc.explicit",
+        email: "svc.explicit@example.com",
+        attrs: {
+          fullName: "Explicit Label",
+          firstName: "svc-explicit",
+          lastName: "svc-explicit",
+        },
+        expectedFullName: "Explicit Label",
+      },
+      {
+        id: "u-nd-blank-full",
+        login: "svc.blankfull",
+        email: "svc.blankfull@example.com",
+        attrs: { fullName: "   ", firstName: "svc-blank", lastName: "SVC-BLANK" },
+        expectedFullName: "svc-blank",
+      },
+    ];
+
+    await applySystemSnapshot(db, {
+      systemId: keycloakSystemId,
+      systemCode: "keycloak",
+      identitySystemCode: "keycloak",
+      objects: [
+        { kind: "group", externalId: dedupGroup, name: "Name Dedup", attrs: {} },
+        ...dedupAccounts.map((acc) => ({
+          kind: "account" as const,
+          externalId: acc.id,
+          name: acc.login,
+          attrs: {
+            login: acc.login,
+            email: acc.email,
+            emailVerified: true,
+            enabled: true,
+            ...acc.attrs,
+          },
+        })),
+      ],
+      membersByGroup: new Map([
+        [
+          dedupGroup,
+          dedupAccounts.map((acc) => ({
+            account: { externalId: acc.id, login: acc.login },
+            attrs: {},
+          })),
+        ],
+      ]),
+      clock,
+    });
+
+    const report = await apply([dedupAccessId]);
+    expect(report).toMatchObject({ created: dedupAccounts.length, skipped: 0, orphans: [] });
+
+    const createdPeople = await db
+      .selectFrom("person")
+      .select(["login", "full_name"])
+      .where(
+        "login",
+        "in",
+        dedupAccounts.map((acc) => acc.login),
+      )
+      .execute();
+    const byLogin = new Map(createdPeople.map((person) => [person.login, person.full_name]));
+    for (const acc of dedupAccounts) {
+      expect(byLogin.get(acc.login)).toBe(acc.expectedFullName);
+    }
+  });
+
   it("keeps an all-members import pending until another admin approves", async () => {
     const group = "/governance-pending";
     const entitlementId = await insertAccess(keycloakSystemId, "governance-pending", group);

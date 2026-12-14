@@ -2,24 +2,28 @@ import { formatUnitDays, selectPlural } from "@dopusk/i18n";
 import {
   Button,
   EmptyState,
+  FiltersButton,
+  FiltersDrawer,
   GroupHeader,
   Panel,
   PanelBody,
   PanelFooter,
   PanelHeader,
-  PillGroup,
   ResourceTile,
   ResourceTiles,
   SearchIcon,
 } from "@dopusk/ui";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../../lib/i18n";
+import { systemsQueryOptions } from "../../services";
+import { type SystemSelection, systemFilterModel } from "../applications/applicationOptions";
+import { SystemFilterField, SystemFilterSelect } from "../catalog/SystemFilter";
 import type { LauncherTile } from "./buildLauncherTiles";
 import { readPins, writePins } from "./pinsStorage";
 
 const GROUP_THRESHOLD = 9;
-const systemKey = (tile: LauncherTile) => `system:${tile.system.code}`;
 
 export function HomeResources({
   personId,
@@ -34,7 +38,8 @@ export function HomeResources({
 }) {
   const { t, locale } = useI18n();
   const [query, setQuery] = useState("");
-  const [systemFilter, setSystemFilter] = useState("all");
+  const [system, setSystem] = useState<string>();
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [pins, setPins] = useState(() => readPins(personId));
   const pinButtons = useRef(new Map<string, HTMLButtonElement>());
   const focusPin = useRef<string | null>(null);
@@ -51,16 +56,36 @@ export function HomeResources({
     (a, b) => collator.compare(a.name, b.name) || collator.compare(a.url, b.url),
   );
   for (const tile of sortedTiles) {
-    const key = systemKey(tile);
+    const key = tile.system.code;
     const group = bySystem.get(key) ?? { name: tile.system.name, tiles: [] };
     group.tiles.push(tile);
     bySystem.set(key, group);
   }
   const groups = [...bySystem].sort(([, a], [, b]) => collator.compare(a.name, b.name));
-  const selectedSystem = bySystem.has(systemFilter) ? systemFilter : "all";
+  const selectedSystem = system !== undefined && bySystem.has(system) ? system : undefined;
+  const hasSystemFilter = groups.length > 1;
+  // The tiles name their systems without the connector type; the System filter groups by it.
+  const systemsQuery = useQuery({ ...systemsQueryOptions(), enabled: hasSystemFilter });
+  const systemTypes = new Map(
+    systemsQuery.data?.items.map((item) => [item.code, item.type] as const),
+  );
+  const systemModel = systemFilterModel({
+    systems: groups.map(([code, group]) => ({
+      code,
+      name: group.name,
+      type: systemTypes.get(code),
+      count: group.tiles.length,
+    })),
+    selection: { system: selectedSystem },
+    filterLabel: t("catalog.systemFilterLabel"),
+    allLabel: t("catalog.systemFilterAll"),
+    t,
+  });
+  const selectSystem = (selection: SystemSelection) => setSystem(selection.system);
   const search = query.trim();
   const normalized = search.toLocaleLowerCase(locale);
-  const filtered = (bySystem.get(selectedSystem)?.tiles ?? sortedTiles).filter(
+  const selectedTiles = selectedSystem === undefined ? undefined : bySystem.get(selectedSystem);
+  const filtered = (selectedTiles?.tiles ?? sortedTiles).filter(
     (tile) =>
       !normalized ||
       [tile.name, tile.host, tile.system.name].some((value) =>
@@ -71,7 +96,12 @@ export function HomeResources({
   const pinnedTiles = pins.flatMap((url) => visibleByUrl.get(url) ?? []);
   const pinnedUrls = new Set(pins);
   const unpinnedTiles = filtered.filter((tile) => !pinnedUrls.has(tile.url));
-  const showGroups = tiles.length >= GROUP_THRESHOLD && selectedSystem === "all" && !normalized;
+  const showGroups = tiles.length >= GROUP_THRESHOLD && !selectedSystem && !normalized;
+  const hasActiveFilters = Boolean(query || selectedSystem);
+  const resetFilters = () => {
+    setQuery("");
+    setSystem(undefined);
+  };
   const unpinnedGroups = groups
     .map(([key, group]) => ({
       key,
@@ -139,7 +169,7 @@ export function HomeResources({
       />
       {tiles.length > 0 ? (
         <PanelHeader tools>
-          <div className="fld c fld-filter">
+          <div className="fld c fld-filter tb-q">
             <SearchIcon />
             <input
               type="search"
@@ -149,21 +179,53 @@ export function HomeResources({
               onChange={(event) => setQuery(event.target.value)}
             />
           </div>
-          {groups.length > 1 ? (
-            <PillGroup
-              label={t("home.groups.aria")}
-              value={selectedSystem}
-              onValueChange={setSystemFilter}
-              options={[
-                { value: "all", label: t("home.groups.all") },
-                ...groups.map(([value, group]) => ({
-                  value,
-                  label: t("home.groups.option", { name: group.name, count: group.tiles.length }),
-                })),
-              ]}
+          {hasSystemFilter ? (
+            <SystemFilterSelect
+              model={systemModel}
+              label={t("catalog.systemFilterLabel")}
+              onSelect={selectSystem}
+              className="tb-1"
+            />
+          ) : null}
+          {hasActiveFilters ? (
+            <Button
+              variant="tertiary"
+              size="sm"
+              className="tb-x"
+              aria-label={t("common.resetFilters")}
+              onClick={resetFilters}
+            >
+              {t("common.reset")}
+            </Button>
+          ) : null}
+          {hasSystemFilter ? (
+            <FiltersButton
+              label={t("common.filters")}
+              activeCount={selectedSystem ? 1 : 0}
+              tiers={["mobile"]}
+              onClick={() => setFiltersOpen(true)}
             />
           ) : null}
         </PanelHeader>
+      ) : null}
+      {hasSystemFilter ? (
+        <FiltersDrawer
+          open={filtersOpen}
+          onOpenChange={setFiltersOpen}
+          title={t("common.filters")}
+          closeLabel={t("common.close")}
+          applyLabel={t("common.showCount", { count: filtered.length })}
+          resetLabel={t("common.resetFilters")}
+          onReset={resetFilters}
+          canReset={hasActiveFilters}
+        >
+          <SystemFilterField
+            id="home-drawer-system"
+            model={systemModel}
+            label={t("catalog.systemFilterLabel")}
+            onSelect={selectSystem}
+          />
+        </FiltersDrawer>
       ) : null}
       <PanelBody>
         {tiles.length === 0 ? (
@@ -207,14 +269,7 @@ export function HomeResources({
                 <Link to="/catalog" search={{ q: search || undefined }} className="btn p">
                   {t("home.search.catalog")}
                 </Link>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    setQuery("");
-                    setSystemFilter("all");
-                  }}
-                >
+                <Button variant="secondary" size="sm" onClick={resetFilters}>
                   {t("common.resetFilters")}
                 </Button>
               </div>
