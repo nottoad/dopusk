@@ -16,7 +16,12 @@ import {
   DateField,
   EmptyState,
   ExternalLinkIcon,
+  FilterSelect,
+  type FilterSelectGroup,
+  FiltersButton,
+  FiltersDrawer,
   GroupHeader,
+  GroupIcon,
   HomeIcon,
   MiniProgress,
   MoreHorizontalIcon,
@@ -32,6 +37,7 @@ import {
   RadioGroup,
   ResourceTile,
   ResourceTiles,
+  SearchIcon,
   SelectField,
   StatusBadge,
   Summary,
@@ -518,6 +524,342 @@ function ResourceTilesShowcase() {
   );
 }
 
+interface SampleToolbarItem {
+  id: string;
+  name: string;
+  system: string;
+  app?: string;
+  tag: "ops" | "prod" | "observability";
+  status: "open" | "noOwners";
+  owned: boolean;
+}
+
+const SAMPLE_TOOLBAR_ITEMS: readonly SampleToolbarItem[] = [
+  {
+    id: "t1",
+    name: "Grafana Viewer",
+    system: "keycloak",
+    app: "keycloak:grafana",
+    tag: "observability",
+    status: "open",
+    owned: true,
+  },
+  {
+    id: "t2",
+    name: "Grafana Editor",
+    system: "keycloak",
+    app: "keycloak:grafana",
+    tag: "observability",
+    status: "open",
+    owned: false,
+  },
+  {
+    id: "t3",
+    name: "Billing Read-Only",
+    system: "keycloak",
+    app: "keycloak:billing",
+    tag: "prod",
+    status: "open",
+    owned: false,
+  },
+  {
+    id: "t4",
+    name: "Platform Maintainer",
+    system: "gitlab",
+    app: "gitlab:platform",
+    tag: "ops",
+    status: "open",
+    owned: false,
+  },
+  {
+    id: "t5",
+    name: "Analytics Reader",
+    system: "analytics-db",
+    tag: "prod",
+    status: "noOwners",
+    owned: false,
+  },
+  {
+    id: "t6",
+    name: "Office VPN Operator",
+    system: "office-vpn",
+    tag: "ops",
+    status: "open",
+    owned: true,
+  },
+  {
+    id: "t7",
+    name: "Cluster Viewer",
+    system: "k8s",
+    tag: "observability",
+    status: "noOwners",
+    owned: false,
+  },
+  {
+    id: "t8",
+    name: "SonarQube Analyst",
+    system: "sonarqube",
+    tag: "ops",
+    status: "open",
+    owned: false,
+  },
+];
+
+function FilterToolbarShowcase() {
+  const { t } = useI18n();
+  const [query, setQuery] = useState("");
+  const [system, setSystem] = useState("keycloak:grafana");
+  const [tag, setTag] = useState("all");
+  const [status, setStatus] = useState("all");
+  const [hideOwned, setHideOwned] = useState(false);
+  const [groupBy, setGroupBy] = useState<"app" | "system">("app");
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  const systemLabel = t("kit.toolbar.system");
+  const systemGroups: FilterSelectGroup[] = [
+    {
+      label: t("kit.toolbar.kindIdentity"),
+      options: [
+        { value: "keycloak", label: "Keycloak", caption: t("kit.toolbar.allApps") },
+        {
+          value: "keycloak:billing",
+          label: "Billing",
+          indented: true,
+          title: `${systemLabel}: Keycloak › Billing`,
+        },
+        {
+          value: "keycloak:grafana",
+          label: "Grafana",
+          indented: true,
+          title: `${systemLabel}: Keycloak › Grafana`,
+        },
+      ],
+    },
+    {
+      label: t("kit.toolbar.kindCode"),
+      options: [
+        { value: "gitlab", label: "GitLab", caption: t("kit.toolbar.allApps") },
+        {
+          value: "gitlab:platform",
+          label: "Platform",
+          indented: true,
+          title: `${systemLabel}: GitLab › Platform`,
+        },
+      ],
+    },
+    {
+      label: t("kit.toolbar.kindDatabase"),
+      options: [{ value: "analytics-db", label: "analytics-db", caption: "PostgreSQL" }],
+    },
+    {
+      label: t("kit.toolbar.kindNetwork"),
+      options: [{ value: "office-vpn", label: t("kit.toolbar.officeVpn"), caption: "VPN" }],
+    },
+    {
+      label: t("kit.toolbar.kindInfra"),
+      options: [{ value: "k8s", label: "Kubernetes" }],
+    },
+    {
+      label: t("kit.toolbar.kindOther"),
+      options: [{ value: "sonarqube", label: "SonarQube" }],
+    },
+  ];
+
+  const drawerSystemOptions = [
+    { value: "all", label: t("kit.toolbar.allSystems") },
+    { value: "keycloak", label: "Keycloak" },
+    { value: "keycloak:billing", label: "Keycloak › Billing" },
+    { value: "keycloak:grafana", label: "Keycloak › Grafana" },
+    { value: "gitlab", label: "GitLab" },
+    { value: "gitlab:platform", label: "GitLab › Platform" },
+    { value: "analytics-db", label: "analytics-db (PostgreSQL)" },
+    { value: "office-vpn", label: `${t("kit.toolbar.officeVpn")} (VPN)` },
+    { value: "k8s", label: "Kubernetes" },
+    { value: "sonarqube", label: "SonarQube" },
+  ];
+
+  const tagOptions = [
+    { value: "all", label: t("common.all") },
+    { value: "ops", label: t("kit.toolbar.tagOps") },
+    { value: "prod", label: t("kit.toolbar.tagProd") },
+    { value: "observability", label: t("kit.toolbar.tagObservability") },
+  ];
+
+  const statusOptions = [
+    { value: "all", label: t("common.all") },
+    { value: "open", label: t("kit.toolbar.statusOpen") },
+    { value: "noOwners", label: t("kit.toolbar.statusNoOwners") },
+  ];
+
+  const groupOptions = [
+    { value: "app" as const, label: t("kit.toolbar.groupApp") },
+    { value: "system" as const, label: t("kit.toolbar.groupSystem") },
+  ];
+
+  const normalizedQuery = query.trim().toLowerCase();
+  const matchedCount = SAMPLE_TOOLBAR_ITEMS.filter((item) => {
+    if (normalizedQuery && !item.name.toLowerCase().includes(normalizedQuery)) return false;
+    if (system !== "all" && item.system !== system && item.app !== system) return false;
+    if (tag !== "all" && item.tag !== tag) return false;
+    if (status !== "all" && item.status !== status) return false;
+    if (hideOwned && item.owned) return false;
+    return true;
+  }).length;
+
+  const activeCount =
+    (system !== "all" ? 1 : 0) +
+    (tag !== "all" ? 1 : 0) +
+    (status !== "all" ? 1 : 0) +
+    (hideOwned ? 1 : 0);
+  const canReset = activeCount > 0 || normalizedQuery.length > 0;
+
+  const resetAll = () => {
+    setQuery("");
+    setSystem("all");
+    setTag("all");
+    setStatus("all");
+    setHideOwned(false);
+  };
+
+  return (
+    <Panel>
+      <PanelHeader
+        title={t("kit.section.filterToolbar")}
+        subtitle={t("kit.section.filterToolbarSub")}
+      />
+      <PanelHeader tools>
+        <div className="fld c fld-filter tb-q">
+          <SearchIcon size={16} />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            aria-label={t("kit.toolbar.searchPlaceholder")}
+            placeholder={t("kit.toolbar.searchPlaceholder")}
+          />
+        </div>
+        <FilterSelect
+          id="kit-toolbar-system"
+          label={systemLabel}
+          options={[{ value: "all", label: t("kit.toolbar.allSystems") }]}
+          groups={systemGroups}
+          value={system}
+          onValueChange={setSystem}
+          active={system !== "all"}
+          renderValue={(opt, val) => (val === "all" ? t("common.all") : (opt?.label ?? val))}
+          title={system === "all" ? `${systemLabel}: ${t("common.all")}` : undefined}
+          className="tb-1"
+        />
+        <FilterSelect
+          id="kit-toolbar-tags"
+          label={t("kit.toolbar.tags")}
+          options={tagOptions}
+          value={tag}
+          onValueChange={setTag}
+          active={tag !== "all"}
+          className="tb-wide"
+        />
+        <FilterSelect
+          id="kit-toolbar-status"
+          label={t("kit.toolbar.status")}
+          options={statusOptions}
+          value={status}
+          onValueChange={setStatus}
+          active={status !== "all"}
+          className="tb-more"
+        />
+        <span className="tb-more" title={t("kit.controls.checkboxLabel")}>
+          <Checkbox
+            id="kit-toolbar-hide-owned"
+            label={t("kit.toolbar.hideOwnedShort")}
+            checked={hideOwned}
+            onCheckedChange={setHideOwned}
+          />
+        </span>
+        <FiltersButton
+          label={t("common.filters")}
+          activeCount={activeCount}
+          tiers={["wide", "compact", "mobile"]}
+          onClick={() => setDrawerOpen(true)}
+        />
+        {canReset ? (
+          <Button
+            variant="tertiary"
+            size="sm"
+            className="tb-x"
+            aria-label={t("common.resetFilters")}
+            onClick={resetAll}
+          >
+            {t("common.reset")}
+          </Button>
+        ) : null}
+        <span className="sp" />
+        <FilterSelect
+          id="kit-toolbar-group"
+          ariaLabel={t("kit.toolbar.groupBy")}
+          icon={<GroupIcon size={16} />}
+          options={groupOptions}
+          value={groupBy}
+          onValueChange={setGroupBy}
+          className="tb-wide"
+        />
+      </PanelHeader>
+      <PanelBody pad>
+        <p className="sm mu" data-filter-toolbar-summary="">
+          {t("kit.toolbar.summary", { count: matchedCount, active: activeCount })}
+        </p>
+      </PanelBody>
+      <FiltersDrawer
+        open={drawerOpen}
+        onOpenChange={setDrawerOpen}
+        title={t("common.filters")}
+        closeLabel={t("common.close")}
+        applyLabel={t("common.showCount", { count: matchedCount })}
+        resetLabel={t("common.resetFilters")}
+        onReset={resetAll}
+        canReset={canReset}
+      >
+        <SelectField
+          id="kit-drawer-system"
+          label={systemLabel}
+          options={drawerSystemOptions}
+          value={system}
+          onValueChange={setSystem}
+        />
+        <SelectField
+          id="kit-drawer-tags"
+          label={t("kit.toolbar.tags")}
+          options={tagOptions}
+          value={tag}
+          onValueChange={setTag}
+        />
+        <SelectField
+          id="kit-drawer-status"
+          label={t("kit.toolbar.status")}
+          options={statusOptions}
+          value={status}
+          onValueChange={setStatus}
+        />
+        <Checkbox
+          id="kit-drawer-hide-owned"
+          label={t("kit.controls.checkboxLabel")}
+          checked={hideOwned}
+          onCheckedChange={setHideOwned}
+        />
+        <div className="col gap-ui-4">
+          <span className="lab">{t("kit.toolbar.groupBy")}</span>
+          <PillGroup
+            label={t("kit.toolbar.groupBy")}
+            options={groupOptions}
+            value={groupBy}
+            onValueChange={setGroupBy}
+          />
+        </div>
+      </FiltersDrawer>
+    </Panel>
+  );
+}
+
 function SummaryShowcase() {
   const { t } = useI18n();
   const summaryLabel = t("kit.section.summary");
@@ -603,7 +945,7 @@ function KitPage() {
   const [approveOpen, setApproveOpen] = useState(false);
   const [samplePluralCount, setSamplePluralCount] = useState(3);
 
-  if (!import.meta.env.DEV) {
+  if (!import.meta.env.DEV && import.meta.env.MODE !== "demo") {
     return (
       <Panel>
         <EmptyState
@@ -819,6 +1161,8 @@ function KitPage() {
       ) : (
         <>
           <SummaryShowcase />
+
+          <FilterToolbarShowcase />
 
           <Panel>
             <PanelHeader
