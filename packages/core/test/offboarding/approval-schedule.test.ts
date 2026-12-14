@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import type { ConnectorSchemaMap } from "@dopusk/connector-kit";
 import { FAKE_CONNECTOR_SCHEMA } from "@dopusk/connector-kit/testing";
-import { offboardOwnershipTransferSchema } from "@dopusk/contract";
+import { type OffboardOwnershipTransfer, offboardOwnershipTransferSchema } from "@dopusk/contract";
 import {
   createApiBoss,
   type DopuskDatabase,
@@ -17,10 +17,12 @@ import {
   approveOffboarding as approvePlan,
   cancelOffboarding,
   createOutbox,
+  executeMcpOffboarding,
   executeScheduledOffboarding,
   getPersonCard,
   type OffboardPlanOptions,
   type OutboxService,
+  previewOffboarding,
   rejectOffboarding,
   requestOffboarding,
   rescheduleOffboarding,
@@ -1371,6 +1373,165 @@ describe("offboarding approval and scheduled effective date", () => {
           .where("id", "=", siScheduled)
           .executeTakeFirstOrThrow(),
       ).toEqual({ owner_id: finalSuccessor, status: "active" });
+    });
+  });
+
+  describe("offboarding through an admin's agent", () => {
+    async function agentOf(
+      personId: string,
+      login: string,
+    ): Promise<Extract<Actor, { kind: "agent" }>> {
+      const id = crypto.randomUUID();
+      await db
+        .insertInto("agent_token")
+        .values({
+          id,
+          person_id: personId,
+          auth_user_id: `u-${login}`,
+          token_hash: id.replaceAll("-", "").repeat(2),
+          scopes: ["mcp:offboard"],
+          created_at: clock.now(),
+          expires_at: new Date(clock.now().getTime() + DAY),
+        })
+        .execute();
+      return { kind: "agent", agentId: id, login, personId: Number(personId), role: "admin" };
+    }
+
+    const runThroughAgent = async (
+      agent: Actor,
+      personId: string,
+      idempotencyKey: string,
+      input: { ownershipTransfer?: OffboardOwnershipTransfer } = {},
+    ) => {
+      const preview = await previewOffboarding(
+        db,
+        agent,
+        { personId: Number(personId), ...input },
+        { clock, systems: [] },
+      );
+      const body = {
+        personId: Number(personId),
+        ...input,
+        justification: "Leaves the team",
+        planDigest: preview.planDigest,
+        idempotencyKey,
+      };
+      const execute = () => executeMcpOffboarding(db, agent, body, { ...options, systems: [] });
+      return { preview, execute };
+    };
+
+    it("leaves the offboarding to a second admin when approval is required", async () => {
+      await setApproval(true);
+      const agent = await agentOf(adminOneId, "plan.admin1");
+      const leaver = await newLeaver();
+      const { preview, execute } = await runThroughAgent(agent, leaver, "agent-plan-0001", {
+        ownershipTransfer: {},
+      });
+      expect(preview).toMatchObject({
+        requiresApproval: true,
+        outcome: "pending_approval",
+        blockers: [],
+      });
+
+      const pending = await execute();
+      const [plan] = await planOf(leaver);
+      expect(pending).toEqual({
+        personId: Number(leaver),
+        status: "pending_approval",
+        planDigest: preview.planDigest,
+        planId: Number(plan?.id),
+      });
+      expect(plan).toMatchObject({
+        status: "pending_approval",
+        initiated_by: adminOneId,
+        effective_at: null,
+        ownership_transfer: null,
+      });
+      expect(await statusOf(leaver)).toBe("active");
+      expect(await offboardingRequests(leaver)).toEqual([]);
+      const requested = await db
+        .selectFrom("audit_event")
+        .select(["actor_kind", "actor_id", "details"])
+        .where("object_id", "=", leaver)
+        .where("action", "=", AUDIT_ACTION.PERSON_OFFBOARDING_REQUESTED)
+        .execute();
+      expect(requested).toEqual([
+        {
+          actor_kind: "agent",
+          actor_id: adminOneId,
+          details: expect.objectContaining({
+            credentialId: agent.agentId,
+            planDigest: preview.planDigest,
+            idempotencyKey: "agent-plan-0001",
+            comment: "Leaves the team",
+            requiresApproval: true,
+          }),
+        },
+      ]);
+
+      expect(await execute()).toEqual(pending);
+      expect(await planOf(leaver)).toHaveLength(1);
+      await expect(approveOffboarding(db, adminOne, Number(leaver), options)).rejects.toMatchObject(
+        { code: "forbidden", details: { reason: "own_request" } },
+      );
+      expect((await approveOffboarding(db, adminTwo, Number(leaver), options)).status).toBe(
+        "completed",
+      );
+      expect(await statusOf(leaver)).toBe("disabled");
+      await setApproval(false);
+    });
+
+    it("refuses an effective date, so no plan of an agent runs later without its checks", async () => {
+      await setApproval(false);
+      const agent = await agentOf(adminOneId, "plan.admin1");
+      const leaver = await newLeaver();
+      const dated = { personId: Number(leaver), effectiveAt: at(DAY) };
+      await expect(
+        previewOffboarding(db, agent, dated, { clock, systems: [] }),
+      ).rejects.toMatchObject({ code: "validation" });
+
+      const { preview } = await runThroughAgent(agent, leaver, "agent-plan-0002");
+      const body = {
+        ...dated,
+        justification: "Leaves the team",
+        planDigest: preview.planDigest,
+        idempotencyKey: "agent-plan-0002",
+      };
+      await expect(
+        executeMcpOffboarding(db, agent, body, { ...options, systems: [] }),
+      ).rejects.toMatchObject({ code: "validation" });
+      expect(await planOf(leaver)).toEqual([]);
+      expect(await offboardingRequests(leaver)).toEqual([]);
+      expect(await statusOf(leaver)).toBe("active");
+    });
+
+    it("counts a reschedule recorded for an admin's agent as that admin's own", async () => {
+      await setApproval(true);
+      const leaver = await newLeaver();
+      const plan = await request(adminTwo, leaver, { effectiveAt: at(DAY) });
+      if ("kind" in plan) throw new Error("expected a plan");
+      await db
+        .insertInto("audit_event")
+        .values({
+          actor_kind: "agent",
+          actor_id: adminOneId,
+          actor_login: "plan.admin1",
+          action: AUDIT_ACTION.PERSON_OFFBOARDING_SCHEDULED,
+          object_type: "person",
+          object_id: leaver,
+          details: JSON.stringify({
+            planId: plan.id,
+            previousEffectiveAt: at(2 * DAY),
+            effectiveAt: at(DAY),
+          }),
+        })
+        .execute();
+
+      await expect(approveOffboarding(db, adminOne, Number(leaver), options)).rejects.toMatchObject(
+        { code: "forbidden", details: { reason: "own_request" } },
+      );
+      expect(await statusOf(leaver)).toBe("active");
+      await setApproval(false);
     });
   });
 });

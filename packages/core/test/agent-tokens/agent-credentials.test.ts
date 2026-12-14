@@ -186,6 +186,27 @@ describe("agent credential administration", () => {
     expect(issued.credential.scopes).toEqual(["mcp:read", "mcp:drift"]);
   });
 
+  it("issues the offboarding scope only to an administrator", async () => {
+    await expect(
+      issueAgentCredential(
+        tdb.appDb,
+        person,
+        { scopes: ["mcp:read", "mcp:offboard"], ttlDays: 30 },
+        options,
+      ),
+    ).rejects.toMatchObject({ code: "forbidden", details: { reason: "scope_beyond_role" } });
+    expect(inserted).toBe(0);
+
+    const all = ["mcp:read", "mcp:request", "mcp:approve", "mcp:drift", "mcp:offboard"] as const;
+    const issued = await issueAgentCredential(
+      tdb.appDb,
+      admin,
+      { scopes: [...all], ttlDays: 30 },
+      options,
+    );
+    expect(issued.credential.scopes).toEqual([...all]);
+  });
+
   it.each([
     ["no scope", { scopes: [], ttlDays: 30 }],
     ["unknown scope", { scopes: ["mcp:write"], ttlDays: 30 }],

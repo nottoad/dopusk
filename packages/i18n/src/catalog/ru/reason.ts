@@ -350,6 +350,11 @@ export const reason = {
     "Нет отключения сотрудника, которое ждёт согласования или назначенной даты",
   "reason.auth.offboarding_not_pending": "Отключение уже согласовано",
   "reason.auth.offboarding_not_scheduled": "Отключение ещё не\u00a0согласовано",
+  "reason.auth.admin_target": "Администратора отключают только в\u00a0панели",
+  "reason.auth.service_identity_target":
+    "Служебную идентичность выводят из\u00a0работы, а\u00a0не\u00a0отключают",
+  "reason.auth.idempotency_conflict":
+    "Этот ключ повтора уже использован с\u00a0другими данными: возьмите новый ключ",
   "reason.auth.account_exists": "У\u00a0сотрудника уже есть учётная запись",
   "reason.auth.no_approved_item": "Ни\u00a0одна позиция ещё не\u00a0согласована",
   "reason.auth.account_not_failed": "Повторить создание учётной записи можно только после неудачи",

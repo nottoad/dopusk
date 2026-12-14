@@ -94,6 +94,9 @@ const PERSON_DIRECTORY_COLUMNS = [
 ] as const;
 
 function callerOf(actor: Actor | null): Caller {
+  if (isDelegatedAgent(actor)) {
+    return toCaller(actor);
+  }
   const authed = requireAuth(actor);
   return {
     personId: authed.kind === "user" ? authed.personId : null,
@@ -964,7 +967,7 @@ export async function getPersonCard(
   id: number,
   options: PersonCardOptions = {},
 ): Promise<PersonCard> {
-  const caller = isDelegatedAgent(actor) ? toCaller(actor) : callerOf(actor);
+  const caller = callerOf(actor);
   const person = await db
     .selectFrom("person")
     .selectAll()

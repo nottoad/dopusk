@@ -8,6 +8,7 @@ export {
   supportsTargetedDirectRoleRemoval,
   type TargetedDirectRoleRemovalConnector,
 } from "./direct-roles";
+export { executeMcpOffboarding } from "./execute";
 export {
   buildMembershipRevokeRef,
   extractOffboardingMembershipResult,
@@ -35,6 +36,13 @@ export {
   runOffboardingSweep,
   type ScheduledOffboardingOutcome,
 } from "./plan";
+export {
+  normalizeOffboardPlanInput,
+  type OffboardPlanContext,
+  type OffboardPlanInput,
+  type OffboardPreviewOptions,
+  previewOffboarding,
+} from "./preview";
 export {
   DISABLE_ACCOUNT_PRIORITY,
   loadOffboardingProgress,

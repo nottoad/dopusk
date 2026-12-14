@@ -382,7 +382,7 @@ CREATE TABLE public.agent_token (
     label text,
     CONSTRAINT agent_token_check CHECK ((isfinite(created_at) AND isfinite(expires_at) AND (expires_at > created_at) AND (expires_at <= (created_at + '2160:00:00'::interval)))),
     CONSTRAINT agent_token_label_check CHECK (((label IS NULL) OR ((char_length(btrim(label)) >= 1) AND (char_length(btrim(label)) <= 64)))),
-    CONSTRAINT agent_token_scopes_check CHECK (((array_ndims(scopes) = 1) AND ((cardinality(scopes) >= 1) AND (cardinality(scopes) <= 4)) AND (scopes <@ ARRAY['mcp:read'::text, 'mcp:request'::text, 'mcp:approve'::text, 'mcp:drift'::text]))),
+    CONSTRAINT agent_token_scopes_check CHECK (((array_ndims(scopes) = 1) AND ((cardinality(scopes) >= 1) AND (cardinality(scopes) <= 5)) AND (scopes <@ ARRAY['mcp:read'::text, 'mcp:request'::text, 'mcp:approve'::text, 'mcp:drift'::text, 'mcp:offboard'::text]))),
     CONSTRAINT agent_token_token_hash_check CHECK ((token_hash ~ '^[0-9a-f]{64}$'::text))
 );
 
@@ -829,6 +829,26 @@ CREATE TABLE public.kysely_migration (
 CREATE TABLE public.kysely_migration_lock (
     id character varying(255) NOT NULL,
     is_locked integer DEFAULT 0 NOT NULL
+);
+
+
+--
+-- Name: mcp_idempotency; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.mcp_idempotency (
+    credential_id uuid NOT NULL,
+    tool_name text NOT NULL,
+    idempotency_key text NOT NULL,
+    request_hash text NOT NULL,
+    response_json jsonb NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT mcp_idempotency_check CHECK ((isfinite(created_at) AND isfinite(expires_at) AND (expires_at > created_at))),
+    CONSTRAINT mcp_idempotency_idempotency_key_check CHECK ((idempotency_key ~ '^[A-Za-z0-9._:-]{8,128}$'::text)),
+    CONSTRAINT mcp_idempotency_request_hash_check CHECK ((request_hash ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT mcp_idempotency_response_json_check CHECK ((jsonb_typeof(response_json) = 'object'::text)),
+    CONSTRAINT mcp_idempotency_tool_name_check CHECK ((tool_name ~ '^[a-z_]{1,64}$'::text))
 );
 
 
@@ -1732,6 +1752,14 @@ ALTER TABLE ONLY public.kysely_migration
 
 
 --
+-- Name: mcp_idempotency mcp_idempotency_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.mcp_idempotency
+    ADD CONSTRAINT mcp_idempotency_pkey PRIMARY KEY (credential_id, tool_name, idempotency_key);
+
+
+--
 -- Name: notification notification_dedupe_key_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2151,6 +2179,13 @@ CREATE UNIQUE INDEX governance_request_pending_system_uq ON public.governance_re
 --
 
 CREATE INDEX governance_request_status_id_idx ON public.governance_request USING btree (status, id DESC);
+
+
+--
+-- Name: mcp_idempotency_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX mcp_idempotency_expires_idx ON public.mcp_idempotency USING btree (expires_at);
 
 
 --
@@ -2701,6 +2736,14 @@ ALTER TABLE ONLY public.governance_request
 
 ALTER TABLE ONLY public.governance_request
     ADD CONSTRAINT governance_request_system_id_fkey FOREIGN KEY (system_id) REFERENCES public.target_system(id);
+
+
+--
+-- Name: mcp_idempotency mcp_idempotency_credential_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.mcp_idempotency
+    ADD CONSTRAINT mcp_idempotency_credential_id_fkey FOREIGN KEY (credential_id) REFERENCES public.agent_token(id) ON DELETE CASCADE;
 
 
 --
@@ -3329,6 +3372,13 @@ GRANT USAGE ON SEQUENCE public.governance_request_id_seq TO dopusk_app;
 --
 
 GRANT SELECT ON TABLE public.kysely_migration TO dopusk_app;
+
+
+--
+-- Name: TABLE mcp_idempotency; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.mcp_idempotency TO dopusk_app;
 
 
 --

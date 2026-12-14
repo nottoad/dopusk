@@ -89,6 +89,7 @@ export const serviceIdentities = {
   "serviceIdentities.agents.scope.request": "提交权限申请（mcp:request）",
   "serviceIdentities.agents.scope.approve": "审批常规申请（mcp:approve）",
   "serviceIdentities.agents.scope.drift": "查看与处理偏差（mcp:drift）",
+  "serviceIdentities.agents.scope.offboard": "预览并办理人员离职回收（mcp:offboard）",
   "serviceIdentities.agents.issue.title": "签发智能体密钥",
   "serviceIdentities.agents.issue.description": "密钥仅在创建后显示一次，请妥善保管。",
   "serviceIdentities.agents.issue.labelField": "标签（可选）",

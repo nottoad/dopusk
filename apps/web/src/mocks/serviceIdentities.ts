@@ -1,5 +1,6 @@
 import { sealServiceCredential } from "@dopusk/connector-kit";
 import {
+  ADMIN_AGENT_SCOPES,
   AGENT_SCOPES,
   type AgentCredential,
   type CreateAgentCredentialBody,
@@ -331,7 +332,10 @@ export function createServiceIdentitiesMockHandlers() {
           { status: 422 },
         );
       }
-      if (scopes.includes("mcp:drift") && actor.role !== "admin") {
+      if (
+        actor.role !== "admin" &&
+        scopes.some((scope) => ADMIN_AGENT_SCOPES.some((admin) => admin === scope))
+      ) {
         return HttpResponse.json(
           createErrorEnvelope("forbidden", {
             message: "Scope exceeds role",
