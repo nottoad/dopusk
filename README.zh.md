@@ -62,15 +62,16 @@ dopusk 不在工具的登录认证路径中：即使 dopusk 暂时不可用，�
 连接器具备幂等性并隔离运行在 `worker` 内，可通过连接器开发套件（connector kit）接入新的目标系统，而无需修改申请、审批或审计逻辑。登录支持可配置的身份提供方列表：Keycloak、Google Workspace 或其他 OIDC 服务，以及通过 OAuth 登录的 GitHub（[ADR-0013](docs/adr/0013-oidc-provider-list.md)、[ADR-0014](docs/adr/0014-oidc-email-trust-and-linking.md)、[安装指南](docs/zh/INSTALL.md)）。用户可在个人资料中关联更多登录方式；最后一种登录方式不能被取消关联。
 
 - **Keycloak** — 群组、Realm 与 Client 角色映射、成员关系、账号管理、群组设置漂移检测与 OIDC 登录。
-- **GitLab** — 限定范围的群组与项目成员管理，支持按授权设置权限级别与有效期、群组树导入及可选账号配置。
 - **GitHub** — 通过 GitHub App 管理限定范围的团队成员与可选的组织直属成员，支持团队权限级别与目录导入；面向团队以 GitHub 为中心的场景，另支持 OAuth 登录。
-- **Google Workspace** — 支持 Google OIDC 登录以及通过 Directory API 管理限定范围的 Google Groups 直接成员。
-- **PostgreSQL** — 管理已配置分组角色的 SQL 成员关系，支持无密码个人账号或 JIT 账号；JIT 账号在最后一个受管授权被回收后自动禁用登录并终止会话。配合 Keycloak SAML 联邦，dopusk 还可管理人员的 Yandex Cloud 账号，用于临时访问 Managed PostgreSQL。
+- **GitLab** — 限定范围的群组与项目成员管理，支持按授权设置权限级别与有效期、群组树导入及可选账号配置。
 - **Kubernetes** — 按配置的 `ClusterRole` 权限阶梯为 OIDC 用户管理限定命名空间内的 `RoleBinding` 授权，并受 RBAC 与 `ValidatingAdmissionPolicy` 边界保护。
 - **Tailscale** — 通过 OAuth 管理已有 tailnet 策略组中的受限成员，支持 ETag 并发校验与已关联用户导入。
 - **Headscale** — 通过 API 密钥管理自托管 Headscale 策略组中的受限成员，支持版本检查与已关联用户导入。
+- **PostgreSQL** — 管理已配置分组角色的 SQL 成员关系，支持无密码个人账号或 JIT 账号；JIT 账号在最后一个受管授权被回收后自动禁用登录并终止会话。配合 Keycloak SAML 联邦，dopusk 还可管理人员的 Yandex Cloud 账号，用于临时访问 Managed PostgreSQL。
 - **SSH 证书** — 由仅运行在 `worker` 中的 Ed25519 CA 为有效主机组授权签发短期 OpenSSH 用户证书。
 - **WireGuard / AmneziaWG** — 通过独立网关代理管理对等节点（peer）；支持通过邮件发送 `.conf` 配置文件与二维码，或由持有人在浏览器中一次性领取下载 `.conf` 或查看二维码。
+- **Google Workspace** — 支持 Google OIDC 登录以及通过 Directory API 管理限定范围的 Google Groups 直接成员。
+- **Sentry** — 通过内部集成管理组织角色与团队成员关系，支持邀请成员并在离职回收时移除；适用于自托管 Sentry 24.10 及以上版本或 sentry.io。
 - **连接器开发套件** — 可扩展的统一接口（`packages/connector-kit`），用于接入更多目标系统。
 
 ## 架构
@@ -196,4 +197,4 @@ DCO 签署要求（`git commit -s`，无需签署 CLA）。如需搭建开发环
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: 04a4bb78f9ff33bebab32399768c637c819831f126c6c86b07ec084bbb504d07)
+[//]: # (dopusk-en-source: 6bb4457848b43699810ac7d671379695b6e80f2020c679ce276b8e14d6b6ccfb)

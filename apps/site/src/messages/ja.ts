@@ -186,7 +186,7 @@ export const ja = {
   },
   connectors: {
     eyebrow: "コネクタ",
-    title: "10のコネクタとコネクタキットを同梱",
+    title: "11のコネクタとコネクタキットを同梱",
     lead: "アイデンティティ、Git、データベース、クラスタ、SSH、VPNを網羅する冪等なコネクタ。コネクタキットが、新しい連携をコアのライフサイクルから隔離します。",
     items: [
       {
@@ -197,13 +197,6 @@ export const ja = {
         link: { label: "ガイド", docs: "INSTALL#2-keycloak-realm" },
       },
       {
-        kind: "gitlab",
-        title: "GitLab",
-        badge: "対応済み",
-        text: "付与ごとのアクセスレベルと有効期限付きの、スコープを限定したグループおよびプロジェクトのメンバーシップ。グループツリーのインポートと、オプションのアカウントプロビジョニングに対応。",
-        link: { label: "ガイド", docs: "INSTALL#3-gitlab-token" },
-      },
-      {
         id: "github",
         icon: "gitCompare",
         title: "GitHub",
@@ -212,20 +205,11 @@ export const ja = {
         link: { label: "ガイド", docs: "INSTALL#github" },
       },
       {
-        id: "google-workspace",
-        icon: "users",
-        title: "Google Workspace",
+        kind: "gitlab",
+        title: "GitLab",
         badge: "対応済み",
-        text: "GoogleのOIDCサインインと、Directory API経由のスコープを限定したGoogle Groupsへの直接メンバーシップ。",
-        link: { label: "ガイド", docs: "INSTALL#google-workspace" },
-      },
-      {
-        id: "postgres",
-        icon: "database",
-        title: "PostgreSQL",
-        badge: "対応済み",
-        text: "設定済みグループロールのSQLメンバーシップ。パスワードレスの個人アカウントまたはJITアカウントに対応。JITアカウントは、管理対象の最後の付与が取り上げられたあとにサインインを無効化し、セッションを終了します。",
-        link: { label: "ガイド", docs: "INSTALL#connecting-a-postgresql-target" },
+        text: "付与ごとのアクセスレベルと有効期限付きの、スコープを限定したグループおよびプロジェクトのメンバーシップ。グループツリーのインポートと、オプションのアカウントプロビジョニングに対応。",
+        link: { label: "ガイド", docs: "INSTALL#3-gitlab-token" },
       },
       {
         id: "kubernetes",
@@ -252,6 +236,14 @@ export const ja = {
         link: { label: "ガイド", docs: "INSTALL#connecting-tailscale-and-headscale" },
       },
       {
+        id: "postgres",
+        icon: "database",
+        title: "PostgreSQL",
+        badge: "対応済み",
+        text: "設定済みグループロールのSQLメンバーシップ。パスワードレスの個人アカウントまたはJITアカウントに対応。JITアカウントは、管理対象の最後の付与が取り上げられたあとにサインインを無効化し、セッションを終了します。",
+        link: { label: "ガイド", docs: "INSTALL#connecting-a-postgresql-target" },
+      },
+      {
         id: "ssh-ca",
         icon: "key",
         title: "SSH証明書",
@@ -266,6 +258,22 @@ export const ja = {
         badge: "対応済み",
         text: "スタンドアロンのゲートウェイエージェントによるピア管理。`.conf`ファイルとQRコードをメールで送るか、保持者がブラウザで一度だけ受け取って、`.conf`をダウンロードしたりQRコードを表示したりできます。",
         link: { label: "ガイド", docs: "INSTALL#connecting-a-vpn-gateway-compose" },
+      },
+      {
+        id: "google-workspace",
+        icon: "users",
+        title: "Google Workspace",
+        badge: "対応済み",
+        text: "GoogleのOIDCサインインと、Directory API経由のスコープを限定したGoogle Groupsへの直接メンバーシップ。",
+        link: { label: "ガイド", docs: "INSTALL#google-workspace" },
+      },
+      {
+        id: "sentry",
+        icon: "inbox",
+        title: "Sentry",
+        badge: "対応済み",
+        text: "内部インテグレーション経由で組織ロールとチームメンバーシップを管理。メンバーの招待と、オフボーディング時の削除に対応。セルフホストのSentry 24.10以降、またはsentry.io。",
+        link: { label: "ガイド", docs: "INSTALL#connecting-sentry" },
       },
       {
         kind: "kit",

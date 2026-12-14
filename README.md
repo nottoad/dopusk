@@ -62,15 +62,16 @@ dopusk is never in the sign-in path of your tools: if it is down, granted access
 Connectors are idempotent and isolated inside `worker`, so new target systems can be added through the connector kit without changing request, approval or audit logic. Sign-in works with a configurable list of providers: Keycloak, Google Workspace or another OIDC issuer, and GitHub through OAuth ([ADR-0013](docs/adr/0013-oidc-provider-list.md), [ADR-0014](docs/adr/0014-oidc-email-trust-and-linking.md), [Installation](docs/INSTALL.md)). A person links a further sign-in method from the profile; the last one is never unlinked.
 
 - **Keycloak** — groups, realm and client role mappings, membership, accounts, group-setting drift and OIDC sign-in.
-- **GitLab** — scoped group and project memberships with per-grant access levels and expiry, group-tree import and optional account provisioning.
 - **GitHub** — scoped team and optional direct organization memberships via a GitHub App, with team levels and catalog import; OAuth sign-in for teams that live in GitHub.
-- **Google Workspace** — Google OIDC sign-in and direct membership in scoped Google Groups via the Directory API.
-- **PostgreSQL** — SQL membership in configured group roles with passwordless personal or JIT accounts; JIT disables sign-in and ends sessions after the last managed grant is revoked. With a Keycloak SAML federation, dopusk also manages people's Yandex Cloud accounts for temporary Managed PostgreSQL access.
+- **GitLab** — scoped group and project memberships with per-grant access levels and expiry, group-tree import and optional account provisioning.
 - **Kubernetes** — scoped namespace `RoleBinding` grants along a configured `ClusterRole` ladder for OIDC users, fenced by RBAC and a `ValidatingAdmissionPolicy`.
 - **Tailscale** — scoped membership in existing tailnet policy groups via OAuth, with ETag-safe updates and linked-user import.
 - **Headscale** — scoped membership in self-hosted Headscale policy groups via API key, with version checks and linked-user import.
+- **PostgreSQL** — SQL membership in configured group roles with passwordless personal or JIT accounts; JIT disables sign-in and ends sessions after the last managed grant is revoked. With a Keycloak SAML federation, dopusk also manages people's Yandex Cloud accounts for temporary Managed PostgreSQL access.
 - **SSH certificates** — short-lived OpenSSH user certificates signed by a worker-only Ed25519 CA for active host-group grants.
 - **WireGuard / AmneziaWG** — peer management through a standalone gateway agent; sends a `.conf` file and QR code by email, or lets holders claim once in the browser to download `.conf` or display the QR code.
+- **Google Workspace** — Google OIDC sign-in and direct membership in scoped Google Groups via the Directory API.
+- **Sentry** — organization role and team membership through an internal integration, with invitations and removal at offboarding; self-hosted Sentry 24.10 or newer, or sentry.io.
 - **Connector kit** — extensible interface (`packages/connector-kit`) for adding more systems.
 
 ## Architecture
