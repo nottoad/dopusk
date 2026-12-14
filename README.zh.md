@@ -79,16 +79,16 @@ dopusk 不在工具的登录认证路径中：即使 dopusk 暂时不可用，�
 
 dopusk 面向中小型工程团队：在自有工具中统一处理权限申请、限时授权、权限复核与离职回收，并以单个镜像加 PostgreSQL 的方式自托管。其他产品的信息均来自其官方页面（截至 2026 年 12 月），欢迎指正。
 
-| 类别 | 产品或方式 | 许可证 | 自托管 | 带审批的申请 | 限时访问并自动回收 | 权限复核 | 离职回收 |
-|---|---|---|---|---|---|---|---|
-| 权限生命周期 | **dopusk** | Apache-2.0 | 是：单个镜像加 PostgreSQL | 是 | 是 | 是 | 是 |
-| 开源 IGA | midPoint | 自 4.10 起为 EUPL-1.2 | 是 | 是 | 是，通过分配的有效期 | 是 | 是 |
-| 基础设施访问 | Teleport Community Edition | 代码为 AGPL-3.0；免费二进制仅限员工少于 100 人且年收入低于 1000 万美元的公司 | 是 | 仅可通过 CLI 申请角色，由集群管理员审核 | 未说明 | 否 | 无 SCIM 撤销 |
-| 基础设施访问 | Teleport Enterprise | 商业许可 | 是，或 Teleport Cloud | 是 | 是 | 是 | 是 |
-| SaaS 权限管理 | Opal | 未说明 | 是，需 Opal 提供的许可证；或使用 Opal 云 | 是 | 是 | 是 | 是 |
-| SaaS 权限管理 | C1（ConductorOne） | 平台未说明；连接器 SDK 为 Apache-2.0 | 连接器可自托管；平台本身是否支持自托管未说明（文档中为多租户 SaaS） | 是 | 是 | 是 | 是 |
-| 手工 | 工单或聊天 | — | — | 是，以消息形式 | 否：回收依赖有人记得 | 手工 | 按检查清单 |
-| 代码化 | Terraform 或 Git 加 Pull Request 审阅 | — | 是 | Pull Request 审阅 | 需要单独的定时变更 | 通过 Git 历史 | 每个系统各改一次 |
+| 产品 | 许可证 | 自托管 | 带审批的申请 | 限时、自动回收 | 权限复核 | 离职回收 |
+|---|---|---|---|---|---|---|
+| **dopusk**<br><sub>权限生命周期</sub> | Apache-2.0 | ✅ 单个镜像 + PostgreSQL | ✅ | ✅ | ✅ | ✅ |
+| midPoint<br><sub>开源 IGA</sub> | EUPL-1.2 | ✅ | ✅ | ✅ 通过有效期 | ✅ | ✅ |
+| Teleport Community<br><sub>基础设施访问</sub> | AGPL-3.0 ⚠️ 免费二进制限小公司 | ✅ | ⚠️ CLI，管理员审核 | ➖ 未说明 | ❌ | ❌ 无 SCIM |
+| Teleport Enterprise<br><sub>基础设施访问</sub> | 商业许可 | ✅ 或云端 | ✅ | ✅ | ✅ | ✅ |
+| Opal<br><sub>SaaS 权限管理</sub> | ➖ 未说明 | ✅ 凭许可或云端 | ✅ | ✅ | ✅ | ✅ |
+| C1 (ConductorOne)<br><sub>SaaS 权限管理</sub> | ➖ 未说明，SDK Apache-2.0 | ⚠️ 仅连接器 | ✅ | ✅ | ✅ | ✅ |
+| 工单或聊天<br><sub>手工</sub> | — | — | ⚠️ 消息形式 | ❌ 靠人记住 | ⚠️ 手工 | ⚠️ 按检查清单 |
+| Terraform 或 Git + PR 审阅<br><sub>代码化</sub> | — | ✅ | ⚠️ PR 审阅 | ⚠️ 单独定时变更 | ⚠️ Git 历史 | ⚠️ 每个系统各改一次 |
 
 ## 架构
 
@@ -112,6 +112,8 @@ dopusk 面向中小型工程团队：在自有工具中统一处理权限申请�
 - 状态变更、审计记录与后台任务在同一个事务中写入（基于 pg-boss 的事务型发件箱）。
 
 详细信息：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+
+在管理员于初始设置向导中选择发送之前，匿名使用统计保持关闭（见 [TELEMETRY.md](docs/TELEMETRY.md)，英文）。
 
 ## 技术栈
 
@@ -220,4 +222,4 @@ DCO 签署要求（`git commit -s`，无需签署 CLA）。如需搭建开发环
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: d8609f403e2889451b7775d9bb96d7f9c1447371c0b6c5c7824e580c0604cee5)
+[//]: # (dopusk-en-source: 2cbe07e8d5b7d09e42161efecb08f17d57bd6f70e43748b06d00bbe7af57b9b7)
