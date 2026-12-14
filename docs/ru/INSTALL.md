@@ -1352,10 +1352,12 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin list
 kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin set-role <email> admin
 kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin set-role <email> user
 kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
+kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-login> [--ttl <minutes>] [--origin <url>]
 ```
 
 - `set-role` выдаёт или снимает роль администратора, когда сделать это в панели некому: первый администратор, когда вход невозможен, или когда администраторов не осталось.
 - `reactivate` возвращает сотрудника, отключённого по ошибке: он снова активен, вход разблокирован, а задача включает каждую учётную запись, которую отключил dopusk, в Keycloak и GitLab. В системах, где коннектор не умеет включать учётные записи, снимается только отметка об отключении. Доступы не восстанавливаются: запросите доступ заново.
+- `login-link` выпускает короткоживущую одноразовую ссылку для входа действующего незаблокированного пользователя с ролью `admin`, когда OIDC-провайдер недоступен: выполните команду, откройте напечатанный URL `/login#login-link=...` и нажмите **«Войти»**. Подробнее о `--ttl`, `--origin` и записях аудита см. в разделе [Первый администратор и аварийный CLI](./ADMIN.md#первый-администратор-и-аварийный-cli).
 
 ## Справочник настроек
 
@@ -1510,4 +1512,4 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
 - **Резервные копии**: обязательны ежедневные копии базы и проверенное восстановление; см. [runbooks](../runbooks/index.md#requirements).
 - **Восстановление из копии**: следуйте [database-restore.md](../runbooks/database-restore.md).
 
-[//]: # (dopusk-en-source: 540f3de7fa2b7f5438ff5efe05ac148992ba795301eef6f69293b3f5a41056e0)
+[//]: # (dopusk-en-source: dd98b0d99fee744960cf3524c4dfcfeea6d8989da0dea2f058e9f469f18ef89d)
