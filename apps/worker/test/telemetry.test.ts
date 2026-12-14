@@ -77,9 +77,54 @@ describe("worker usage reports", () => {
     throw new Error("Usage report job did not finish");
   }
 
+  it("keeps no installation ID and sends nothing until an administrator answers", async () => {
+    const config = makeConfig();
+    const clock = new ManualClock("2026-10-10T08:00:00Z");
+    let calls = 0;
+    const worker = createWorker({
+      config,
+      db: tdb.appDb,
+      clock,
+      port: 0,
+      hostname: "127.0.0.1",
+      pollingIntervalSeconds: 0.5,
+      telemetryFetch: async () => {
+        calls++;
+        return new Response(null, { status: 204 });
+      },
+    });
+    await worker.start();
+    try {
+      expect((await getAdminSettings(tdb.appDb, admin, config, clock)).telemetry).toMatchObject({
+        status: "off",
+        reason: "unanswered",
+        previewUsesSampleId: true,
+      });
+      clock.advanceBy(2 * DAY_MS);
+      await runJob(worker);
+      expect(calls).toBe(0);
+      expect(
+        await tdb.appDb
+          .selectFrom("setting")
+          .select("key")
+          .where("key", "=", "telemetry_state")
+          .executeTakeFirst(),
+      ).toBeUndefined();
+    } finally {
+      await worker.stop();
+    }
+  }, 30_000);
+
   it("waits a day, reports only ranges and sends nothing after the administrator turns it off", async () => {
     const config = makeConfig();
     const clock = new ManualClock("2026-10-12T17:27:00Z");
+    const { revision } = await getSettingsState(tdb.appDb);
+    await updateAdminSettings(
+      tdb.appDb,
+      admin,
+      { revision, settings: { telemetry: { enabled: true } } },
+      { clock },
+    );
     const calls: { url: string; init: RequestInit }[] = [];
     let receiverUnavailable = false;
     const worker = createWorker({

@@ -67,7 +67,7 @@ import {
   type SettingsValidationErrors,
   validateSettingsForm,
 } from "./settingsModel";
-import { UsageStatisticsPanel } from "./UsageStatisticsPanel";
+import { telemetryChoiceKey, UsageStatisticsPanel } from "./UsageStatisticsPanel";
 
 interface ConflictBannerState {
   person?: string;
@@ -445,10 +445,8 @@ export function SettingsView() {
     if (modifiedFields.has("telemetryEnabled")) {
       entries.push({
         field: "telemetryEnabled",
-        was: t(
-          serverSettings.telemetry.enabled ? "settings.telemetry.on" : "settings.telemetry.off",
-        ),
-        willBe: t(values.telemetryEnabled ? "settings.telemetry.on" : "settings.telemetry.off"),
+        was: t(telemetryChoiceKey(serverSettings.telemetry.enabled)),
+        willBe: t(telemetryChoiceKey(values.telemetryEnabled)),
       });
     }
     if (modifiedFields.has("recertificationEnabled")) {
@@ -592,6 +590,12 @@ export function SettingsView() {
     preserveEditsOnReloadRef.current = true;
     const result = await settingsQuery.refetch();
     if (result.isSuccess && result.data) {
+      if (
+        form.state.values.telemetryEnabled === null &&
+        result.data.settings.telemetry.enabled !== null
+      ) {
+        form.setFieldValue("telemetryEnabled", result.data.settings.telemetry.enabled);
+      }
       setPreviousServerSettings(prevSnapshot);
       setConflictState(null);
       setShowServerComparison(true);

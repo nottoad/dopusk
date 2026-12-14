@@ -33,7 +33,7 @@ try {
   // Storage is optional.
 }
 
-async function bootstrap() {
+export async function bootstrap(): Promise<void> {
   const rootEl = document.getElementById("root");
   if (import.meta.env.MODE === "demo") {
     const { startDemo } = await import("./features/demo/startDemo");
@@ -69,5 +69,3 @@ async function bootstrap() {
     );
   }
 }
-
-void bootstrap();
