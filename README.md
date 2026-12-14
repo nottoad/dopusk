@@ -51,6 +51,7 @@ dopusk is never in the sign-in path of your tools: if it is down, granted access
 - **Approvals & auto-approval** — one or two steps with separation of duties and email or messenger notifications; optionally auto-approve step one when an owner requests their standard item for someone else.
 - **Expiry & revocation** — extension reminders, early give-up and grant level changes; expiry queues external revocation in effective `enforce` and closes the grant locally in `observe` or `off`, while onboarding and offboarding run in one flow.
 - **Drift reconciliation** — dopusk is the source of truth; scheduled checks detect extra and missing access, plus Keycloak group settings, recording drift in `observe` or fixing it in `enforce`.
+- **Access reviews** — owners confirm or revoke access in campaigns over everything, one system or one catalog item; a periodic campaign over everything can be turned on in settings.
 - **Catalog & member import** — import existing groups, teams and roles from snapshots as catalog drafts, and record current members as active grants without disrupting live access, then roll out from `observe` to `enforce`.
 - **Hash-chained audit log** — each request, decision, grant or revocation writes its audit record in the same transaction as the state change; database roles and a trigger enforce append-only storage, and `dopusk audit verify` checks hash-chain integrity.
 - **Service identities & agent keys** — create owned non-human identities for pipelines and bots with normal approval, expiry, retirement and audit, and issue one-time scoped MCP keys for agents from your profile.
@@ -73,6 +74,21 @@ Connectors are idempotent and isolated inside `worker`, so new target systems ca
 - **Google Workspace** — Google OIDC sign-in and direct membership in scoped Google Groups via the Directory API.
 - **Sentry** — organization role and team membership through an internal integration, with invitations and removal at offboarding; self-hosted Sentry 24.10 or newer, or sentry.io.
 - **Connector kit** — extensible interface (`packages/connector-kit`) for adding more systems.
+
+## How dopusk compares
+
+dopusk is for small and mid-size engineering teams that want requests, time-bound grants, access reviews and offboarding across their own tools, self-hosted as one image with PostgreSQL. Facts about other products come from their official pages as of December 2026; corrections are welcome.
+
+| Category | Product or approach | License | Self-hosted | Requests with approval | Time-bound access, revoked automatically | Access reviews | Offboarding |
+|---|---|---|---|---|---|---|---|
+| Access lifecycle | **dopusk** | Apache-2.0 | Yes: one image and PostgreSQL | Yes | Yes | Yes | Yes |
+| Open-source IGA | midPoint | EUPL-1.2 since 4.10 | Yes | Yes | Yes, through validity dates on assignments | Yes | Yes |
+| Infrastructure access | Teleport Community Edition | Code AGPL-3.0; free binaries only for companies under 100 employees and $10M annual revenue | Yes | Role requests from the CLI, reviewed by a cluster administrator | Not stated | No | No SCIM deprovisioning |
+| Infrastructure access | Teleport Enterprise | Commercial | Yes, or Teleport Cloud | Yes | Yes | Yes | Yes |
+| SaaS access management | Opal | Commercial | Yes, with a license from Opal, or Opal's cloud | Yes | Yes | Yes | Yes |
+| SaaS access management | C1 (ConductorOne) | Commercial; connector SDK Apache-2.0 | Connectors only; the platform is multi-tenant SaaS | Yes | Yes | Yes | Yes |
+| By hand | Tickets or chat | — | — | Yes, as messages | No: removal depends on someone remembering | By hand | By checklist |
+| As code | Terraform or Git with pull request review | — | Yes | Pull request review | Needs a separate scheduled change | Through Git history | A change in every system |
 
 ## Architecture
 
