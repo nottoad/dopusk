@@ -101,6 +101,8 @@ describe("Application directory over HTTP", () => {
     for (const [key, login, role] of [
       ["admin", "apps.api.admin", "admin"],
       ["user", "apps.api.user", "user"],
+      ["owner", "apps.api.owner", "user"],
+      ["otherOwner", "apps.api.other.owner", "user"],
     ] as const) {
       const person = await db
         .insertInto("person")
@@ -122,6 +124,17 @@ describe("Application directory over HTTP", () => {
         locale: "en",
       };
     }
+    const ownerActor = actors.owner;
+    if (ownerActor?.kind !== "user") {
+      throw new Error("Missing owner actor");
+    }
+    actors.agent = {
+      kind: "agent",
+      agentId: "apps-api-agent",
+      login: "apps.api.agent",
+      personId: ownerActor.personId,
+      role: "admin",
+    };
     for (const code of ["billing-view", "billing-edit", "standalone"]) {
       entitlements[code] = Number(
         (
@@ -297,7 +310,10 @@ describe("Application directory over HTTP", () => {
       const response = await call("GET", "/api/catalog/applications", actor);
       expect(response.status).toBe(200);
       expect(catalogApplicationsResponseSchema.parse(response.body)).toEqual({
-        items: [billing, grafana],
+        items: [
+          { ...billing, systemCodes: [] },
+          { ...grafana, systemCodes: [] },
+        ],
       });
     }
   });
@@ -613,7 +629,7 @@ describe("Application directory over HTTP", () => {
       catalogApplicationsResponseSchema.parse(
         (await call("GET", "/api/catalog/applications", "user")).body,
       ).items,
-    ).toEqual([grafana]);
+    ).toEqual([{ ...grafana, systemCodes: [] }]);
   });
 
   it("matches an imported group to one application of the directory or to none", async () => {
@@ -657,5 +673,220 @@ describe("Application directory over HTTP", () => {
     }
     expect(failures).toEqual([]);
     expect((await call("GET", "/api/catalog/applications", "user")).status).toBe(200);
+  });
+
+  it("scopes catalog application systemCodes to the caller's catalog visibility", async () => {
+    const ownerActor = actors.owner;
+    const otherOwnerActor = actors.otherOwner;
+    if (ownerActor?.kind !== "user" || otherOwnerActor?.kind !== "user") {
+      throw new Error("Missing owner test actors");
+    }
+
+    const extraSystems = await db
+      .insertInto("target_system")
+      .values([
+        { code: "gitlab", name: "GitLab", connector_type: "gitlab", mark: 2 },
+        { code: "postgres", name: "PostgreSQL", connector_type: "postgres", mark: 3 },
+        { code: "vpn", name: "VPN", connector_type: "vpn", mark: 4 },
+        { code: "retired-own", name: "Retired Own", connector_type: "legacy", mark: 5 },
+        { code: "retired-other", name: "Retired Other", connector_type: "legacy", mark: 6 },
+      ])
+      .returning(["id", "code"])
+      .execute();
+    const systemIdByCode = new Map(extraSystems.map((row) => [row.code, row.id]));
+    const systemId = (code: string): string => {
+      const id = systemIdByCode.get(code);
+      if (!id) throw new Error(`Missing test system ${code}`);
+      return id;
+    };
+
+    const keycloakRow = await db
+      .selectFrom("target_system")
+      .select("id")
+      .where("code", "=", "keycloak")
+      .executeTakeFirstOrThrow();
+
+    const emptyApp = applicationDetailSchema.parse(
+      (
+        await call("POST", "/api/admin/applications", "admin", {
+          slug: "empty-app",
+          name: "Empty App",
+        })
+      ).body,
+    );
+
+    // Two requestable entitlements in keycloak verify deduplication in systemCodes.
+    await db
+      .insertInto("entitlement")
+      .values([
+        {
+          system_id: keycloakRow.id,
+          code: "grafana-req-1",
+          name: "Grafana Req 1",
+          external_ref: { object: "/grafana-req-1" },
+          approval_class: "standard",
+          is_requestable: true,
+          reconcile_mode: "observe",
+          application_id: grafanaId,
+        },
+        {
+          system_id: keycloakRow.id,
+          code: "grafana-req-2",
+          name: "Grafana Req 2",
+          external_ref: { object: "/grafana-req-2" },
+          approval_class: "standard",
+          is_requestable: true,
+          reconcile_mode: "observe",
+          application_id: grafanaId,
+        },
+      ])
+      .execute();
+
+    // Direct-owned draft on gitlab, system-owned draft on postgres, foreign draft on vpn.
+    const gitlabDraft = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: systemId("gitlab"),
+        code: "grafana-gitlab-draft",
+        name: "Grafana GitLab Draft",
+        external_ref: { object: "group:grafana/draft" },
+        approval_class: "standard",
+        is_requestable: false,
+        reconcile_mode: "off",
+        application_id: grafanaId,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await db
+      .insertInto("entitlement_owner")
+      .values({ entitlement_id: gitlabDraft.id, person_id: String(ownerActor.personId) })
+      .execute();
+
+    await db
+      .insertInto("entitlement")
+      .values({
+        system_id: systemId("postgres"),
+        code: "grafana-pg-draft",
+        name: "Grafana Postgres Draft",
+        external_ref: { object: "grafana_ro" },
+        approval_class: "standard",
+        is_requestable: false,
+        reconcile_mode: "off",
+        application_id: grafanaId,
+      })
+      .execute();
+
+    await db
+      .insertInto("system_owner")
+      .values({ system_id: systemId("postgres"), person_id: String(ownerActor.personId) })
+      .execute();
+
+    const vpnForeignDraft = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: systemId("vpn"),
+        code: "grafana-vpn-draft",
+        name: "Grafana VPN Draft",
+        external_ref: { object: "vpn-grafana" },
+        approval_class: "standard",
+        is_requestable: false,
+        reconcile_mode: "off",
+        application_id: grafanaId,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await db
+      .insertInto("entitlement_owner")
+      .values({
+        entitlement_id: vpnForeignDraft.id,
+        person_id: String(otherOwnerActor.personId),
+      })
+      .execute();
+
+    // Retired entitlements with stored is_requestable=true: visible to owner (own) and admin, not to user/other.
+    const retiredOwn = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: systemId("retired-own"),
+        code: "grafana-retired-own",
+        name: "Grafana Retired Own",
+        external_ref: { object: "/grafana-retired-own" },
+        approval_class: "standard",
+        is_requestable: true,
+        reconcile_mode: "observe",
+        retired_at: new Date(START),
+        application_id: grafanaId,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await db
+      .insertInto("entitlement_owner")
+      .values({ entitlement_id: retiredOwn.id, person_id: String(ownerActor.personId) })
+      .execute();
+
+    const retiredOther = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: systemId("retired-other"),
+        code: "grafana-retired-other",
+        name: "Grafana Retired Other",
+        external_ref: { object: "/grafana-retired-other" },
+        approval_class: "standard",
+        is_requestable: true,
+        reconcile_mode: "observe",
+        retired_at: new Date(START),
+        application_id: grafanaId,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await db
+      .insertInto("entitlement_owner")
+      .values({
+        entitlement_id: retiredOther.id,
+        person_id: String(otherOwnerActor.personId),
+      })
+      .execute();
+
+    const codesFor = async (actor: string) => {
+      const response = await call("GET", "/api/catalog/applications", actor);
+      expect(response.status).toBe(200);
+      const parsed = catalogApplicationsResponseSchema.parse(response.body);
+      return Object.fromEntries(parsed.items.map((item) => [item.slug, item.systemCodes]));
+    };
+
+    expect(await codesFor("user")).toEqual({
+      "empty-app": [],
+      grafana: ["keycloak"],
+    });
+    expect(await codesFor("agent")).toEqual({
+      "empty-app": [],
+      grafana: ["keycloak"],
+    });
+    expect(await codesFor("owner")).toEqual({
+      "empty-app": [],
+      grafana: ["gitlab", "keycloak", "postgres", "retired-own"],
+    });
+    expect(await codesFor("otherOwner")).toEqual({
+      "empty-app": [],
+      grafana: ["keycloak", "retired-other", "vpn"],
+    });
+    expect(await codesFor("admin")).toEqual({
+      "empty-app": [],
+      grafana: ["gitlab", "keycloak", "postgres", "retired-other", "retired-own", "vpn"],
+    });
+
+    // Shared applicationSummarySchema stays unchanged on other endpoints.
+    const matched = await call(
+      "GET",
+      "/api/admin/applications/match?name=grafana&path=/grafana",
+      "admin",
+    );
+    expect(matched.status).toBe(200);
+    expect(matched.body).toEqual({ application: grafana });
+    expect("systemCodes" in emptyApp).toBe(false);
   });
 });

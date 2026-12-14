@@ -38,6 +38,7 @@ import {
 } from "../grants/devices";
 import { insertDirectSource } from "../grants/sources";
 import type { OutboxService } from "../outbox";
+import { composeFullName } from "../people/sync";
 import { normalizeAccountIdentifiers } from "../reconcile";
 import { getSettings } from "../settings";
 import {
@@ -632,16 +633,14 @@ async function loadPlans(
         orphan("level_not_allowed");
         continue;
       }
-      const names = [nonEmpty(attrs.firstName), nonEmpty(attrs.lastName)]
-        .filter((part): part is string => part !== null)
-        .join(" ");
       toImport.push({
         externalId: member.external_id,
         login,
         email,
         linkByEmail: email !== null && (!isIdentitySystem || attrs.emailVerified === true),
         linkByLogin,
-        fullName: nonEmpty(attrs.fullName) ?? (names.length > 0 ? names : null),
+        fullName:
+          nonEmpty(attrs.fullName) ?? composeFullName(attrs.firstName, attrs.lastName, "firstLast"),
         title: nonEmpty(attrs.title),
         team: nonEmpty(attrs.team),
         accountId: account?.id ?? null,
