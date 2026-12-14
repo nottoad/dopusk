@@ -99,7 +99,7 @@ CI runs the full backend suite with testcontainers, telemetry tests, web tests, 
 2. Keep each pull request focused on a single issue and include `Closes #N` in the PR description.
 3. Run the local checks listed above and confirm `git status` has no unintended edits.
 4. Push your branch to your fork and open a pull request against `main` in `Nottoad/dopusk` using the pull request template.
-5. If you contribute from a fork and have no write access to the upstream repository, the maintainer must approve GitHub Actions runs before CI starts. Address feedback with new commits in your fork.
+5. If you have never had a pull request merged into this repository, the maintainer approves GitHub Actions runs on your fork pull request before CI starts; after your first merged pull request, CI starts on its own. Address feedback with new commits in your fork.
 6. The maintainer merges your change once the four required checks pass and the code owner (the repository owner) has approved it. One approval is required, and the last person to push cannot give it. A new push dismisses the approval.
 
 ### Required checks
