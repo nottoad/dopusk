@@ -1,5 +1,3 @@
-import "./styles/index.css";
-
 export {
   ART_CSS,
   AVATAR_PALETTE,
@@ -106,6 +104,7 @@ export {
   PopoverMenu,
   type PopoverMenuItem,
 } from "./components/Menu";
+export { PillGroup } from "./components/PillGroup";
 export {
   PreviewCard,
   type PreviewCardProps,
@@ -123,7 +122,6 @@ export {
   type ResourceTilesProps,
 } from "./components/ResourceTiles";
 export {
-  PillGroup,
   SelectField,
   type SelectOption,
 } from "./components/Select";

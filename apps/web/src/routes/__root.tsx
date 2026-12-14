@@ -1,8 +1,12 @@
-import { PageHead, ThemeProvider, ToastProvider, type UiTheme } from "@dopusk/ui";
-import { createRootRouteWithContext, Outlet, useRouterState } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { PageHead, SkeletonRows, ThemeProvider, ToastProvider, type UiTheme } from "@dopusk/ui";
+import {
+  createRootRouteWithContext,
+  lazyRouteComponent,
+  Outlet,
+  useRouterState,
+} from "@tanstack/react-router";
+import { Suspense, useEffect, useState } from "react";
 import { reportDemoScreen } from "../features/demo/demoStats";
-import { AppShell } from "../features/shell/AppShell";
 import { findNavItemByPath } from "../features/shell/navigation";
 import { NotFoundState } from "../features/shell/StateScreens";
 import { useI18n } from "../lib/i18n";
@@ -12,6 +16,21 @@ export interface RouterContext {
 }
 
 const THEME_STORAGE_KEY = "dopusk.theme";
+
+// The sign-in page has no shell, so it does not load it.
+const AppShell = lazyRouteComponent(() => import("../features/shell/AppShell"), "AppShell");
+
+const shellFallback = (
+  <div className="app">
+    <div className="app-main">
+      <main className="page">
+        <div className="panel">
+          <SkeletonRows rows={4} />
+        </div>
+      </main>
+    </div>
+  </div>
+);
 
 function readInitialTheme(): UiTheme {
   if (typeof window === "undefined") {
@@ -25,6 +44,8 @@ function readInitialTheme(): UiTheme {
 }
 
 export const Route = createRootRouteWithContext<RouterContext>()({
+  // Fetched together with the route chunk, so the shell does not add a second round trip.
+  loader: ({ location }) => (location.pathname === "/login" ? undefined : AppShell.preload?.()),
   component: RootLayout,
   notFoundComponent: RootNotFound,
 });
@@ -73,9 +94,11 @@ function RootLayout() {
         {isAuthRoute ? (
           <Outlet />
         ) : (
-          <AppShell productName={productName}>
-            <Outlet />
-          </AppShell>
+          <Suspense fallback={shellFallback}>
+            <AppShell productName={productName}>
+              <Outlet />
+            </AppShell>
+          </Suspense>
         )}
       </ToastProvider>
     </ThemeProvider>

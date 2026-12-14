@@ -19,13 +19,11 @@ import {
   PopoverMenu,
   type PopoverMenuItem,
   SearchIcon,
-  SearchModal,
   ServerIcon,
   SettingsIcon,
   SignMark,
   Skeleton,
   SkeletonRows,
-  SlideDrawer,
   SunIcon,
   UserCogIcon,
   UserPlusIcon,
@@ -35,32 +33,28 @@ import {
   XIcon,
 } from "@dopusk/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useRouter, useRouterState } from "@tanstack/react-router";
+import { Link, lazyRouteComponent, useRouter, useRouterState } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { LANGUAGE_NAME_KEY } from "../../lib/language";
 import { createProfilePreference, type ProfilePreference } from "../../lib/profilePreference";
+import { catalogListQueryOptions } from "../../services/catalog";
 import {
-  adminSettingsQueryOptions,
-  approvalsListQueryOptions,
-  catalogListQueryOptions,
   meKeys,
   meQueryOptions,
-  myServiceIdentitiesQueryOptions,
-  peopleListQueryOptions,
-  recertificationTasksQueryOptions,
-  setupStateQueryOptions,
   signOutMutationOptions,
   updateLocaleMutationOptions,
-  useEffectiveSettings,
-} from "../../services";
+} from "../../services/me";
+import { peopleListQueryOptions } from "../../services/people";
+import { recertificationTasksQueryOptions } from "../../services/recertification";
+import { approvalsListQueryOptions } from "../../services/requests";
+import { myServiceIdentitiesQueryOptions } from "../../services/serviceIdentities";
+import { adminSettingsQueryOptions, useEffectiveSettings } from "../../services/settings";
+import { setupStateQueryOptions } from "../../services/setup";
 import { useRequestDraftCount } from "../catalog/draftStore";
 import { DemoBanner } from "../demo/DemoBanner";
 import { canLinkToEntity } from "../links";
-import { MyAgentCredentialsPanel } from "../sessions/MyAgentCredentialsPanel";
-import { MySessionsPanel } from "../sessions/MySessionsPanel";
-import { UsageStatisticsNotice } from "../settings/UsageStatisticsNotice";
 import {
   canAccessRoute,
   getNavGroups,
@@ -71,6 +65,20 @@ import {
   type NavIconName,
 } from "./navigation";
 import { AdminCountBanner, BlockErrorState, NoAccessState } from "./StateScreens";
+
+const loadOverlays = () => import("./AppShellOverlays");
+const MyAgentCredentialsPanel = lazyRouteComponent(loadOverlays, "MyAgentCredentialsPanel");
+const MySessionsPanel = lazyRouteComponent(loadOverlays, "MySessionsPanel");
+const SearchModal = lazyRouteComponent(loadOverlays, "SearchModal");
+const SlideDrawer = lazyRouteComponent(loadOverlays, "SlideDrawer");
+const UsageStatisticsNotice = lazyRouteComponent(loadOverlays, "UsageStatisticsNotice");
+const OVERLAYS = [
+  MyAgentCredentialsPanel,
+  MySessionsPanel,
+  SearchModal,
+  SlideDrawer,
+  UsageStatisticsNotice,
+];
 
 function renderNavIcon(name: NavIconName) {
   switch (name) {
@@ -539,6 +547,20 @@ export function AppShell({ productName, children }: AppShellProps) {
     me.adminCount < 2 &&
     pathname !== "/admin/setup";
   const routeAllowed = me ? canAccessRoute(me, pathname) : true;
+  const showUsageNotice =
+    me?.role === "admin" && pathname !== "/admin/setup" && pathname !== "/admin/settings";
+
+  // The overlays chunk is fetched when first needed. They render once it has arrived, so nothing
+  // suspends inside the shell.
+  const overlaysNeeded =
+    drawerOpen || mobileSearchOpen || sessionsOpen || agentCredentialsOpen || showUsageNotice;
+  const [overlaysReady, setOverlaysReady] = useState(false);
+  useEffect(() => {
+    if (!overlaysNeeded) return;
+    void Promise.all(OVERLAYS.map((overlay) => overlay.preload?.())).then(() =>
+      setOverlaysReady(true),
+    );
+  }, [overlaysNeeded]);
   const profileHref = canLinkToEntity(
     { kind: "person", id: me?.person.id },
     { me, currentPathname: pathname },
@@ -766,9 +788,7 @@ export function AppShell({ productName, children }: AppShellProps) {
 
         <main className="page">
           {showSingleAdminBanner ? <AdminCountBanner /> : null}
-          {me?.role === "admin" && pathname !== "/admin/setup" && pathname !== "/admin/settings" ? (
-            <UsageStatisticsNotice />
-          ) : null}
+          {overlaysReady && showUsageNotice ? <UsageStatisticsNotice /> : null}
           {meQuery.isPending ? (
             <div className="panel">
               <SkeletonRows rows={4} />
@@ -785,95 +805,99 @@ export function AppShell({ productName, children }: AppShellProps) {
         </main>
       </div>
 
-      <SlideDrawer
-        open={drawerOpen}
-        onOpenChange={setDrawerOpen}
-        title={<BrandWordmark productName={productName} />}
-        closeLabel={t("common.close")}
-        footer={
-          me ? (
-            <>
-              <div className="row gap-ui-12">
-                <Avatar seed={me.person.login} size={32} />
-                <div className="col min-w-0">
-                  <span className="b cut" title={me.person.fullName}>
-                    {me.person.fullName}
-                  </span>
-                  <span className="sm mu">{roleLabel}</span>
-                  <span className="sm mu mono">{me.person.login}</span>
-                  <span className="sm mu">{me.email}</span>
-                </div>
-              </div>
-              {renderSideFoot(drawerLanguageControl)}
-              {profileHref ? (
-                <Button variant="secondary" size="md" onClick={openProfile}>
-                  {t("shell.myProfile")}
-                </Button>
-              ) : null}
-              <Button variant="secondary" size="md" onClick={() => setSidePanel("sessions")}>
-                {t("shell.sessions.title")}
-              </Button>
-              <Button
-                variant="secondary"
-                size="md"
-                onClick={() => setSidePanel("agent-credentials")}
-              >
-                {t("shell.agentKeys.title")}
-              </Button>
-              <Button variant="secondary" size="md" onClick={handleSignOut}>
-                <LogOutIcon />
-                <span>{t("shell.signOut")}</span>
-              </Button>
-            </>
-          ) : (
-            renderSideFoot(drawerLanguageControl)
-          )
-        }
-      >
-        <nav className="col gap-ui-4" aria-label={t("nav.primaryAria")}>
-          {renderNavItems(() => setDrawerOpen(false))}
-        </nav>
-      </SlideDrawer>
-
-      <MySessionsPanel open={sessionsOpen} onClose={() => setSidePanel(null)} />
-      <MyAgentCredentialsPanel open={agentCredentialsOpen} onClose={() => setSidePanel(null)} />
-
-      <SearchModal
-        open={mobileSearchOpen}
-        onOpenChange={setMobileSearchOpen}
-        title={t("shell.searchAria")}
-      >
-        <div className="row gap-ui-8">
-          <div className="fld">
-            <SearchIcon />
-            <input
-              type="search"
-              value={searchValue}
-              aria-label={t("shell.searchAria")}
-              placeholder={t("shell.searchPlaceholder")}
-              onChange={(e) => setSearchValue(e.target.value)}
-            />
-          </div>
-          <Button
-            variant="tertiary"
-            size="md"
-            iconOnly
-            aria-label={t("common.close")}
-            onClick={() => setMobileSearchOpen(false)}
+      {overlaysReady ? (
+        <>
+          <SlideDrawer
+            open={drawerOpen}
+            onOpenChange={setDrawerOpen}
+            title={<BrandWordmark productName={productName} />}
+            closeLabel={t("common.close")}
+            footer={
+              me ? (
+                <>
+                  <div className="row gap-ui-12">
+                    <Avatar seed={me.person.login} size={32} />
+                    <div className="col min-w-0">
+                      <span className="b cut" title={me.person.fullName}>
+                        {me.person.fullName}
+                      </span>
+                      <span className="sm mu">{roleLabel}</span>
+                      <span className="sm mu mono">{me.person.login}</span>
+                      <span className="sm mu">{me.email}</span>
+                    </div>
+                  </div>
+                  {renderSideFoot(drawerLanguageControl)}
+                  {profileHref ? (
+                    <Button variant="secondary" size="md" onClick={openProfile}>
+                      {t("shell.myProfile")}
+                    </Button>
+                  ) : null}
+                  <Button variant="secondary" size="md" onClick={() => setSidePanel("sessions")}>
+                    {t("shell.sessions.title")}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    onClick={() => setSidePanel("agent-credentials")}
+                  >
+                    {t("shell.agentKeys.title")}
+                  </Button>
+                  <Button variant="secondary" size="md" onClick={handleSignOut}>
+                    <LogOutIcon />
+                    <span>{t("shell.signOut")}</span>
+                  </Button>
+                </>
+              ) : (
+                renderSideFoot(drawerLanguageControl)
+              )
+            }
           >
-            <XIcon />
-          </Button>
-        </div>
-        <SearchResults
-          query={searchValue}
-          me={me}
-          currentPathname={pathname}
-          onSelect={() => {
-            setSearchValue("");
-            setMobileSearchOpen(false);
-          }}
-        />
-      </SearchModal>
+            <nav className="col gap-ui-4" aria-label={t("nav.primaryAria")}>
+              {renderNavItems(() => setDrawerOpen(false))}
+            </nav>
+          </SlideDrawer>
+
+          <MySessionsPanel open={sessionsOpen} onClose={() => setSidePanel(null)} />
+          <MyAgentCredentialsPanel open={agentCredentialsOpen} onClose={() => setSidePanel(null)} />
+
+          <SearchModal
+            open={mobileSearchOpen}
+            onOpenChange={setMobileSearchOpen}
+            title={t("shell.searchAria")}
+          >
+            <div className="row gap-ui-8">
+              <div className="fld">
+                <SearchIcon />
+                <input
+                  type="search"
+                  value={searchValue}
+                  aria-label={t("shell.searchAria")}
+                  placeholder={t("shell.searchPlaceholder")}
+                  onChange={(e) => setSearchValue(e.target.value)}
+                />
+              </div>
+              <Button
+                variant="tertiary"
+                size="md"
+                iconOnly
+                aria-label={t("common.close")}
+                onClick={() => setMobileSearchOpen(false)}
+              >
+                <XIcon />
+              </Button>
+            </div>
+            <SearchResults
+              query={searchValue}
+              me={me}
+              currentPathname={pathname}
+              onSelect={() => {
+                setSearchValue("");
+                setMobileSearchOpen(false);
+              }}
+            />
+          </SearchModal>
+        </>
+      ) : null}
     </div>
   );
 }
