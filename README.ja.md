@@ -95,6 +95,8 @@ dopuskがツールのサインイン経路に介在することはありませ�
 
 詳細は[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)を参照してください。
 
+匿名の利用統計は、管理者が初期設定ウィザードで送信を選択するまでオフのままです（[TELEMETRY.md](docs/TELEMETRY.md)（英語））。
+
 ## 技術スタック
 
 | レイヤー | 選択 |
@@ -194,4 +196,4 @@ Issueとプルリクエストを歓迎します。メンテナーがすべての
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: 99360c392c80f8e073caed9e0e5be5357704651f535f26a69960806552ebf2d1)
+[//]: # (dopusk-en-source: ab51fd1ddef62cc39b3d986b9cd51aed9031cb5abf6a3b6cd061f710be9a3d7a)

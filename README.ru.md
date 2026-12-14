@@ -97,6 +97,8 @@ dopusk никогда не стоит на пути входа в ваши ин�
 
 Подробности: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+Анонимная статистика использования остаётся выключенной, пока администратор не выберет отправку в мастере первой настройки ([Статистика использования](docs/TELEMETRY.md), англ.).
+
 ## Технологический стек
 
 | Слой | Выбор |
@@ -200,4 +202,4 @@ sign-off DCO (`git commit -s`, без CLA). Чтобы поднять рабоч
 
 [Apache License 2.0](LICENSE).
 
-[//]: # (dopusk-en-source: 99360c392c80f8e073caed9e0e5be5357704651f535f26a69960806552ebf2d1)
+[//]: # (dopusk-en-source: ab51fd1ddef62cc39b3d986b9cd51aed9031cb5abf6a3b6cd061f710be9a3d7a)

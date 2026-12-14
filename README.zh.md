@@ -95,6 +95,8 @@ dopusk 不在工具的登录认证路径中：即使 dopusk 暂时不可用，�
 
 详细信息：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
+在管理员于初始设置向导中选择发送之前，匿名使用统计保持关闭（见 [TELEMETRY.md](docs/TELEMETRY.md)，英文）。
+
 ## 技术栈
 
 | 层级 | 选型 |
@@ -195,4 +197,4 @@ DCO 签署要求（`git commit -s`，无需签署 CLA）。如需搭建开发环
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: 99360c392c80f8e073caed9e0e5be5357704651f535f26a69960806552ebf2d1)
+[//]: # (dopusk-en-source: ab51fd1ddef62cc39b3d986b9cd51aed9031cb5abf6a3b6cd061f710be9a3d7a)
