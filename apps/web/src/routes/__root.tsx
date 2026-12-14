@@ -62,9 +62,17 @@ export const Route = createRootRouteWithContext<RouterContext>()({
 });
 
 // A page renders only with its texts: a key would show otherwise.
-function FullCatalogGate({ needed, children }: { needed: boolean; children: ReactNode }) {
+function FullCatalogGate({
+  needed,
+  page,
+  children,
+}: {
+  needed: boolean;
+  page: string;
+  children: ReactNode;
+}) {
   const { t } = useI18n();
-  const { ready, failed } = useFullCatalog(needed);
+  const { ready, failed } = useFullCatalog(needed, page);
 
   if (ready) return children;
 
@@ -138,7 +146,7 @@ function RootLayout() {
         ) : (
           <Suspense fallback={shellFallback}>
             <AppShell productName={productName}>
-              <FullCatalogGate needed={pageNeedsFullCatalog}>
+              <FullCatalogGate needed={pageNeedsFullCatalog} page={pathname}>
                 <Outlet />
               </FullCatalogGate>
             </AppShell>

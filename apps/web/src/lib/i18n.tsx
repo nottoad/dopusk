@@ -147,17 +147,18 @@ export function useI18n(): I18nContextValue {
   return ctx;
 }
 
-/** Loads the full catalog of the shown language while it is `needed`. */
-export function useFullCatalog(needed: boolean): { ready: boolean; failed: boolean } {
+/** Loads the full catalog of the shown language while it is `needed`; another `page` tries again. */
+export function useFullCatalog(needed: boolean, page: string): { ready: boolean; failed: boolean } {
   const { locale } = useI18n();
-  const [settled, setSettled] = useState<{ locale: Locale; failed: boolean }>();
+  const attempt = `${locale} ${page}`;
+  const [settled, setSettled] = useState<{ attempt: string; failed: boolean }>();
   const ready = !needed || isLocaleLoaded(locale, "all");
 
   useEffect(() => {
     if (ready) return;
     let superseded = false;
     const settle = (failed: boolean) => {
-      if (!superseded) setSettled({ locale, failed });
+      if (!superseded) setSettled({ attempt, failed });
     };
     loadLocale(locale, "all").then(
       () => settle(false),
@@ -166,7 +167,7 @@ export function useFullCatalog(needed: boolean): { ready: boolean; failed: boole
     return () => {
       superseded = true;
     };
-  }, [ready, locale]);
+  }, [ready, locale, attempt]);
 
-  return { ready, failed: !ready && settled?.locale === locale && settled.failed };
+  return { ready, failed: !ready && settled?.attempt === attempt && settled.failed };
 }

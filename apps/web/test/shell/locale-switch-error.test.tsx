@@ -206,6 +206,25 @@ describe("texts past the first screens", () => {
     expect(document.body.textContent).not.toContain("myAccess.");
   });
 
+  it("tries again when another page is opened", async () => {
+    mockProfile();
+    holdCatalog("en.rest")(false);
+    const { router } = await renderApp("/access");
+    await sidebar();
+    await screen.findByText("Couldn’t load the panel");
+
+    // The network is back, but the catalog arrives after the new page has rendered.
+    const rest = holdCatalog("en.rest");
+    await router.navigate({ to: "/requests" });
+    await settle();
+    rest(true);
+
+    expect(
+      await screen.findByRole("heading", { name: translate("en", "requests.title") }),
+    ).toBeDefined();
+    expect(screen.queryByText("Couldn’t load the panel")).toBeNull();
+  });
+
   it("opens a side panel only once its texts are here", async () => {
     mockProfile();
     const rest = holdCatalog("en.rest");
