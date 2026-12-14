@@ -1372,10 +1372,12 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin list
 kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin set-role <email> admin
 kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin set-role <email> user
 kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
+kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-login> [--ttl <minutes>] [--origin <url>]
 ```
 
 - `set-role` grants or removes the administrator role when nobody can do it in the panel: the first administrator when sign-in is impossible, or when no administrator is left.
 - `reactivate` returns a person who was offboarded by mistake: the person is active again, sign-in is unblocked, and a task enables each account dopusk disabled in Keycloak and GitLab. Systems whose connector cannot enable accounts only have the disabled mark cleared. Grants are not restored: request the access anew.
+- `login-link` issues a short-lived, single-use sign-in URL for an active, unblocked `admin` when the OIDC provider is unavailable: run the command, open the printed `/login#login-link=...` URL, and click **Sign in**. See [First administrator and emergency CLI](./ADMIN.md#first-administrator-and-emergency-cli) for `--ttl`, `--origin` and the audit records.
 
 ## Settings reference
 
