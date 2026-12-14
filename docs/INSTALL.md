@@ -1159,6 +1159,8 @@ networkPolicy:
               kubernetes.io/metadata.name: envoy-gateway-system
 ```
 
+`api` compresses text static assets of the web panel (`br` and `gzip`) according to `Accept-Encoding`. A reverse proxy, Ingress, or Gateway in front of `api` does not need to configure static compression.
+
 ## Notification channels
 
 Channels are values (`notify.channels`, `notify.routes`): the chart renders them into the `notify` section of the config and adds, for every channel with `webhookUrlEnv`, that variable to `worker` only. By default there are no channels: nothing is sent, and the Secret of `worker` needs no webhook.
