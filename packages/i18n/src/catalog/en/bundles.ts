@@ -30,6 +30,7 @@ export const bundles = {
     "Group rights that employees often request together into a single catalog entry.",
   "bundles.admin.searchPlaceholder": "Search by code or name",
   "bundles.admin.showRetired": "Show retired",
+  "bundles.admin.showRetiredShort": "Retired",
   "bundles.admin.addBtn": "New package",
   "bundles.admin.colName": "Package",
   "bundles.admin.colComponents": "Components",
