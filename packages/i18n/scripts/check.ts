@@ -1,7 +1,15 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { en } from "../src/catalog/en";
+import { enCore } from "../src/catalog/en.core";
+import { enRest } from "../src/catalog/en.rest";
+import { jaCore } from "../src/catalog/ja.core";
+import { jaRest } from "../src/catalog/ja.rest";
 import { ru } from "../src/catalog/ru";
+import { ruCore } from "../src/catalog/ru.core";
+import { ruRest } from "../src/catalog/ru.rest";
+import { zhCore } from "../src/catalog/zh.core";
+import { zhRest } from "../src/catalog/zh.rest";
 import { WRITING_REASON_CODES } from "../src/reasons";
 import { getCatalog } from "../src/translate";
 import { SUPPORTED_LOCALES } from "../src/types";
@@ -38,6 +46,26 @@ const RU_SHORT_WORDS_RE =
 const RU_DIGIT_SPACE_LETTER_RE = /(?<![A-Za-z0-9_])\d [\p{L}]/u;
 const RU_NO_SPACE_RE = /№ [\d\p{L}{]/u;
 const SPACE_BEFORE_EM_DASH_RE = / —/;
+
+const TIERS = {
+  en: { core: enCore, rest: enRest },
+  ru: { core: ruCore, rest: ruRest },
+  zh: { core: zhCore, rest: zhRest },
+  ja: { core: jaCore, rest: jaRest },
+};
+
+// Only the server renders these; the web catalogs carry every other key.
+const SERVER_KEY_RE = /^(?:notify|email)\./;
+
+// What the panel renders before it fetches the rest of a catalog, relative to apps/web/src.
+const FIRST_SCREEN_ENTRIES = [
+  "main.tsx",
+  "routes/__root.tsx",
+  "routes/index.tsx",
+  "routes/login.tsx",
+  "features/shell/AppShell.tsx",
+  "features/demo/DemoUnavailable.tsx",
+];
 
 const USER_FACING_ATTRS = new Set([
   "title",
@@ -391,6 +419,100 @@ export function checkCatalogs(
   return errors;
 }
 
+export function checkTiers(
+  language: string,
+  full: Readonly<Record<string, string>>,
+  core: Readonly<Record<string, string>>,
+  rest: Readonly<Record<string, string>>,
+): string[] {
+  const errors: string[] = [];
+  const tag = language.toUpperCase();
+
+  for (const key of Object.keys(full)) {
+    if (!SERVER_KEY_RE.test(key) && !(key in core) && !(key in rest)) {
+      errors.push(`${tag} key "${key}" is in neither the core nor the rest catalog`);
+    }
+  }
+  for (const [tier, catalog] of [
+    ["core", core],
+    ["rest", rest],
+  ] as const) {
+    for (const [key, value] of Object.entries(catalog)) {
+      if (SERVER_KEY_RE.test(key) || !(key in full)) {
+        errors.push(`${tag} ${tier} catalog has the unexpected key "${key}"`);
+      } else if (full[key] !== value) {
+        errors.push(`${tag} ${tier} catalog text of "${key}" differs from its section`);
+      }
+    }
+  }
+  for (const key of Object.keys(core)) {
+    if (key in rest) errors.push(`${tag} key "${key}" is in both the core and the rest catalog`);
+  }
+
+  return errors;
+}
+
+function resolveModule(fromFile: string, specifier: string): string | undefined {
+  const base = resolve(dirname(fromFile), specifier);
+  return [base, `${base}.ts`, `${base}.tsx`, join(base, "index.ts"), join(base, "index.tsx")].find(
+    (candidate) => existsSync(candidate) && statSync(candidate).isFile(),
+  );
+}
+
+/**
+ * Follows the static imports of the first screens and reports the keys they name that the core
+ * catalog lacks. The route tree and other pages' route files are not followed: the router splits
+ * their components off, and a first screen takes only their search schemas.
+ */
+export function checkFirstScreenKeys(
+  webSrcDir: string,
+  allKeys: ReadonlySet<string>,
+  coreKeys: ReadonlySet<string>,
+): string[] {
+  const errors: string[] = [];
+  const transpiler = new Bun.Transpiler({ loader: "tsx" });
+  const queue: string[] = [];
+  const seen = new Set<string>();
+
+  for (const entry of FIRST_SCREEN_ENTRIES) {
+    const file = join(webSrcDir, entry);
+    if (existsSync(file)) queue.push(file);
+    else errors.push(`first screen entry "${entry}" does not exist`);
+  }
+
+  while (queue.length > 0) {
+    const file = queue.pop() as string;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    const source = readFileSync(file, "utf8");
+    const rel = relative(webSrcDir, file).replaceAll("\\", "/");
+
+    for (const { kind, path } of transpiler.scanImports(source)) {
+      if (kind !== "import-statement" || !path.startsWith(".")) continue;
+      const next = resolveModule(file, path);
+      if (!next || !/\.tsx?$/.test(next) || next.endsWith("routeTree.gen.ts")) continue;
+      if (!relative(webSrcDir, next).startsWith("routes")) queue.push(next);
+    }
+
+    const missing = new Set<string>();
+    for (const [, key] of source.matchAll(/["'`]([A-Za-z]+(?:\.[A-Za-z0-9_-]+)+)["'`]/g)) {
+      if (key && allKeys.has(key) && !coreKeys.has(key)) missing.add(key);
+    }
+    for (const [, prefix] of source.matchAll(/`((?:[A-Za-z0-9_-]+\.)+)\$\{/g)) {
+      for (const key of allKeys) {
+        if (prefix && key.startsWith(prefix) && !SERVER_KEY_RE.test(key) && !coreKeys.has(key)) {
+          missing.add(key);
+        }
+      }
+    }
+    for (const key of missing) {
+      errors.push(`${rel}: first screen key "${key}" is not in the core catalog`);
+    }
+  }
+
+  return errors;
+}
+
 export function runI18nCheck(options: I18nCheckOptions = {}): string[] {
   const rootDir = options.rootDir ?? resolve(import.meta.dir, "../../..");
   const ruCatalog = options.ruCatalog ?? ru;
@@ -404,6 +526,15 @@ export function runI18nCheck(options: I18nCheckOptions = {}): string[] {
   for (const locale of SUPPORTED_LOCALES) {
     if (locale === "en" || locale === "ru") continue;
     errors.push(...checkCatalogAgainstEnglish(locale, getCatalog(locale), enCatalog));
+  }
+  for (const locale of SUPPORTED_LOCALES) {
+    errors.push(...checkTiers(locale, getCatalog(locale), TIERS[locale].core, TIERS[locale].rest));
+  }
+  const webSrcDir = join(rootDir, "apps", "web", "src");
+  if (existsSync(join(webSrcDir, "main.tsx"))) {
+    errors.push(
+      ...checkFirstScreenKeys(webSrcDir, new Set(Object.keys(en)), new Set(Object.keys(enCore))),
+    );
   }
   for (const dir of scanDirs) {
     for (const file of collectSourceFiles(dir)) {
