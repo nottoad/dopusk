@@ -359,6 +359,93 @@ describe("person profile follows the identity provider account on every snapshot
     expect(await profileEvents(nameless)).toHaveLength(0);
   });
 
+  it("deduplicates equal firstName and lastName on snapshot and leaves ordinary names untouched", async () => {
+    const equalId = await seedLinkedPerson("kc-dup-equal", {
+      login: "svc.sync",
+      fullName: "svc-sync svc-sync",
+      kind: "service",
+    });
+    const caseSpaceId = await seedLinkedPerson("kc-dup-case", {
+      login: "svc.audit",
+      fullName: "Svc-Audit SVC-AUDIT",
+      kind: "service",
+    });
+    const internalWsId = await seedLinkedPerson("kc-dup-ws", {
+      login: "svc.runner",
+      fullName: "Bot Runner bot runner",
+      kind: "service",
+    });
+    const firstLastDupId = await seedLinkedPerson("kc-dup-fl", {
+      login: "svc.fl",
+      fullName: "svc-fl svc-fl",
+      kind: "service",
+    });
+    const singleFirstId = await seedLinkedPerson("kc-single-first", {
+      login: "solo.first",
+      fullName: "Old First",
+    });
+    const singleLastId = await seedLinkedPerson("kc-single-last", {
+      login: "solo.last",
+      fullName: "Old Last",
+    });
+    const ordinaryLastFirstId = await seedLinkedPerson("kc-ord-lf", {
+      login: "elena.lf",
+      fullName: "Petrova Elena",
+    });
+    const ordinaryFirstLastId = await seedLinkedPerson("kc-ord-fl", {
+      login: "dmitry.fl",
+      fullName: "Dmitry Sokolov",
+    });
+    const prefixDiffId = await seedLinkedPerson("kc-prefix-diff", {
+      login: "prefix.diff",
+      fullName: "Old Prefix",
+    });
+
+    await snapshot([
+      account("kc-dup-equal", { firstName: "svc-sync", lastName: "svc-sync" }),
+      account("kc-dup-case", { firstName: "  Svc-Audit  ", lastName: "  SVC-AUDIT\t" }),
+      account("kc-dup-ws", { firstName: "  Bot   Runner  ", lastName: "bot runner" }),
+      account("kc-single-first", { firstName: "SoloFirst", lastName: "   " }),
+      account("kc-single-last", { firstName: " ", lastName: "SoloLast" }),
+      account("kc-ord-lf", { firstName: "Elena", lastName: "Petrova" }),
+      account("kc-prefix-diff", { firstName: "Anna", lastName: "Ann" }),
+    ]);
+    await snapshot(
+      [
+        account("kc-dup-fl", { firstName: "  svc-fl ", lastName: "SVC-FL" }),
+        account("kc-ord-fl", { firstName: "Dmitry", lastName: "Sokolov" }),
+      ],
+      { nameFormat: "firstLast" },
+    );
+
+    expect((await personOf(equalId)).full_name).toBe("svc-sync");
+    expect((await personOf(caseSpaceId)).full_name).toBe("Svc-Audit");
+    expect((await personOf(internalWsId)).full_name).toBe("Bot Runner");
+    expect((await personOf(firstLastDupId)).full_name).toBe("svc-fl");
+    expect((await personOf(singleFirstId)).full_name).toBe("SoloFirst");
+    expect((await personOf(singleLastId)).full_name).toBe("SoloLast");
+    expect((await personOf(ordinaryLastFirstId)).full_name).toBe("Petrova Elena");
+    expect((await personOf(ordinaryFirstLastId)).full_name).toBe("Dmitry Sokolov");
+    expect((await personOf(prefixDiffId)).full_name).toBe("Ann Anna");
+
+    expect((await profileEvents(equalId))[0]?.details).toMatchObject({
+      before: { fullName: "svc-sync svc-sync" },
+      after: { fullName: "svc-sync" },
+    });
+    expect((await profileEvents(caseSpaceId))[0]?.details).toMatchObject({
+      before: { fullName: "Svc-Audit SVC-AUDIT" },
+      after: { fullName: "Svc-Audit" },
+    });
+    expect(await profileEvents(ordinaryLastFirstId)).toHaveLength(0);
+    expect(await profileEvents(ordinaryFirstLastId)).toHaveLength(0);
+
+    const repeat = await snapshot([
+      account("kc-dup-equal", { firstName: "svc-sync", lastName: "svc-sync" }),
+    ]);
+    expect(repeat.counts.peopleUpdated).toBe(0);
+    expect(await profileEvents(equalId)).toHaveLength(1);
+  });
+
   it("audits filling an empty title and team but leaves a filled one alone", async () => {
     const emptyId = await seedLinkedPerson("kc-fill-a", { login: "fill.a" });
     const filledId = await seedLinkedPerson("kc-fill-b", { login: "fill.b", title: "Keep Title" });

@@ -70,12 +70,16 @@ export interface LockedSyncPerson {
 
 type ProfileField = "email" | "fullName" | "title" | "team";
 
-function trimmedOrNull(value: unknown): string | null {
+function normalizeNamePart(value: unknown): string | null {
   if (typeof value !== "string") {
     return null;
   }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
+  const normalized = value.trim().replaceAll(/\s+/g, " ");
+  return normalized.length > 0 ? normalized : null;
+}
+
+function canonicalNameKey(value: string): string {
+  return value.normalize("NFC").toLowerCase().normalize("NFC");
 }
 
 function normalizedEmail(value: string | null): string | null {
@@ -93,11 +97,14 @@ export function composeFullName(
   lastName: unknown,
   format: PersonNameFormat,
 ): string | null {
-  const first = trimmedOrNull(firstName);
-  const last = trimmedOrNull(lastName);
+  const first = normalizeNamePart(firstName);
+  const last = normalizeNamePart(lastName);
+  if (first !== null && last !== null && canonicalNameKey(first) === canonicalNameKey(last)) {
+    return first;
+  }
   const parts = format === "firstLast" ? [first, last] : [last, first];
   const name = parts.filter((part): part is string => part !== null).join(" ");
-  return name.length > 0 ? name.replaceAll(/\s+/g, " ") : null;
+  return name.length > 0 ? name : null;
 }
 
 function isEmailIndexConflict(error: unknown): boolean {
