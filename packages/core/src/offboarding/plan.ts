@@ -323,45 +323,79 @@ export async function requestOffboarding(
           });
         }
 
-        const scheduled = !requiresApproval;
-        const plan = await trx
-          .insertInto("offboarding_plan")
-          .values({
-            person_id: target.person.id,
-            status: scheduled ? "scheduled" : "pending_approval",
+        const { plan, audits } = await openOffboardingPlan(
+          trx,
+          record,
+          {
+            target,
+            initiatedBy: admin.personId,
             justification,
-            effective_at: effectiveAt ?? null,
-            ownership_transfer: transfer !== undefined ? body.ownershipTransfer : null,
-            initiated_by: String(admin.personId),
-            created_at: now,
-            updated_at: now,
-          })
-          .returningAll()
-          .executeTakeFirstOrThrow();
-
-        const details = planAuditDetails(plan, target.person);
-        const requested = await record({
-          action: AUDIT_ACTION.PERSON_OFFBOARDING_REQUESTED,
-          objectType: AUDIT_OBJECT_TYPE.PERSON,
-          objectId: Number(target.person.id),
-          details: { ...details, comment: justification, requiresApproval },
-        });
-        const audits: [AuditReceipt, ...AuditReceipt[]] = [requested];
-        if (scheduled && effectiveAt !== undefined) {
-          await enqueueExecution(trx, options, plan.id, effectiveAt);
-          audits.push(
-            await record({
-              action: AUDIT_ACTION.PERSON_OFFBOARDING_SCHEDULED,
-              objectType: AUDIT_OBJECT_TYPE.PERSON,
-              objectId: Number(target.person.id),
-              details,
-            }),
-          );
-        }
+            effectiveAt,
+            ownershipTransfer: transfer !== undefined ? body.ownershipTransfer : undefined,
+            requiresApproval,
+            now,
+          },
+          options,
+        );
         return { result: await toPlanDto(trx, plan), audits };
       },
     ),
   );
+}
+
+// A plan a second admin approves, or, when no approval is needed, one waiting for its date.
+export async function openOffboardingPlan(
+  trx: Transaction<DB>,
+  record: AuditRecorder,
+  input: {
+    target: OffboardingTarget;
+    initiatedBy: number;
+    justification: string;
+    effectiveAt: Date | undefined;
+    ownershipTransfer: OffboardOwnershipTransfer | undefined;
+    requiresApproval: boolean;
+    now: Date;
+    auditDetails?: Readonly<Record<string, unknown>>;
+  },
+  options: OffboardPlanOptions,
+): Promise<{ plan: PlanRow; audits: [AuditReceipt, ...AuditReceipt[]] }> {
+  const { target, justification, effectiveAt, requiresApproval, now } = input;
+  const scheduled = !requiresApproval;
+  const plan = await trx
+    .insertInto("offboarding_plan")
+    .values({
+      person_id: target.person.id,
+      status: scheduled ? "scheduled" : "pending_approval",
+      justification,
+      effective_at: effectiveAt ?? null,
+      ownership_transfer: input.ownershipTransfer ?? null,
+      initiated_by: String(input.initiatedBy),
+      created_at: now,
+      updated_at: now,
+    })
+    .returningAll()
+    .executeTakeFirstOrThrow();
+
+  const details = planAuditDetails(plan, target.person);
+  const requested = await record({
+    action: AUDIT_ACTION.PERSON_OFFBOARDING_REQUESTED,
+    objectType: AUDIT_OBJECT_TYPE.PERSON,
+    objectId: Number(target.person.id),
+    details: { ...details, ...input.auditDetails, comment: justification, requiresApproval },
+  });
+  const audits: [AuditReceipt, ...AuditReceipt[]] = [requested];
+  if (scheduled && effectiveAt !== undefined) {
+    await enqueueExecution(trx, options, plan.id, effectiveAt);
+    audits.push(
+      await record({
+        action: AUDIT_ACTION.PERSON_OFFBOARDING_SCHEDULED,
+        objectType: AUDIT_OBJECT_TYPE.PERSON,
+        objectId: Number(target.person.id),
+        details,
+      }),
+    );
+  }
+  return { plan, audits };
 }
 
 export async function approveOffboarding(
@@ -434,7 +468,7 @@ export async function approveOffboarding(
           .where("object_type", "=", AUDIT_OBJECT_TYPE.PERSON)
           .where("object_id", "=", targetPersonId)
           .where("action", "=", AUDIT_ACTION.PERSON_OFFBOARDING_SCHEDULED)
-          .where("actor_kind", "=", "user")
+          .where("actor_kind", "in", ["user", "agent"])
           .where("actor_id", "=", String(admin.personId))
           .where(sql<string>`details->>'planId'`, "=", plan.id)
           .where(sql<string | null>`details->>'previousEffectiveAt'`, "is not", null)

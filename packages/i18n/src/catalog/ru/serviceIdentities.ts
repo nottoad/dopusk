@@ -103,6 +103,8 @@ export const serviceIdentities = {
   "serviceIdentities.agents.scope.request": "Подача заявок на\u00a0доступ (mcp:request)",
   "serviceIdentities.agents.scope.approve": "Решения по\u00a0обычным заявкам (mcp:approve)",
   "serviceIdentities.agents.scope.drift": "Чтение и\u00a0разбор дрейфа (mcp:drift)",
+  "serviceIdentities.agents.scope.offboard":
+    "Проверка и\u00a0отключение сотрудников (mcp:offboard)",
   "serviceIdentities.agents.issue.title": "Выпустить ключ агента",
   "serviceIdentities.agents.issue.description":
     "Ключ показывается один раз после выпуска. Храните его в\u00a0тайне.",

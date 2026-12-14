@@ -1,4 +1,5 @@
 import {
+  ADMIN_AGENT_SCOPES,
   AGENT_SCOPES,
   type AgentCredential,
   type AgentScope,
@@ -41,6 +42,7 @@ const SCOPE_LABEL_KEY: Record<AgentScope, TranslationKey> = {
   "mcp:request": "serviceIdentities.agents.scope.request",
   "mcp:approve": "serviceIdentities.agents.scope.approve",
   "mcp:drift": "serviceIdentities.agents.scope.drift",
+  "mcp:offboard": "serviceIdentities.agents.scope.offboard",
 };
 
 function getCredentialStatus(cred: AgentCredential): "active" | "expired" | "revoked" {
@@ -80,7 +82,7 @@ export function MyAgentCredentialsPanel({ open, onClose }: { open: boolean; onCl
   const agentsEnabled = settingsQuery.data?.agentsEnabled === true;
   const availableScopes: readonly AgentScope[] = isAdmin
     ? AGENT_SCOPES
-    : AGENT_SCOPES.filter((scope) => scope !== "mcp:drift");
+    : AGENT_SCOPES.filter((scope) => !ADMIN_AGENT_SCOPES.some((admin) => admin === scope));
 
   const { reset: resetIssueMutation } = issueMutation;
 

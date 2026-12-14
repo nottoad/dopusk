@@ -347,6 +347,10 @@ export const reason = {
     "このメンバーのオフボーディングで、承認または実行日時を待っているものはありません",
   "reason.auth.offboarding_not_pending": "このオフボーディングはすでに承認されています",
   "reason.auth.offboarding_not_scheduled": "このオフボーディングはまだ承認されていません",
+  "reason.auth.admin_target": "管理者のオフボーディングはパネルでのみ行えます",
+  "reason.auth.service_identity_target": "サービスIDはオフボーディングではなく廃止します",
+  "reason.auth.idempotency_conflict":
+    "この再試行キーは別の値で既に使用されています。新しいキーを使ってください",
   "reason.auth.account_exists": "このメンバーは既にアカウントを持っています",
   "reason.auth.no_approved_item": "承認された項目はまだありません",
   "reason.auth.account_not_failed": "アカウント作成の再試行は、失敗後にのみ可能です",

@@ -18,6 +18,7 @@ import {
   createOutbox,
   DISABLE_ACCOUNT_PRIORITY,
   decideRequestItemWithExtension,
+  executeMcpOffboarding,
   executeSyncGrant,
   failSyncGrant,
   getPersonCard,
@@ -26,6 +27,7 @@ import {
   type OutboxService,
   type OutboxTaskFor,
   offboardPerson,
+  previewOffboarding,
   recalculateOffboardingStatus,
   retireMyServiceIdentity,
   retryGrant,
@@ -2710,5 +2712,926 @@ systems:
       .execute();
     expect(syncTasks).toHaveLength(1);
     expect(syncTasks[0]?.status).toBe("queued");
+  });
+  describe("preview of an offboarding", () => {
+    let agentActor: Actor;
+    const previewOptions = () => ({ clock, systems: minimalConfig.systems });
+
+    beforeAll(() => {
+      agentActor = {
+        kind: "agent",
+        agentId: crypto.randomUUID(),
+        login: "offboard.admin1",
+        personId: Number(adminPersonId),
+        role: "admin",
+      };
+    });
+
+    const writeCounts = async () => {
+      const count = async (
+        table: "request" | "offboarding_plan" | "outbox_task" | "audit_event" | "request_item",
+      ) =>
+        Number(
+          (
+            await db
+              .selectFrom(table)
+              .select((eb) => eb.fn.countAll<string>().as("n"))
+              .executeTakeFirstOrThrow()
+          ).n,
+        );
+      return {
+        request: await count("request"),
+        requestItem: await count("request_item"),
+        plan: await count("offboarding_plan"),
+        outbox: await count("outbox_task"),
+        audit: await count("audit_event"),
+      };
+    };
+
+    const seedServiceIdentity = async (login: string, ownerId: string) =>
+      (
+        await db
+          .insertInto("person")
+          .values({
+            login,
+            full_name: `Service ${login}`,
+            kind: "service",
+            status: "active",
+            owner_id: ownerId,
+            purpose: "Nightly export",
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id;
+
+    const seedGrant = async (personId: string, entitlementId: string, status: string) =>
+      (
+        await db
+          .insertInto("access_grant")
+          .values({
+            person_id: personId,
+            entitlement_id: entitlementId,
+            origin: "import",
+            status,
+            valid_from: clock.now(),
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id;
+
+    it("lists what offboarding would do and writes nothing, matching the offboarding that follows", async () => {
+      const target = await createPersonWithUser({
+        login: "preview.leaver",
+        fullName: "Preview Leaver",
+        email: "preview.leaver@example.com",
+      });
+      const successor = await createPersonWithUser({
+        login: "preview.successor",
+        fullName: "Preview Successor",
+        email: "preview.successor@example.com",
+      });
+      const accounts = await db
+        .insertInto("external_account")
+        .values([
+          {
+            system_id: kcSystemId,
+            external_id: "kc-preview-leaver",
+            login: "preview.leaver",
+            person_id: target.personId,
+          },
+          {
+            system_id: glSystemId,
+            external_id: "gl-preview-leaver",
+            login: "preview.leaver",
+            person_id: target.personId,
+          },
+        ])
+        .returning("id")
+        .execute();
+      const activeGrant = await seedGrant(target.personId, kcEntId, "active");
+      const pendingGrant = await seedGrant(target.personId, glEntId, "pending");
+      const access = await db
+        .insertInto("request")
+        .values({
+          kind: "access",
+          author_id: target.personId,
+          beneficiary_id: target.personId,
+          justification: "Reports",
+          status: "pending",
+          created_at: clock.now(),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const item = await db
+        .insertInto("request_item")
+        .values({
+          request_id: access.id,
+          entitlement_id: passiveEntId,
+          kind: "grant",
+          status: "pending",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const bundle = await db
+        .insertInto("access_bundle")
+        .values({ code: "preview-bundle", name: "Preview Bundle" })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const bundleGrant = await db
+        .insertInto("bundle_grant")
+        .values({ person_id: target.personId, bundle_id: bundle.id, request_id: access.id })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const sys = await createOwnershipSystem("preview-owned-sys");
+      const ent = await createOwnershipEntitlement(sys.id, "preview-owned-ent");
+      await db
+        .insertInto("system_owner")
+        .values({ system_id: sys.id, person_id: target.personId })
+        .execute();
+      await db
+        .insertInto("entitlement_owner")
+        .values({ entitlement_id: ent, person_id: target.personId })
+        .execute();
+      const si = await seedServiceIdentity("preview.leaver.bot", target.personId);
+
+      const before = await writeCounts();
+      const preview = await previewOffboarding(
+        db,
+        agentActor,
+        { personId: Number(target.personId) },
+        previewOptions(),
+      );
+      expect(await writeCounts()).toEqual(before);
+
+      expect(preview).toMatchObject({
+        person: { id: Number(target.personId), login: "preview.leaver", status: "active" },
+        requiresApproval: false,
+        outcome: "offboarded",
+        blockers: ["confirmation_required"],
+        accounts: accounts.map((account) => ({ accountId: Number(account.id), protected: false })),
+        grants: [
+          { grantId: Number(activeGrant), entitlementId: Number(kcEntId), status: "active" },
+          { grantId: Number(pendingGrant), entitlementId: Number(glEntId), status: "pending" },
+        ],
+        bundles: [
+          {
+            bundleGrantId: Number(bundleGrant.id),
+            bundleId: Number(bundle.id),
+            bundleCode: "preview-bundle",
+          },
+        ],
+        pendingItems: [
+          {
+            itemId: Number(item.id),
+            requestId: Number(access.id),
+            entitlementName: "Passive Read",
+          },
+        ],
+        ownedSystems: [{ system: { code: "preview-owned-sys" } }],
+        ownedEntitlements: [{ entitlementId: Number(ent) }],
+        serviceIdentities: [
+          {
+            person: { id: Number(si), kind: "service" },
+            action: "retire",
+            protectedAccount: false,
+          },
+        ],
+      });
+      expect(preview.ownedSystems[0]).not.toHaveProperty("toPersonId");
+      expect(preview.planDigest).toMatch(/^[0-9a-f]{64}$/);
+
+      const again = await previewOffboarding(
+        db,
+        agentActor,
+        { personId: Number(target.personId) },
+        previewOptions(),
+      );
+      expect(again.planDigest).toBe(preview.planDigest);
+
+      const handedOver = await previewOffboarding(
+        db,
+        agentActor,
+        {
+          personId: Number(target.personId),
+          ownershipTransfer: { defaultToPersonId: Number(successor.personId) },
+        },
+        previewOptions(),
+      );
+      expect(handedOver).toMatchObject({
+        blockers: [],
+        ownedSystems: [{ toPersonId: Number(successor.personId) }],
+        ownedEntitlements: [{ toPersonId: Number(successor.personId) }],
+        serviceIdentities: [{ action: "transfer", toPersonId: Number(successor.personId) }],
+      });
+      expect(handedOver.planDigest).not.toBe(preview.planDigest);
+      expect(await writeCounts()).toEqual(before);
+
+      await offboardPerson(
+        db,
+        adminActor,
+        Number(target.personId),
+        { justification: "Leaves" },
+        { clock, outbox, connectorSchemas },
+      );
+      const offboarded = await db
+        .selectFrom("audit_event")
+        .select("details")
+        .where("action", "=", AUDIT_ACTION.PERSON_OFFBOARDED)
+        .where("object_id", "=", target.personId)
+        .executeTakeFirstOrThrow();
+      expect(offboarded.details).toMatchObject({
+        revokedGrantIds: preview.grants.map((grant) => grant.grantId),
+        cancelledItemIds: preview.pendingItems.map((pending) => pending.itemId),
+        removedSystemOwnershipIds: [Number(sys.id)],
+        removedEntitlementOwnershipIds: [Number(ent)],
+        retiredServiceIdentityIds: [Number(si)],
+      });
+      const bundleAfter = await db
+        .selectFrom("bundle_grant")
+        .select("status")
+        .where("id", "=", bundleGrant.id)
+        .executeTakeFirstOrThrow();
+      expect(bundleAfter.status).toBe("revoked");
+    });
+
+    it("flags exactly the accounts the worker would refuse to disable", async () => {
+      const target = await createPersonWithUser({
+        login: "preview.guarded",
+        fullName: "Preview Guarded",
+        email: "preview.guarded@example.com",
+      });
+      const emailSys = await createOwnershipSystem("preview-email-sys");
+      const rows = await db
+        .insertInto("external_account")
+        .values([
+          {
+            system_id: kcSystemId,
+            external_id: "kc-guarded",
+            login: "preview.guarded",
+            person_id: target.personId,
+          },
+          {
+            system_id: glSystemId,
+            external_id: "gl-token-bot",
+            login: "preview.guarded",
+            person_id: target.personId,
+          },
+          {
+            system_id: emailSys.id,
+            external_id: "admin2@example.com",
+            login: null,
+            person_id: target.personId,
+          },
+          {
+            system_id: passiveSystemId,
+            external_id: "p-guarded",
+            login: "preview.guarded",
+            person_id: target.personId,
+          },
+        ])
+        .returning(["id", "external_id"])
+        .execute();
+      await db
+        .insertInto("external_object")
+        .values({
+          system_id: glSystemId,
+          kind: "account",
+          external_id: "gl-token-bot",
+          attrs: JSON.stringify({ tokenAccount: true }),
+        })
+        .execute();
+      const guardedSystems = minimalConfig.systems.map((system) =>
+        system.code === "keycloak"
+          ? { ...system, connection: { ...system.connection, protectedAccounts: ["KC-Guarded"] } }
+          : system,
+      );
+
+      const preview = await previewOffboarding(
+        db,
+        agentActor,
+        { personId: Number(target.personId) },
+        { clock, systems: guardedSystems },
+      );
+      expect(
+        preview.accounts.map(({ accountId, protected: guarded }) => [accountId, guarded]),
+      ).toEqual(rows.map((row) => [Number(row.id), row.external_id !== "p-guarded"]));
+      expect(preview.blockers).toEqual(["protected_account"]);
+
+      const unguarded = await previewOffboarding(
+        db,
+        agentActor,
+        { personId: Number(target.personId) },
+        previewOptions(),
+      );
+      expect(
+        unguarded.accounts.find((account) => account.system.code === "keycloak")?.protected,
+      ).toBe(false);
+      expect(unguarded.planDigest).not.toBe(preview.planDigest);
+
+      const plain = await createPersonWithUser({
+        login: "preview.plain",
+        fullName: "Preview Plain",
+        email: "preview.plain@example.com",
+      });
+      await db
+        .insertInto("external_account")
+        .values({
+          system_id: kcSystemId,
+          external_id: "kc-plain",
+          login: "preview.plain",
+          person_id: plain.personId,
+        })
+        .execute();
+      const plainPreview = await previewOffboarding(
+        db,
+        agentActor,
+        { personId: Number(plain.personId) },
+        { clock, systems: guardedSystems },
+      );
+      expect(plainPreview).toMatchObject({ blockers: [], accounts: [{ protected: false }] });
+    });
+
+    it("changes the plan digest with every grant, ownership, account, setting and parameter it depends on", async () => {
+      const target = await createPersonWithUser({
+        login: "preview.digest",
+        fullName: "Preview Digest",
+        email: "preview.digest@example.com",
+      });
+      const successor = await createPersonWithUser({
+        login: "preview.digest.successor",
+        fullName: "Preview Digest Successor",
+        email: "preview.digest.successor@example.com",
+      });
+      const account = await db
+        .insertInto("external_account")
+        .values({
+          system_id: kcSystemId,
+          external_id: "kc-digest",
+          login: "preview.digest",
+          person_id: target.personId,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const grant = await seedGrant(target.personId, kcEntId, "active");
+      const sys = await createOwnershipSystem("preview-digest-sys");
+      const personId = Number(target.personId);
+      const digestOf = async (input: Record<string, unknown> = {}) =>
+        (await previewOffboarding(db, agentActor, { personId, ...input }, previewOptions()))
+          .planDigest;
+
+      const baseline = await digestOf();
+      const seen = new Set([baseline]);
+      const expectChange = async (change: () => Promise<unknown>, undo: () => Promise<unknown>) => {
+        await change();
+        const changed = await digestOf();
+        expect(seen.has(changed)).toBe(false);
+        seen.add(changed);
+        await undo();
+        expect(await digestOf()).toBe(baseline);
+      };
+
+      await expectChange(
+        () =>
+          db
+            .updateTable("access_grant")
+            .set({ status: "failed" })
+            .where("id", "=", grant)
+            .execute(),
+        () =>
+          db
+            .updateTable("access_grant")
+            .set({ status: "active" })
+            .where("id", "=", grant)
+            .execute(),
+      );
+      let extraGrant = "";
+      await expectChange(
+        async () => {
+          extraGrant = await seedGrant(target.personId, glEntId, "pending");
+        },
+        () => db.deleteFrom("access_grant").where("id", "=", extraGrant).execute(),
+      );
+      await expectChange(
+        () =>
+          db
+            .insertInto("system_owner")
+            .values({ system_id: sys.id, person_id: target.personId })
+            .execute(),
+        () => db.deleteFrom("system_owner").where("system_id", "=", sys.id).execute(),
+      );
+      await expectChange(
+        () =>
+          db
+            .updateTable("external_account")
+            .set({ login: "preview.digest.renamed" })
+            .where("id", "=", account.id)
+            .execute(),
+        () =>
+          db
+            .updateTable("external_account")
+            .set({ login: "preview.digest" })
+            .where("id", "=", account.id)
+            .execute(),
+      );
+      await expectChange(
+        () =>
+          db
+            .insertInto("setting")
+            .values({ key: "offboardingRequiresApproval", value: "true" })
+            .onConflict((oc) => oc.column("key").doUpdateSet({ value: "true" }))
+            .execute(),
+        () => db.deleteFrom("setting").where("key", "=", "offboardingRequiresApproval").execute(),
+      );
+
+      for (const input of [
+        { ownershipTransfer: { defaultToPersonId: Number(successor.personId) } },
+        { allowRetireServiceIdentities: true },
+      ]) {
+        const changed = await digestOf(input);
+        expect(seen.has(changed)).toBe(false);
+        seen.add(changed);
+      }
+      expect(await digestOf({ ownershipTransfer: {} })).toBe(baseline);
+    });
+
+    it("names every refusal of an agent offboarding as a blocker", async () => {
+      const blockersOf = async (personId: string | number) =>
+        (await previewOffboarding(db, agentActor, { personId: Number(personId) }, previewOptions()))
+          .blockers;
+
+      expect(await blockersOf(adminPersonId)).toEqual(["own_account", "admin_target"]);
+      expect(await blockersOf(secondAdminPersonId)).toEqual(["admin_target"]);
+      await db
+        .updateTable("auth_user")
+        .set({ banned: true })
+        .where("person_id", "=", adminPersonId)
+        .execute();
+      try {
+        expect(await blockersOf(secondAdminPersonId)).toEqual(["last_admin", "admin_target"]);
+      } finally {
+        await db
+          .updateTable("auth_user")
+          .set({ banned: false })
+          .where("person_id", "=", adminPersonId)
+          .execute();
+      }
+
+      const owner = await createPersonWithUser({
+        login: "preview.si.owner",
+        fullName: "Preview SI Owner",
+        email: "preview.si.owner@example.com",
+      });
+      expect(
+        await blockersOf(await seedServiceIdentity("preview.si.target", owner.personId)),
+      ).toEqual(["service_identity_target"]);
+
+      const gone = await createPersonWithUser({
+        login: "preview.gone",
+        fullName: "Preview Gone",
+        email: "preview.gone@example.com",
+      });
+      await db
+        .updateTable("person")
+        .set({ status: "disabled", disabled_at: clock.now() })
+        .where("id", "=", gone.personId)
+        .execute();
+      expect(await blockersOf(gone.personId)).toEqual(["person_disabled"]);
+
+      const planned = await createPersonWithUser({
+        login: "preview.planned",
+        fullName: "Preview Planned",
+        email: "preview.planned@example.com",
+      });
+      await db
+        .insertInto("offboarding_plan")
+        .values({
+          person_id: planned.personId,
+          status: "pending_approval",
+          justification: "Leaves",
+          initiated_by: secondAdminPersonId,
+          created_at: clock.now(),
+          updated_at: clock.now(),
+        })
+        .execute();
+      expect(await blockersOf(planned.personId)).toEqual(["offboarding_already_open"]);
+
+      await expect(
+        previewOffboarding(
+          db,
+          regularActor,
+          { personId: Number(planned.personId) },
+          previewOptions(),
+        ),
+      ).rejects.toMatchObject({ code: "forbidden", details: { reason: "admin_required" } });
+      await expect(
+        previewOffboarding(
+          db,
+          { ...(agentActor as Extract<Actor, { kind: "agent" }>), role: "user" },
+          { personId: Number(planned.personId) },
+          previewOptions(),
+        ),
+      ).rejects.toMatchObject({ code: "forbidden" });
+    });
+
+    describe("execution through an agent", () => {
+      let executor: Extract<Actor, { kind: "agent" }>;
+      let keySeq = 0;
+      const newKey = () => {
+        keySeq += 1;
+        return `offboard-key-${keySeq}`;
+      };
+      const executeOptions = () => ({
+        clock,
+        outbox,
+        connectorSchemas,
+        boss,
+        systems: minimalConfig.systems,
+      });
+
+      beforeAll(async () => {
+        const id = crypto.randomUUID();
+        await db
+          .insertInto("agent_token")
+          .values({
+            id,
+            person_id: adminPersonId,
+            auth_user_id: "u-offboard.admin1",
+            token_hash: id.replaceAll("-", "").repeat(2),
+            scopes: ["mcp:offboard"],
+            created_at: clock.now(),
+            expires_at: new Date(clock.now().getTime() + 86_400_000),
+          })
+          .execute();
+        executor = {
+          kind: "agent",
+          agentId: id,
+          login: "offboard.admin1",
+          personId: Number(adminPersonId),
+          role: "admin",
+        };
+      });
+
+      const previewFor = (input: { personId: number } & Record<string, unknown>) =>
+        previewOffboarding(db, executor, input, executeOptions());
+      const execute = (
+        body: Parameters<typeof executeMcpOffboarding>[2],
+        actor: Actor = executor,
+      ) => executeMcpOffboarding(db, actor, body, executeOptions());
+      const attempt = async (personId: string, input: Record<string, unknown> = {}) => {
+        const preview = await previewFor({ personId: Number(personId), ...input });
+        return execute({
+          personId: Number(personId),
+          ...input,
+          justification: "Leaves the company",
+          planDigest: preview.planDigest,
+          idempotencyKey: newKey(),
+        });
+      };
+      const statusOf = async (personId: string) =>
+        (
+          await db
+            .selectFrom("person")
+            .select("status")
+            .where("id", "=", personId)
+            .executeTakeFirstOrThrow()
+        ).status;
+      const offboardedEvents = (personId: string) =>
+        db
+          .selectFrom("audit_event")
+          .select(["actor_kind", "actor_id", "details"])
+          .where("action", "=", AUDIT_ACTION.PERSON_OFFBOARDED)
+          .where("object_id", "=", personId)
+          .execute();
+      const settledKeys = async () =>
+        (
+          await db
+            .selectFrom("mcp_idempotency")
+            .select(["idempotency_key", "response_json"])
+            .where("credential_id", "=", executor.agentId)
+            .orderBy("idempotency_key")
+            .execute()
+        ).map((row) => [row.idempotency_key, row.response_json]);
+
+      it("offboards a previewed person once and answers a repeated key with the same result", async () => {
+        const target = await createPersonWithUser({
+          login: "exec.leaver",
+          fullName: "Exec Leaver",
+          email: "exec.leaver@example.com",
+        });
+        const other = await createPersonWithUser({
+          login: "exec.other",
+          fullName: "Exec Other",
+          email: "exec.other@example.com",
+        });
+        await db
+          .insertInto("external_account")
+          .values({
+            system_id: kcSystemId,
+            external_id: "kc-exec-leaver",
+            login: "exec.leaver",
+            person_id: target.personId,
+          })
+          .execute();
+        const grant = await seedGrant(target.personId, kcEntId, "active");
+        const preview = await previewFor({ personId: Number(target.personId) });
+        expect(preview).toMatchObject({ blockers: [], outcome: "offboarded" });
+
+        const body = {
+          personId: Number(target.personId),
+          justification: "Leaves the company",
+          planDigest: preview.planDigest,
+          idempotencyKey: newKey(),
+        };
+        const result = await execute(body);
+        expect(result).toEqual({
+          personId: Number(target.personId),
+          status: "offboarded",
+          planDigest: preview.planDigest,
+          requestId: expect.any(Number),
+        });
+        expect(await statusOf(target.personId)).toBe("disabled");
+        expect(await offboardedEvents(target.personId)).toEqual([
+          {
+            actor_kind: "agent",
+            actor_id: adminPersonId,
+            details: expect.objectContaining({
+              credentialId: executor.agentId,
+              planDigest: preview.planDigest,
+              idempotencyKey: body.idempotencyKey,
+              comment: "Leaves the company",
+              requestId: result.requestId,
+              revokedGrantIds: [Number(grant)],
+            }),
+          },
+        ]);
+
+        const settled = await settledKeys();
+        const before = await writeCounts();
+        expect(await execute(body)).toEqual(result);
+        for (const changed of [
+          { justification: "Another reason" },
+          { personId: Number(other.personId) },
+          { allowRetireServiceIdentities: true },
+          { planDigest: "0".repeat(64) },
+        ]) {
+          await expect(execute({ ...body, ...changed })).rejects.toMatchObject({
+            code: "conflict",
+            details: { reason: "idempotency_conflict" },
+          });
+        }
+        expect(await writeCounts()).toEqual(before);
+        expect(await settledKeys()).toEqual(settled);
+        expect(await statusOf(other.personId)).toBe("active");
+        expect(await offboardedEvents(target.personId)).toHaveLength(1);
+
+        await expect(execute({ ...body, idempotencyKey: newKey() })).rejects.toMatchObject({
+          code: "conflict",
+          details: { reason: "person_disabled" },
+        });
+      });
+
+      it("refuses a plan that changed since the preview and keeps the person active", async () => {
+        const target = await createPersonWithUser({
+          login: "exec.stale",
+          fullName: "Exec Stale",
+          email: "exec.stale@example.com",
+        });
+        const successor = await createPersonWithUser({
+          login: "exec.stale.successor",
+          fullName: "Exec Stale Successor",
+          email: "exec.stale.successor@example.com",
+        });
+        await seedGrant(target.personId, kcEntId, "active");
+        const personId = Number(target.personId);
+        const preview = await previewFor({ personId });
+        const key = newKey();
+        const before = await writeCounts();
+
+        await expect(
+          execute({
+            personId,
+            ownershipTransfer: { defaultToPersonId: Number(successor.personId) },
+            justification: "Leaves",
+            planDigest: preview.planDigest,
+            idempotencyKey: key,
+          }),
+        ).rejects.toMatchObject({ code: "conflict", details: { reason: "stale_revision" } });
+        await seedGrant(target.personId, glEntId, "pending");
+        await expect(
+          execute({
+            personId,
+            justification: "Leaves",
+            planDigest: preview.planDigest,
+            idempotencyKey: key,
+          }),
+        ).rejects.toMatchObject({ code: "conflict", details: { reason: "stale_revision" } });
+        expect(await statusOf(target.personId)).toBe("active");
+        expect(await writeCounts()).toEqual(before);
+
+        const fresh = await previewFor({ personId });
+        expect(
+          await execute({
+            personId,
+            justification: "Leaves",
+            planDigest: fresh.planDigest,
+            idempotencyKey: key,
+          }),
+        ).toMatchObject({ status: "offboarded", planDigest: fresh.planDigest });
+        expect(await statusOf(target.personId)).toBe("disabled");
+      });
+
+      it("refuses an admin, a service identity, a protected account and an unconfirmed retirement before disabling anyone", async () => {
+        const owner = await createPersonWithUser({
+          login: "exec.si.owner",
+          fullName: "Exec SI Owner",
+          email: "exec.si.owner@example.com",
+        });
+        const serviceIdentity = await seedServiceIdentity("exec.si", owner.personId);
+        const guarded = await createPersonWithUser({
+          login: "exec.guarded",
+          fullName: "Exec Guarded",
+          email: "exec.guarded@example.com",
+        });
+        await db
+          .insertInto("external_account")
+          .values({
+            system_id: glSystemId,
+            external_id: "gl-exec-guarded",
+            login: "exec.guarded",
+            person_id: guarded.personId,
+          })
+          .execute();
+        await db
+          .insertInto("external_object")
+          .values({
+            system_id: glSystemId,
+            kind: "account",
+            external_id: "gl-exec-guarded",
+            parent_external_id: "",
+            name: "exec.guarded",
+            attrs: JSON.stringify({ tokenAccount: true }),
+          })
+          .execute();
+        const before = await writeCounts();
+
+        for (const [personId, reason] of [
+          [secondAdminPersonId, "admin_target"],
+          [serviceIdentity, "service_identity_target"],
+          [guarded.personId, "protected_account"],
+          [owner.personId, "confirmation_required"],
+        ] as const) {
+          await expect(attempt(personId)).rejects.toMatchObject({
+            code: "conflict",
+            details: { reason },
+          });
+          expect(await statusOf(personId)).toBe("active");
+        }
+        await expect(
+          execute({
+            personId: Number(adminPersonId),
+            justification: "Leaves",
+            planDigest: "0".repeat(64),
+            idempotencyKey: newKey(),
+          }),
+        ).rejects.toMatchObject({ code: "forbidden", details: { reason: "own_account" } });
+        for (const actor of [adminActor, { ...executor, role: "user" as const }]) {
+          await expect(
+            execute(
+              {
+                personId: Number(owner.personId),
+                justification: "Leaves",
+                planDigest: "0".repeat(64),
+                idempotencyKey: newKey(),
+              },
+              actor,
+            ),
+          ).rejects.toMatchObject({ code: "forbidden" });
+        }
+        expect(await writeCounts()).toEqual(before);
+        expect(await statusOf(owner.personId)).toBe("active");
+
+        expect(await attempt(owner.personId, { allowRetireServiceIdentities: true })).toMatchObject(
+          {
+            status: "offboarded",
+          },
+        );
+        expect(await statusOf(owner.personId)).toBe("disabled");
+        expect(await statusOf(serviceIdentity)).toBe("disabled");
+      });
+
+      it("waits for the owner's service identities before recomputing the plan, so an account protected meanwhile refuses the run", async () => {
+        const owner = await createPersonWithUser({
+          login: "exec.si.race",
+          fullName: "Exec SI Race",
+          email: "exec.si.race@example.com",
+        });
+        const serviceIdentity = await seedServiceIdentity("exec.si.race.bot", owner.personId);
+        const personId = Number(owner.personId);
+        const preview = await previewFor({ personId, allowRetireServiceIdentities: true });
+        expect(preview.blockers).toEqual([]);
+
+        const blockerDb = openNamedDb(tdb.appUrl, "exec-si-blocker");
+        const runDb = openNamedDb(tdb.appUrl, "exec-si-run");
+        const held = holdTransaction(blockerDb, async (trx) => {
+          await trx
+            .selectFrom("person")
+            .select("id")
+            .where("id", "=", serviceIdentity)
+            .forUpdate()
+            .executeTakeFirstOrThrow();
+          await trx
+            .insertInto("external_account")
+            .values({
+              system_id: glSystemId,
+              external_id: "gl-exec-si-race",
+              login: "exec.si.race.bot",
+              person_id: serviceIdentity,
+            })
+            .execute();
+          await trx
+            .insertInto("external_object")
+            .values({
+              system_id: glSystemId,
+              kind: "account",
+              external_id: "gl-exec-si-race",
+              parent_external_id: "",
+              name: "exec.si.race.bot",
+              attrs: JSON.stringify({ tokenAccount: true }),
+            })
+            .execute();
+        });
+        try {
+          await held.held;
+          let settled = false;
+          const run = Promise.allSettled([
+            executeMcpOffboarding(
+              runDb,
+              executor,
+              {
+                personId,
+                allowRetireServiceIdentities: true,
+                justification: "Leaves",
+                planDigest: preview.planDigest,
+                idempotencyKey: newKey(),
+              },
+              executeOptions(),
+            ),
+          ]).then(([outcome]) => outcome);
+          void run.then(() => {
+            settled = true;
+          });
+          expect(
+            await waitForLockWait({
+              observer: tdb.ownerDb,
+              waiter: "exec-si-run",
+              blocker: "exec-si-blocker",
+              settled: () => settled,
+            }),
+          ).toBe("waited");
+          held.release();
+          await held.done;
+
+          expect(await run).toMatchObject({
+            status: "rejected",
+            reason: { code: "conflict", details: { reason: "protected_account" } },
+          });
+          expect(await statusOf(owner.personId)).toBe("active");
+          expect(await statusOf(serviceIdentity)).toBe("active");
+        } finally {
+          held.release();
+          await held.done.catch(() => {});
+          await blockerDb.destroy();
+          await runDb.destroy();
+        }
+      });
+
+      it("settles two concurrent calls with the same key as one offboarding", async () => {
+        const target = await createPersonWithUser({
+          login: "exec.race",
+          fullName: "Exec Race",
+          email: "exec.race@example.com",
+        });
+        await seedGrant(target.personId, kcEntId, "active");
+        const preview = await previewFor({ personId: Number(target.personId) });
+        const body = {
+          personId: Number(target.personId),
+          justification: "Leaves",
+          planDigest: preview.planDigest,
+          idempotencyKey: newKey(),
+        };
+
+        const [first, second] = await Promise.all([execute(body), execute(body)]);
+        expect(second).toEqual(first);
+        expect(first.status).toBe("offboarded");
+        expect(await offboardedEvents(target.personId)).toHaveLength(1);
+        const requests = await db
+          .selectFrom("request")
+          .select("id")
+          .where("beneficiary_id", "=", target.personId)
+          .where("kind", "=", "offboarding")
+          .execute();
+        expect(requests).toEqual([{ id: String(first.requestId) }]);
+      });
+    });
   });
 });

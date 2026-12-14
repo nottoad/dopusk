@@ -477,3 +477,110 @@ export const offboardRetryResponseSchema = z.object({
   tasks: z.array(positiveIdSchema),
 });
 export type OffboardRetryResponse = z.infer<typeof offboardRetryResponseSchema>;
+
+// No effective date: a plan scheduled by an agent would run later without the agent's refusals.
+export const offboardPreviewQuerySchema = z.object({
+  personId: positiveIdSchema,
+  ownershipTransfer: offboardOwnershipTransferSchema.optional(),
+  allowRetireServiceIdentities: z.boolean().optional(),
+});
+export type OffboardPreviewQuery = z.infer<typeof offboardPreviewQuerySchema>;
+
+// Every condition that refuses the offboarding through MCP; the panel decides the rest.
+export const offboardPreviewBlockerSchema = z.enum([
+  "own_account",
+  "person_disabled",
+  "last_admin",
+  "admin_target",
+  "service_identity_target",
+  "protected_account",
+  "offboarding_already_open",
+  "confirmation_required",
+]);
+export type OffboardPreviewBlocker = z.infer<typeof offboardPreviewBlockerSchema>;
+
+export const planDigestSchema = z.string().regex(/^[0-9a-f]{64}$/);
+
+export const offboardOutcomeSchema = z.enum(["offboarded", "pending_approval"]);
+export type OffboardOutcome = z.infer<typeof offboardOutcomeSchema>;
+
+export const offboardPreviewSchema = z.object({
+  person: personSummarySchema,
+  planDigest: planDigestSchema,
+  requiresApproval: z.boolean(),
+  outcome: offboardOutcomeSchema,
+  blockers: z.array(offboardPreviewBlockerSchema),
+  accounts: z.array(
+    z.object({
+      accountId: positiveIdSchema,
+      system: systemSummaryRefSchema,
+      login: z.string().optional(),
+      protected: z.boolean(),
+    }),
+  ),
+  grants: z.array(
+    z.object({
+      grantId: positiveIdSchema,
+      entitlementId: positiveIdSchema,
+      entitlementName: z.string(),
+      system: systemSummaryRefSchema,
+      status: grantStatusSchema,
+    }),
+  ),
+  bundles: z.array(
+    z.object({
+      bundleGrantId: positiveIdSchema,
+      bundleId: positiveIdSchema,
+      bundleCode: z.string(),
+      bundleName: z.string(),
+    }),
+  ),
+  pendingItems: z.array(
+    z.object({
+      itemId: positiveIdSchema,
+      requestId: positiveIdSchema,
+      entitlementName: z.string(),
+    }),
+  ),
+  ownedSystems: z.array(
+    z.object({
+      system: systemSummaryRefSchema,
+      toPersonId: positiveIdSchema.optional(),
+    }),
+  ),
+  ownedEntitlements: z.array(
+    z.object({
+      entitlementId: positiveIdSchema,
+      entitlementName: z.string(),
+      system: systemSummaryRefSchema,
+      toPersonId: positiveIdSchema.optional(),
+    }),
+  ),
+  serviceIdentities: z.array(
+    z.object({
+      person: personSummarySchema,
+      action: z.enum(["transfer", "retire"]),
+      toPersonId: positiveIdSchema.optional(),
+      protectedAccount: z.boolean(),
+    }),
+  ),
+});
+export type OffboardPreview = z.infer<typeof offboardPreviewSchema>;
+
+export const idempotencyKeySchema = z.string().regex(/^[A-Za-z0-9._:-]{8,128}$/);
+
+export const mcpOffboardBodySchema = offboardPreviewQuerySchema.extend({
+  justification: z.string().min(1),
+  planDigest: planDigestSchema,
+  idempotencyKey: idempotencyKeySchema,
+});
+export type McpOffboardBody = z.infer<typeof mcpOffboardBodySchema>;
+
+export const mcpOffboardResponseSchema = z.object({
+  personId: positiveIdSchema,
+  status: offboardOutcomeSchema,
+  planDigest: planDigestSchema,
+  requestId: positiveIdSchema.optional(),
+  planId: positiveIdSchema.optional(),
+});
+export type McpOffboardResponse = z.infer<typeof mcpOffboardResponseSchema>;

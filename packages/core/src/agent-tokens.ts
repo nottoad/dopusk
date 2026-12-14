@@ -1,5 +1,6 @@
 import { systemClock } from "@dopusk/config";
 import {
+  ADMIN_AGENT_SCOPES,
   type AdminAgentCredentialsListQuery,
   type AdminAgentCredentialsListResponse,
   AGENT_SCOPES,
@@ -22,9 +23,8 @@ import { AppError } from "./errors";
 import { type RequestPrincipal, requireUser, toPersonSummary } from "./requests/common";
 import { readAgentsEnabled } from "./settings/read-key";
 
-// Only an administrator may use drift tools, so only an administrator may hold the drift scope.
 export function agentScopeAllowedForRole(scope: AgentScope, role: string): boolean {
-  return scope !== "mcp:drift" || role === "admin";
+  return role === "admin" || !ADMIN_AGENT_SCOPES.some((adminScope) => adminScope === scope);
 }
 
 export interface AgentIdentity {
