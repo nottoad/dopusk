@@ -160,7 +160,7 @@ function catalogQuery(db: CatalogDb, system?: string) {
   return system === undefined ? builder : builder.where("target_system.code", "=", system);
 }
 
-function requestableFilter(eb: CatalogEb) {
+export function requestableFilter(eb: CatalogEb) {
   return eb.and([
     eb("entitlement.is_requestable", "=", true),
     eb("entitlement.retired_at", "is", null),
@@ -460,7 +460,7 @@ function ownersFilter(eb: CatalogEb) {
   ]);
 }
 
-function ownedByFilter(eb: CatalogEb, personId: string) {
+export function ownedByFilter(eb: CatalogEb, personId: string) {
   return eb.or([
     eb.exists(
       eb

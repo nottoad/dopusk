@@ -19,6 +19,8 @@ app:
 bootstrapAdmin: ""
 reconcileCeiling: ""
 
+# Allows anonymous usage reports after an administrator chooses "Send anonymous usage reports"
+# in the setup wizard or Settings (nothing is sent until chosen). Set false to disable without asking.
 telemetry:
   enabled: true
 

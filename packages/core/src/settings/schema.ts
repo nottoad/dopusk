@@ -66,7 +66,7 @@ export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
   },
   extensionWindowDays: 14,
   defaultLanguage: "en",
-  telemetry: { enabled: true },
+  telemetry: { enabled: null },
   recertificationEnabled: false,
   recertificationPeriodDays: 90,
   recertificationDueDays: 14,

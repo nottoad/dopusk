@@ -39,7 +39,11 @@ import {
   type SettingsFormValues,
   validateSettingsForm,
 } from "../settings/settingsModel";
-import { UsageStatisticsPanel } from "../settings/UsageStatisticsPanel";
+import {
+  isTelemetryLocked,
+  telemetryChoiceKey,
+  UsageStatisticsPanel,
+} from "../settings/UsageStatisticsPanel";
 import { BlockErrorState } from "../shell/StateScreens";
 import { HelpPanel, StepActions, StepFrame } from "./SetupLayout";
 
@@ -47,7 +51,7 @@ interface SignInStepValues {
   registrationMode: SettingsFormValues["registrationMode"];
   allowedDomains: string[];
   defaultLanguage: Locale;
-  telemetryEnabled: boolean;
+  telemetryEnabled: boolean | null;
 }
 
 interface ConflictState {
@@ -125,6 +129,10 @@ export function SetupSignInStep({ onNext, onConfirm, open = false }: SetupSignIn
     [serverData, serverSettings, fullValues],
   );
   const domainsInvalid = validateSettingsForm(fullValues).allowedDomains;
+  const telemetryUnanswered =
+    serverData?.telemetry !== undefined &&
+    !isTelemetryLocked(serverData.telemetry) &&
+    values.telemetryEnabled === null;
   const warnings = useMemo(
     () => (serverData ? getTighteningWarnings(serverSettings, fullValues) : []),
     [serverData, serverSettings, fullValues],
@@ -159,10 +167,8 @@ export function SetupSignInStep({ onNext, onConfirm, open = false }: SetupSignIn
       ? {
           field: "telemetryEnabled",
           rule: t("settings.telemetry.title"),
-          was: t(
-            serverSettings.telemetry.enabled ? "settings.telemetry.on" : "settings.telemetry.off",
-          ),
-          willBe: t(values.telemetryEnabled ? "settings.telemetry.on" : "settings.telemetry.off"),
+          was: t(telemetryChoiceKey(serverSettings.telemetry.enabled)),
+          willBe: t(telemetryChoiceKey(values.telemetryEnabled)),
         }
       : null,
   ].filter((entry) => entry !== null);
@@ -190,14 +196,32 @@ export function SetupSignInStep({ onNext, onConfirm, open = false }: SetupSignIn
   const reload = async () => {
     preserveEditsOnReloadRef.current = true;
     const result = await settingsQuery.refetch();
-    if (result.isSuccess) {
+    if (result.isSuccess && result.data) {
+      if (
+        form.state.values.telemetryEnabled === null &&
+        result.data.settings.telemetry.enabled !== null
+      ) {
+        form.setFieldValue("telemetryEnabled", result.data.settings.telemetry.enabled);
+      }
       setConflict(null);
       return;
     }
     preserveEditsOnReloadRef.current = false;
   };
 
+  const focusTelemetry = () => {
+    document
+      .getElementById(`${baseId}-telemetry`)
+      ?.querySelector<HTMLElement>('[role="radio"]')
+      ?.focus();
+  };
+
   const confirmAndNext = () => {
+    if (telemetryUnanswered) {
+      setSubmitAttempted(true);
+      focusTelemetry();
+      return;
+    }
     onConfirm();
     onNext();
   };
@@ -207,6 +231,10 @@ export function SetupSignInStep({ onNext, onConfirm, open = false }: SetupSignIn
     setDialogError(undefined);
     if (domainsInvalid) {
       document.getElementById(`${baseId}-domains`)?.focus();
+      return;
+    }
+    if (telemetryUnanswered) {
+      focusTelemetry();
       return;
     }
     setConfirmOpen(true);
@@ -417,6 +445,10 @@ export function SetupSignInStep({ onNext, onConfirm, open = false }: SetupSignIn
             enabled={values.telemetryEnabled}
             modified={modified.has("telemetryEnabled")}
             onChange={(enabled) => form.setFieldValue("telemetryEnabled", enabled)}
+            controlId={`${baseId}-telemetry`}
+            error={
+              submitAttempted && telemetryUnanswered ? t("settings.telemetry.required") : undefined
+            }
           />
         ) : null}
       </StepFrame>
