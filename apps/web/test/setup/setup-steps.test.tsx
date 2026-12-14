@@ -1,3 +1,4 @@
+import type { AdminSettingsResponse } from "@dopusk/contract";
 import {
   createAdminSettingsResponse,
   createAdminSystemSummary,
@@ -316,10 +317,10 @@ describe("initial setup: step statuses, hints and count", () => {
 
   it("keeps the admin on sign-in until usage statistics are answered", async () => {
     const base = createAdminSettingsResponse({ revision: 1 });
-    let settings = {
+    let settings: AdminSettingsResponse = {
       ...base,
       settings: { ...base.settings, telemetry: { enabled: null } },
-      telemetry: { ...base.telemetry, reason: "unanswered" as const },
+      telemetry: { ...base.telemetry, reason: "unanswered" },
     };
     let sent: unknown;
     mockServer.use(
