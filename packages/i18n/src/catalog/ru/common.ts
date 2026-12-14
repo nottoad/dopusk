@@ -29,6 +29,8 @@ export const common = {
   "common.retry": "Повторить",
   "common.reset": "Сбросить",
   "common.resetFilters": "Сбросить фильтры",
+  "common.filters": "Фильтры",
+  "common.showCount": "Показать {count}",
   "common.clearSelection": "Снять выбор",
   "common.sending": "Отправляем…",
   "common.moreActions": "Ещё действия",

@@ -14,6 +14,7 @@
 [English](README.md) · [Русский](README.ru.md) · [简体中文](README.zh.md) · 日本語
 
 [![CI](https://github.com/nottoad/dopusk/actions/workflows/ci.yml/badge.svg)](https://github.com/nottoad/dopusk/actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/nottoad/dopusk/badge)](https://scorecard.dev/viewer/?uri=github.com/nottoad/dopusk)
 [![Release](https://img.shields.io/github/v/release/Nottoad/dopusk)](https://github.com/nottoad/dopusk/releases)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![DCO](https://img.shields.io/badge/DCO-required-brightgreen.svg)](https://developercertificate.org/)
@@ -221,4 +222,4 @@ Issueとプルリクエストを歓迎します。メンテナーがすべての
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: 2cbe07e8d5b7d09e42161efecb08f17d57bd6f70e43748b06d00bbe7af57b9b7)
+[//]: # (dopusk-en-source: 390d077ad4741cf3298ef429744420c3a8e52b034b027f28ba1170113a5b32f7)
