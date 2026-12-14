@@ -7,6 +7,7 @@ const ALLOWED_EMAIL_DOMAINS = new Set([
   "example.net",
   "users.noreply.github.com",
 ]);
+const EMAIL_EXEMPT_FILES = new Set(["NOTICE", "funding.json"]);
 
 const CJK_CHAR_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 // Exclude CJK characters from token boundaries so Latin/digit org names embedded in CJK text without spaces are still tokenized.
@@ -119,7 +120,7 @@ export function checkText(
       }
     }
 
-    if (filePath !== "NOTICE") {
+    if (!EMAIL_EXEMPT_FILES.has(filePath)) {
       for (const match of line.matchAll(EMAIL_RE)) {
         const domain = match[1]?.toLowerCase() ?? "";
         if (!ALLOWED_EMAIL_DOMAINS.has(domain)) {

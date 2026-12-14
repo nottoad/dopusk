@@ -50,13 +50,7 @@ Only `worker` holds the secrets of the connectors. `api` leaves the cluster only
 
 ### Usage statistics and outbound traffic
 
-By default, the worker sends an [anonymous usage report](./TELEMETRY.md) once a
-day over HTTPS to `telemetry.dopusk.dev/v1/report`. The chart's worker egress
-rules govern that connection. If the receiver is unreachable, the worker
-skips the report. Preview or disable reports in **Usage statistics** in the
-setup wizard or under **Settings**. To disable them across a Helm installation,
-set `telemetry.enabled: false`. For deployments without the chart, set
-`DOPUSK_TELEMETRY=off` for the API and worker.
+Usage statistics stay off until an administrator chooses **Send anonymous usage reports** in the setup wizard (**Sign-in** step), in **Settings → Usage statistics**, or from the admin reminder banner; choosing **Don’t send** creates no installation ID and sends nothing. Upgrading an existing installation through migration `042_telemetry_consent` resets any saved choice and clears the stored ID so an administrator is asked again. Once allowed, the worker sends an [anonymous usage report](./TELEMETRY.md) once a day over HTTPS to `telemetry.dopusk.dev/v1/report`. The chart's worker egress rules govern that connection. If the receiver is unreachable, the worker skips the report. To disable reporting across a Helm installation without asking in the panel, set `telemetry.enabled: false`. For deployments without the chart, set `DOPUSK_TELEMETRY=off` for the API and worker (or `telemetry.enabled: false` in the configuration file).
 
 ### Worker cloud identity
 
@@ -1372,10 +1366,12 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin list
 kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin set-role <email> admin
 kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin set-role <email> user
 kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin reactivate <login>
+kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-login> [--ttl <minutes>] [--origin <url>]
 ```
 
 - `set-role` grants or removes the administrator role when nobody can do it in the panel: the first administrator when sign-in is impossible, or when no administrator is left.
 - `reactivate` returns a person who was offboarded by mistake: the person is active again, sign-in is unblocked, and a task enables each account dopusk disabled in Keycloak and GitLab. Systems whose connector cannot enable accounts only have the disabled mark cleared. Grants are not restored: request the access anew.
+- `login-link` issues a short-lived, single-use sign-in URL for an active, unblocked `admin` when the OIDC provider is unavailable: run the command, open the printed `/login#login-link=...` URL, and click **Sign in**. See [First administrator and emergency CLI](./ADMIN.md#first-administrator-and-emergency-cli) for `--ttl`, `--origin` and the audit records.
 
 ## Settings reference
 
@@ -1393,7 +1389,7 @@ The behavior and the secrets keys of `deploy/chart/values.yaml` with their defau
 | `app.baseUrl` | `https://dopusk.example.com` | Public URL of the panel, used for links in notifications and the OIDC redirect URI `{app.baseUrl}/api/auth/callback/{auth.providers[].id}` |
 | `bootstrapAdmin` | empty | Email of the first administrator; empty or an email address |
 | `reconcileCeiling` | empty | Emergency switch of reconciliation: lowers every system to at most this mode. `observe` or `off`; empty keeps the ceilings of the systems. `enforce` is rejected: it is set per system |
-| `telemetry.enabled` | `true` | Allows the worker to send [anonymous usage reports](./TELEMETRY.md). Set it to `false` to disable reporting for the installation |
+| `telemetry.enabled` | `true` | Allows the worker to send [anonymous usage reports](./TELEMETRY.md) once an administrator chooses **Send anonymous usage reports** in the panel (nothing is sent while unanswered). Set it to `false` to disable reporting for the installation without asking |
 | `auth.providers[].issuer` | `https://idp.example.com/realms/main` | `type: oidc`: issuer for sign-in |
 | `auth.providers[].baseUrl` | `https://api.github.com` | `type: github`: API address of a GitHub Enterprise Server |
 | `auth.providers[].id` | `keycloak` | Stable ID of the sign-in provider, used in the callback URL and as part of the stored account identity |

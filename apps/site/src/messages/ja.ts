@@ -32,7 +32,7 @@ export const ja = {
     primary: "dopuskをインストール",
     secondary: "GitHubで見る",
     demo: "デモを試す",
-    status: "オープンソース · Apache-2.0 · 匿名の利用統計はオフにできます",
+    status: "オープンソース · Apache-2.0 · 匿名の利用統計は同意時のみ送信",
     artLabel:
       "文字盤で表したdopuskのアクセスライフサイクル。申請、承認、付与、時間通りに終わる期間、そして対象システムをカタログと一致させるリコンサイル。",
     imageAlt:
@@ -186,7 +186,7 @@ export const ja = {
   },
   connectors: {
     eyebrow: "コネクタ",
-    title: "10のコネクタとコネクタキットを同梱",
+    title: "11のコネクタとコネクタキットを同梱",
     lead: "アイデンティティ、Git、データベース、クラスタ、SSH、VPNを網羅する冪等なコネクタ。コネクタキットが、新しい連携をコアのライフサイクルから隔離します。",
     items: [
       {
@@ -197,13 +197,6 @@ export const ja = {
         link: { label: "ガイド", docs: "INSTALL#2-keycloak-realm" },
       },
       {
-        kind: "gitlab",
-        title: "GitLab",
-        badge: "対応済み",
-        text: "付与ごとのアクセスレベルと有効期限付きの、スコープを限定したグループおよびプロジェクトのメンバーシップ。グループツリーのインポートと、オプションのアカウントプロビジョニングに対応。",
-        link: { label: "ガイド", docs: "INSTALL#3-gitlab-token" },
-      },
-      {
         id: "github",
         icon: "gitCompare",
         title: "GitHub",
@@ -212,20 +205,11 @@ export const ja = {
         link: { label: "ガイド", docs: "INSTALL#github" },
       },
       {
-        id: "google-workspace",
-        icon: "users",
-        title: "Google Workspace",
+        kind: "gitlab",
+        title: "GitLab",
         badge: "対応済み",
-        text: "GoogleのOIDCサインインと、Directory API経由のスコープを限定したGoogle Groupsへの直接メンバーシップ。",
-        link: { label: "ガイド", docs: "INSTALL#google-workspace" },
-      },
-      {
-        id: "postgres",
-        icon: "database",
-        title: "PostgreSQL",
-        badge: "対応済み",
-        text: "設定済みグループロールのSQLメンバーシップ。パスワードレスの個人アカウントまたはJITアカウントに対応。JITアカウントは、管理対象の最後の付与が取り上げられたあとにサインインを無効化し、セッションを終了します。",
-        link: { label: "ガイド", docs: "INSTALL#connecting-a-postgresql-target" },
+        text: "付与ごとのアクセスレベルと有効期限付きの、スコープを限定したグループおよびプロジェクトのメンバーシップ。グループツリーのインポートと、オプションのアカウントプロビジョニングに対応。",
+        link: { label: "ガイド", docs: "INSTALL#3-gitlab-token" },
       },
       {
         id: "kubernetes",
@@ -252,6 +236,14 @@ export const ja = {
         link: { label: "ガイド", docs: "INSTALL#connecting-tailscale-and-headscale" },
       },
       {
+        id: "postgres",
+        icon: "database",
+        title: "PostgreSQL",
+        badge: "対応済み",
+        text: "設定済みグループロールのSQLメンバーシップ。パスワードレスの個人アカウントまたはJITアカウントに対応。JITアカウントは、管理対象の最後の付与が取り上げられたあとにサインインを無効化し、セッションを終了します。KeycloakのSAMLフェデレーションと組み合わせることで、dopuskは一時的なManaged PostgreSQLアクセス向けのYandex Cloudアカウントも管理できます。",
+        link: { label: "ガイド", docs: "INSTALL#connecting-a-postgresql-target" },
+      },
+      {
         id: "ssh-ca",
         icon: "key",
         title: "SSH証明書",
@@ -266,6 +258,22 @@ export const ja = {
         badge: "対応済み",
         text: "スタンドアロンのゲートウェイエージェントによるピア管理。`.conf`ファイルとQRコードをメールで送るか、保持者がブラウザで一度だけ受け取って、`.conf`をダウンロードしたりQRコードを表示したりできます。",
         link: { label: "ガイド", docs: "INSTALL#connecting-a-vpn-gateway-compose" },
+      },
+      {
+        id: "google-workspace",
+        icon: "users",
+        title: "Google Workspace",
+        badge: "対応済み",
+        text: "GoogleのOIDCサインインと、Directory API経由のスコープを限定したGoogle Groupsへの直接メンバーシップ。",
+        link: { label: "ガイド", docs: "INSTALL#google-workspace" },
+      },
+      {
+        id: "sentry",
+        icon: "inbox",
+        title: "Sentry",
+        badge: "対応済み",
+        text: "内部インテグレーション経由で組織ロールとチームメンバーシップを管理。メンバーの招待と、オフボーディング時の削除に対応。セルフホストのSentry 24.10以降、またはsentry.io。",
+        link: { label: "ガイド", docs: "INSTALL#connecting-sentry" },
       },
       {
         kind: "kit",
@@ -307,7 +315,7 @@ export const ja = {
       "`api`と`worker`が通信するのは、PostgreSQLを通してだけです。",
       "外部システムに接続してコネクタのシークレットを保持するのは`worker`だけです。データベースにはシークレットを保存しません。",
       "状態変更、監査レコード、ジョブは1つのトランザクションでコミットされます。",
-      "既定では、`worker`はバージョンと規模の範囲を含む匿名の利用統計を1日1回送信します。設定画面または`DOPUSK_TELEMETRY=off`でオフにできます。",
+      "管理者が初期設定ウィザードまたは設定画面で送信を選択するまで、利用統計は送信されません。同意すると、`worker`はバージョンと規模の範囲を含む匿名のレポートを1日1回送信します。`DOPUSK_TELEMETRY=off`で問い合わせなしに無効化できます。",
     ],
     link: { label: "アーキテクチャガイドを読む", docs: "ARCHITECTURE" },
   },
@@ -366,11 +374,11 @@ export const ja = {
   setup: {
     eyebrow: "初期設定",
     title: "インストールから最初の申請まで、4つのステップ",
-    lead: "パネル内のウィザードが、最初の管理者に設定を案内します。どのステップも後で戻って完了できます。",
+    lead: "パネル内のウィザードが、最初の管理者に設定を案内します。利用統計の選択を済ませれば、他のどのステップも後で戻って完了できます。",
     steps: [
       {
         title: "サインインと言語",
-        text: "初回にサインインできる人と、デフォルトの言語を選びます。",
+        text: "初回にサインインできる人、デフォルトの言語、匿名の利用統計を送信するかどうかを選びます。",
       },
       {
         title: "対象システム",

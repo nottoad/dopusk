@@ -216,7 +216,7 @@ The maintainer configures this in the organization and repository settings:
 - **Tag rulesets.**
   - Creation of `v*`: bypass for the release app only, with no administrator bypass, so a release tag has one path.
   - Update, deletion and non-fast-forward of `v*`: no bypass.
-- **Branch rulesets.** `main CI` requires the four CI checks listed in `CONTRIBUTING.md` on `main`. The `release/*` ruleset requires pull requests, the same four checks with the branch up to date, and verified signatures. It also blocks deletion and force-push. Only the maintainer can create release branches.
+- **Branch rulesets.** `main CI` requires the four CI checks listed in `CONTRIBUTING.md` on `main`. The `release/*` ruleset requires pull requests, the same four checks with the branch up to date, and verified signatures. It also blocks deletion and force-push. Only the maintainer can create release branches. `branch writes: owner only` lets only the maintainer create, update and delete repository branches other than `main`; `main` changes only through pull requests under the `main` ruleset.
 - **Immutable releases.** Enabled: a published release and its tag no longer move.
 - **Chart package.** Keep `charts/dopusk` public so anyone can install a published release. If the package needs to be set up again, set its visibility to public in Packages → `charts/dopusk` → Package settings, link the repository and inherit its access.
 

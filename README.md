@@ -27,6 +27,7 @@ English · [Русский](README.ru.md) · [简体中文](README.zh.md) · [�
 
 [Features](#features) · [Connectors](#connectors) · [Architecture](#architecture) · [Quick start](#quick-start) · [Documentation](#documentation) · [Contributing](#contributing)
 
+[![Try the live demo](https://img.shields.io/badge/Try_the_live_demo-dopusk.dev%2Fdemo-0969da?style=for-the-badge)](https://dopusk.dev/demo/)
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Nottoad/dopusk?quickstart=1)
 
 <img alt="dopusk web panel: an access request awaiting approval, the access catalog and the reconciliation report" src="docs/screens/readme/hero-light.png#gh-light-mode-only" width="100%">
@@ -51,6 +52,7 @@ dopusk is never in the sign-in path of your tools: if it is down, granted access
 - **Approvals & auto-approval** — one or two steps with separation of duties and email or messenger notifications; optionally auto-approve step one when an owner requests their standard item for someone else.
 - **Expiry & revocation** — extension reminders, early give-up and grant level changes; expiry queues external revocation in effective `enforce` and closes the grant locally in `observe` or `off`, while onboarding and offboarding run in one flow.
 - **Drift reconciliation** — dopusk is the source of truth; scheduled checks detect extra and missing access, plus Keycloak group settings, recording drift in `observe` or fixing it in `enforce`.
+- **Access reviews** — owners confirm or revoke access in campaigns over everything, one system or one catalog item; a periodic campaign over everything can be turned on in settings.
 - **Catalog & member import** — import existing groups, teams and roles from snapshots as catalog drafts, and record current members as active grants without disrupting live access, then roll out from `observe` to `enforce`.
 - **Hash-chained audit log** — each request, decision, grant or revocation writes its audit record in the same transaction as the state change; database roles and a trigger enforce append-only storage, and `dopusk audit verify` checks hash-chain integrity.
 - **Service identities & agent keys** — create owned non-human identities for pipelines and bots with normal approval, expiry, retirement and audit, and issue one-time scoped MCP keys for agents from your profile.
@@ -62,16 +64,32 @@ dopusk is never in the sign-in path of your tools: if it is down, granted access
 Connectors are idempotent and isolated inside `worker`, so new target systems can be added through the connector kit without changing request, approval or audit logic. Sign-in works with a configurable list of providers: Keycloak, Google Workspace or another OIDC issuer, and GitHub through OAuth ([ADR-0013](docs/adr/0013-oidc-provider-list.md), [ADR-0014](docs/adr/0014-oidc-email-trust-and-linking.md), [Installation](docs/INSTALL.md)). A person links a further sign-in method from the profile; the last one is never unlinked.
 
 - **Keycloak** — groups, realm and client role mappings, membership, accounts, group-setting drift and OIDC sign-in.
-- **GitLab** — scoped group and project memberships with per-grant access levels and expiry, group-tree import and optional account provisioning.
 - **GitHub** — scoped team and optional direct organization memberships via a GitHub App, with team levels and catalog import; OAuth sign-in for teams that live in GitHub.
-- **Google Workspace** — Google OIDC sign-in and direct membership in scoped Google Groups via the Directory API.
-- **PostgreSQL** — SQL membership in configured group roles with passwordless personal or JIT accounts; JIT disables sign-in and ends sessions after the last managed grant is revoked. With a Keycloak SAML federation, dopusk also manages people's Yandex Cloud accounts for temporary Managed PostgreSQL access.
+- **GitLab** — scoped group and project memberships with per-grant access levels and expiry, group-tree import and optional account provisioning.
 - **Kubernetes** — scoped namespace `RoleBinding` grants along a configured `ClusterRole` ladder for OIDC users, fenced by RBAC and a `ValidatingAdmissionPolicy`.
 - **Tailscale** — scoped membership in existing tailnet policy groups via OAuth, with ETag-safe updates and linked-user import.
 - **Headscale** — scoped membership in self-hosted Headscale policy groups via API key, with version checks and linked-user import.
+- **PostgreSQL** — SQL membership in configured group roles with passwordless personal or JIT accounts; JIT disables sign-in and ends sessions after the last managed grant is revoked. With a Keycloak SAML federation, dopusk also manages people's Yandex Cloud accounts for temporary Managed PostgreSQL access.
 - **SSH certificates** — short-lived OpenSSH user certificates signed by a worker-only Ed25519 CA for active host-group grants.
 - **WireGuard / AmneziaWG** — peer management through a standalone gateway agent; sends a `.conf` file and QR code by email, or lets holders claim once in the browser to download `.conf` or display the QR code.
+- **Google Workspace** — Google OIDC sign-in and direct membership in scoped Google Groups via the Directory API.
+- **Sentry** — organization role and team membership through an internal integration, with invitations and removal at offboarding; self-hosted Sentry 24.10 or newer, or sentry.io.
 - **Connector kit** — extensible interface (`packages/connector-kit`) for adding more systems.
+
+## How dopusk compares
+
+dopusk is for small and mid-size engineering teams that want requests, time-bound grants, access reviews and offboarding across their own tools, self-hosted as one image with PostgreSQL. Facts about other products come from their official pages as of December 2026; corrections are welcome.
+
+| Product | License | Self-hosted | Requests with approval | Time-bound, auto-revoked | Access reviews | Offboarding |
+|---|---|---|---|---|---|---|
+| **dopusk**<br><sub>Access lifecycle</sub> | Apache-2.0 | ✅ one image + PostgreSQL | ✅ | ✅ | ✅ | ✅ |
+| midPoint<br><sub>Open-source IGA</sub> | EUPL-1.2 | ✅ | ✅ | ✅ via validity dates | ✅ | ✅ |
+| Teleport Community<br><sub>Infrastructure access</sub> | AGPL-3.0 ⚠️ free binaries for small companies | ✅ | ⚠️ CLI, admin reviews | ➖ not stated | ❌ | ❌ no SCIM |
+| Teleport Enterprise<br><sub>Infrastructure access</sub> | Commercial | ✅ or cloud | ✅ | ✅ | ✅ | ✅ |
+| Opal<br><sub>SaaS access management</sub> | ➖ not stated | ✅ licensed, or cloud | ✅ | ✅ | ✅ | ✅ |
+| C1 (ConductorOne)<br><sub>SaaS access management</sub> | ➖ not stated, SDK Apache-2.0 | ⚠️ connectors only | ✅ | ✅ | ✅ | ✅ |
+| Tickets or chat<br><sub>By hand</sub> | — | — | ⚠️ as messages | ❌ someone must remember | ⚠️ by hand | ⚠️ checklist |
+| Terraform or Git + PR review<br><sub>As code</sub> | — | ✅ | ⚠️ PR review | ⚠️ separate scheduled change | ⚠️ Git history | ⚠️ change in every system |
 
 ## Architecture
 
@@ -96,6 +114,8 @@ One image, one PostgreSQL database, one entry point `dopusk <command>`:
 
 Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+Anonymous usage statistics stay off until an administrator chooses to send them in the setup wizard ([Usage statistics](docs/TELEMETRY.md)).
+
 ## Tech stack
 
 | Layer | Choice |
@@ -112,11 +132,15 @@ Exact pins: [docs/STACK.md](docs/STACK.md).
 
 ## Status
 
-dopusk publishes regular CalVer releases (`YYYY.M.MICRO`). Find published versions and release notes in [GitHub Releases](https://github.com/nottoad/dopusk/releases).
+dopusk is ready for production use by small and mid-size engineering teams; one installation already runs it in production. It publishes regular CalVer releases (`YYYY.M.MICRO`); find versions and release notes in [GitHub Releases](https://github.com/nottoad/dopusk/releases).
+
+- **Upgrades.** You can skip releases: `migrate` applies every pending database migration in order. Read the notes of each release you skip, and back up the database before every upgrade ([Upgrade](docs/INSTALL.md#upgrade)).
+- **Support.** Fixes, including security fixes, land in the latest release only.
+- **Maintenance.** One maintainer reviews and merges every change.
 
 ## Quick start
 
-[Open in Codespaces](https://codespaces.new/Nottoad/dopusk?quickstart=1) to run the latest release with sample data. Once the panel opens, follow the sign-in and request steps below using the [forwarded addresses](docs/INSTALL.md#try-it-in-github-codespaces).
+Try the [live demo](https://dopusk.dev/demo/) in your browser first: the web panel on fictional data, with nothing to install and nothing saved. [Open in Codespaces](https://codespaces.new/Nottoad/dopusk?quickstart=1) to run the latest release with sample data. Once the panel opens, follow the sign-in and request steps below using the [forwarded addresses](docs/INSTALL.md#try-it-in-github-codespaces).
 
 The local stand runs PostgreSQL, a Keycloak fixture realm, Mailpit, a GitLab stub, `api` and `worker` in Docker Compose. The steps below take you from a clone to an access that dopusk requested, approved and granted.
 
@@ -185,6 +209,7 @@ Full documentation index by audience: [docs/index.md](docs/index.md).
 ## Contributing
 
 Issues and pull requests are welcome; the maintainer reviews and merges every change.
+Ask questions and share ideas in [GitHub Discussions](https://github.com/nottoad/dopusk/discussions).
 Start with [CONTRIBUTING.md](CONTRIBUTING.md): rules, local checks, Conventional Commits and the
 DCO sign-off (`git commit -s`, no CLA). To run the working environment, follow [Quick start](#quick-start).
 Rules for humans and AI agents: [AGENTS.md](AGENTS.md).
@@ -192,6 +217,8 @@ Rules for humans and AI agents: [AGENTS.md](AGENTS.md).
 Participation is governed by the [Code of Conduct](CODE_OF_CONDUCT.md). Report security
 vulnerabilities privately through GitHub private vulnerability reporting, as described in
 [SECURITY.md](SECURITY.md); do not open a public issue for them.
+
+[![Repobeats analytics: commits, pull requests, issues and top contributors](https://repobeats.axiom.co/api/embed/d7613c73c35ed3085cf35b680bf7a6579d380e44.svg "Repobeats analytics image")](https://github.com/nottoad/dopusk/graphs/contributors)
 
 ## License
 

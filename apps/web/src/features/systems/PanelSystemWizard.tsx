@@ -257,6 +257,7 @@ function PanelSystemWizardForm({
   const [outcome, setOutcome] = useState<PanelCheckOutcome | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [reloading, setReloading] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [confirmDisable, setConfirmDisable] = useState(false);
   const base = draft ?? system;
   const panelsQuery = useQuery({ ...panelSystemsQueryOptions(), enabled: base !== undefined });
@@ -306,11 +307,13 @@ function PanelSystemWizardForm({
       path.startsWith(`scope.${key}`),
     )?.[1];
   const busy =
+    checking ||
     createMutation.isPending ||
     updateMutation.isPending ||
     checkMutation.isPending ||
     enableMutation.isPending ||
     reloading;
+  const checkBusy = busy || poll.isPolling;
 
   const isStaleRevision = (refusal: unknown): boolean =>
     refusal instanceof ApiError && refusal.reason === "stale_revision";
@@ -359,6 +362,7 @@ function PanelSystemWizardForm({
   const runCheck = async () => {
     const base = draft ?? system;
     setError(null);
+    setChecking(true);
     try {
       const connection = panelConnectionPayload(form, values, base?.connection ?? {});
       const scope = panelScopePayload(form, values, base?.scope ?? null);
@@ -401,6 +405,8 @@ function PanelSystemWizardForm({
       if (!isStaleRevision(e)) {
         setStep(stepOfError(e));
       }
+    } finally {
+      setChecking(false);
     }
   };
 
@@ -488,7 +494,7 @@ function PanelSystemWizardForm({
         title={t(editing ? "panelSystems.wizard.editTitle" : "panelSystems.wizard.title")}
         lead={t("panelSystems.wizard.lead")}
         actions={
-          <Button variant="secondary" onClick={onClose} disabled={poll.isPolling}>
+          <Button variant="secondary" onClick={onClose} disabled={checkBusy}>
             {t(editing ? "panelSystems.btn.close" : "panelSystems.btn.cancel")}
           </Button>
         }
@@ -645,7 +651,7 @@ function PanelSystemWizardForm({
           <PanelFooter
             actions={
               <>
-                <Button variant="secondary" onClick={() => goTo("connection")}>
+                <Button variant="secondary" disabled={busy} onClick={() => goTo("connection")}>
                   {t("panelSystems.btn.back")}
                 </Button>
                 <Button variant="primary" busy={busy} onClick={() => void runCheck()}>
@@ -676,19 +682,15 @@ function PanelSystemWizardForm({
           <PanelFooter
             actions={
               <>
-                <Button variant="secondary" onClick={() => goTo("scope")} disabled={poll.isPolling}>
+                <Button variant="secondary" onClick={() => goTo("scope")} disabled={checkBusy}>
                   {t("panelSystems.btn.back")}
                 </Button>
-                <Button
-                  variant="secondary"
-                  busy={busy || poll.isPolling}
-                  onClick={() => void runCheck()}
-                >
+                <Button variant="secondary" busy={checkBusy} onClick={() => void runCheck()}>
                   {t("panelSystems.btn.checkAgain")}
                 </Button>
                 <Button
                   variant="primary"
-                  disabled={outcome?.kind !== "ok" || missing}
+                  disabled={checkBusy || outcome?.kind !== "ok" || missing}
                   onClick={() => goTo("enable")}
                 >
                   {t("panelSystems.btn.next")}

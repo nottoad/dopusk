@@ -32,7 +32,7 @@ export const en = {
     primary: "Install dopusk",
     secondary: "View on GitHub",
     demo: "Try the demo",
-    status: "Open source · Apache-2.0 · optional anonymous usage reports",
+    status: "Open source · Apache-2.0 · opt-in anonymous usage reports",
     artLabel:
       "The dopusk access lifecycle as a dial: request, approval, grant, a term that ends on time, and reconciliation that keeps connected systems in line with the catalog.",
     imageAlt:
@@ -189,7 +189,7 @@ export const en = {
   },
   connectors: {
     eyebrow: "Connectors",
-    title: "Ten connectors out of the box, plus a connector kit",
+    title: "Eleven connectors out of the box, plus a connector kit",
     lead: "Idempotent connectors across identity, Git, databases, clusters, SSH and VPN; the connector kit isolates new integrations from the core lifecycle.",
     items: [
       {
@@ -200,13 +200,6 @@ export const en = {
         link: { label: "Guide", docs: "INSTALL#2-keycloak-realm" },
       },
       {
-        kind: "gitlab",
-        title: "GitLab",
-        badge: "Available",
-        text: "Scoped group and project memberships with per-grant access levels and expiry, group-tree import and optional account provisioning.",
-        link: { label: "Guide", docs: "INSTALL#3-gitlab-token" },
-      },
-      {
         id: "github",
         icon: "gitCompare",
         title: "GitHub",
@@ -215,20 +208,11 @@ export const en = {
         link: { label: "Guide", docs: "INSTALL#github" },
       },
       {
-        id: "google-workspace",
-        icon: "users",
-        title: "Google Workspace",
+        kind: "gitlab",
+        title: "GitLab",
         badge: "Available",
-        text: "Google OIDC sign-in and direct membership in scoped Google Groups via the Directory API.",
-        link: { label: "Guide", docs: "INSTALL#google-workspace" },
-      },
-      {
-        id: "postgres",
-        icon: "database",
-        title: "PostgreSQL",
-        badge: "Available",
-        text: "SQL membership in configured group roles with passwordless personal or JIT accounts; JIT disables sign-in and ends sessions after the last managed grant is revoked. With a Keycloak SAML federation, dopusk also manages people's Yandex Cloud accounts for temporary Managed PostgreSQL access.",
-        link: { label: "Guide", docs: "INSTALL#connecting-a-postgresql-target" },
+        text: "Scoped group and project memberships with per-grant access levels and expiry, group-tree import and optional account provisioning.",
+        link: { label: "Guide", docs: "INSTALL#3-gitlab-token" },
       },
       {
         id: "kubernetes",
@@ -255,6 +239,14 @@ export const en = {
         link: { label: "Guide", docs: "INSTALL#connecting-tailscale-and-headscale" },
       },
       {
+        id: "postgres",
+        icon: "database",
+        title: "PostgreSQL",
+        badge: "Available",
+        text: "SQL membership in configured group roles with passwordless personal or JIT accounts; JIT disables sign-in and ends sessions after the last managed grant is revoked. With a Keycloak SAML federation, dopusk also manages people's Yandex Cloud accounts for temporary Managed PostgreSQL access.",
+        link: { label: "Guide", docs: "INSTALL#connecting-a-postgresql-target" },
+      },
+      {
         id: "ssh-ca",
         icon: "key",
         title: "SSH certificates",
@@ -269,6 +261,22 @@ export const en = {
         badge: "Available",
         text: "Peer management through a standalone gateway agent; sends a `.conf` file and QR code by email, or lets holders claim once in the browser to download `.conf` or display the QR code.",
         link: { label: "Guide", docs: "INSTALL#connecting-a-vpn-gateway-compose" },
+      },
+      {
+        id: "google-workspace",
+        icon: "users",
+        title: "Google Workspace",
+        badge: "Available",
+        text: "Google OIDC sign-in and direct membership in scoped Google Groups via the Directory API.",
+        link: { label: "Guide", docs: "INSTALL#google-workspace" },
+      },
+      {
+        id: "sentry",
+        icon: "inbox",
+        title: "Sentry",
+        badge: "Available",
+        text: "Organization role and team membership through an internal integration, with invitations and removal at offboarding; self-hosted Sentry 24.10 or newer, or sentry.io.",
+        link: { label: "Guide", docs: "INSTALL#connecting-sentry" },
       },
       {
         kind: "kit",
@@ -310,7 +318,7 @@ export const en = {
       "`api` and `worker` communicate only through PostgreSQL.",
       "Only `worker` reaches external systems and holds connector secrets; the database holds none.",
       "State change, audit entry and outbox job commit in one transaction.",
-      "By default, `worker` sends one anonymous usage report a day with the version and size ranges. Turn it off in Settings or with `DOPUSK_TELEMETRY=off`.",
+      "Usage statistics stay off until an administrator chooses to send them in the setup wizard or Settings; `worker` then sends one anonymous report a day with the version and size ranges, and `DOPUSK_TELEMETRY=off` disables it without asking.",
     ],
     link: { label: "Read the architecture guide", docs: "ARCHITECTURE" },
   },
@@ -369,11 +377,11 @@ export const en = {
   setup: {
     eyebrow: "Initial setup",
     title: "Four steps from install to the first request",
-    lead: "A wizard in the panel walks the first admin through the configuration. Any step can be skipped and revisited later.",
+    lead: "A wizard in the panel walks the first admin through the configuration. Once you choose on usage reports, any step can be skipped and revisited later.",
     steps: [
       {
         title: "Sign-in and language",
-        text: "Choose who can sign in for the first time and the default language.",
+        text: "Choose who can sign in for the first time, the default language, and whether to send anonymous usage reports.",
       },
       {
         title: "Systems",

@@ -42,7 +42,7 @@ export type TelemetryOutcome = z.infer<typeof telemetryOutcomeSchema>;
 
 export const telemetryStatusSchema = z.object({
   status: z.enum(["on", "notice", "off"]),
-  reason: z.enum(["stand", "config", "admin"]).optional(),
+  reason: z.enum(["stand", "config", "unanswered", "admin"]).optional(),
   firstSendOn: isoDatetimeSchema.optional(),
   lastAttemptOn: isoDatetimeSchema.optional(),
   lastOutcome: telemetryOutcomeSchema.optional(),

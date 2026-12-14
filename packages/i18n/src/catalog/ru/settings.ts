@@ -9,8 +9,11 @@ export const settings = {
 
   "settings.telemetry.title": "Статистика использования",
   "settings.telemetry.description":
-    "Раз в\u00a0сутки worker отправляет анонимный отчёт с\u00a0версией и\u00a0диапазонами размеров.",
-  "settings.telemetry.checkbox": "Отправлять отчёты",
+    "С\u00a0вашего разрешения worker раз в\u00a0сутки отправляет анонимный отчёт с\u00a0версией и\u00a0диапазонами размеров.",
+  "settings.telemetry.send": "Отправлять анонимные отчёты",
+  "settings.telemetry.dontSend": "Не\u00a0отправлять",
+  "settings.telemetry.unanswered": "Не\u00a0выбрано",
+  "settings.telemetry.required": "Выберите, отправлять ли\u00a0отчёты",
   "settings.telemetry.on": "Включена",
   "settings.telemetry.off": "Выключена",
   "settings.telemetry.summaryOn": "статистика включена",
@@ -54,6 +57,8 @@ export const settings = {
   "settings.telemetry.report.lastDate": "Последняя попытка",
   "settings.telemetry.report.json": "Исходный JSON",
   "settings.telemetry.notice": "Ежедневные анонимные отчёты начнут отправляться {date}.",
+  "settings.telemetry.ask":
+    "Выберите, отправлять ли\u00a0анонимные отчёты об\u00a0использовании. Пока выбора нет, ничего не\u00a0отправляется.",
   "settings.telemetry.dismiss": "Скрыть сообщение о\u00a0статистике",
   "settings.telemetry.turnOff": "Выключить статистику",
   "settings.telemetry.turnOffDescription":
