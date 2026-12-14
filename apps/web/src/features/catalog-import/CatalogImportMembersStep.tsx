@@ -434,25 +434,8 @@ function MembersStepInner({
     () => [
       columnHelper.display({
         id: "select",
-        header: () => (
-          <TableCheckbox
-            checked={allSelected}
-            disabled={grants.length === 0}
-            ariaLabel={t("catalogImport.step2.selectAllAria")}
-            onToggle={onToggleAll}
-          />
-        ),
-        cell: ({ row }) => {
-          const grant = row.original;
-          return (
-            <TableCheckbox
-              checked={selectedSet.has(grant.entitlementId)}
-              ariaLabel={t("catalogImport.step2.selectRowAria", { name: grant.entitlementName })}
-              mobileLabel={t("catalogImport.selectRowLabel")}
-              onToggle={() => onToggleOne(grant.entitlementId)}
-            />
-          );
-        },
+        header: () => null,
+        cell: () => null,
       }),
       columnHelper.display({
         id: "resource",
@@ -489,7 +472,7 @@ function MembersStepInner({
         ),
       }),
     ],
-    [allSelected, grantCount, grants.length, locale, onToggleAll, onToggleOne, selectedSet, t],
+    [grantCount, locale, t],
   );
 
   const table = useTable({
@@ -538,8 +521,8 @@ function MembersStepInner({
         />
 
         {grants.length > 0 && !snapshotMissing ? (
-          <div className="m-flex flex-col">
-            <PanelHeader tools>
+          <div className="panel-h tools m-flex">
+            <span className="tb-1" title={t("catalogImport.step2.selectAllAria")}>
               <Checkbox
                 id="catalog-import-step2-select-all-mobile"
                 label={t("catalogImport.step2.selectAllAria")}
@@ -547,8 +530,7 @@ function MembersStepInner({
                 disabled={grants.length === 0}
                 onCheckedChange={() => onToggleAll()}
               />
-              <span className="sp" />
-            </PanelHeader>
+            </span>
           </div>
         ) : null}
 
@@ -626,7 +608,16 @@ function MembersStepInner({
                                 : undefined
                           }
                         >
-                          {header.isPlaceholder ? null : <table.FlexRender header={header} />}
+                          {header.isPlaceholder ? null : header.column.id === "select" ? (
+                            <TableCheckbox
+                              checked={allSelected}
+                              disabled={grants.length === 0}
+                              ariaLabel={t("catalogImport.step2.selectAllAria")}
+                              onToggle={onToggleAll}
+                            />
+                          ) : (
+                            <table.FlexRender header={header} />
+                          )}
                         </th>
                       ))}
                     </tr>
@@ -655,7 +646,18 @@ function MembersStepInner({
                             className={colId === "resource" ? "col-main" : cls}
                             data-label={label}
                           >
-                            <table.FlexRender cell={cell} />
+                            {colId === "select" ? (
+                              <TableCheckbox
+                                checked={selectedSet.has(row.original.entitlementId)}
+                                ariaLabel={t("catalogImport.step2.selectRowAria", {
+                                  name: row.original.entitlementName,
+                                })}
+                                mobileLabel={t("catalogImport.selectRowLabel")}
+                                onToggle={() => onToggleOne(row.original.entitlementId)}
+                              />
+                            ) : (
+                              <table.FlexRender cell={cell} />
+                            )}
                             {colId === "resource" ? (
                               <TableMeta med={[formatGrantDuration(row.original, locale, t)]} />
                             ) : null}

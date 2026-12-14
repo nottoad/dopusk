@@ -12,6 +12,9 @@ import {
 import {
   Button,
   EmptyState,
+  FilterSelect,
+  FiltersButton,
+  FiltersDrawer,
   GroupHeader,
   MoreHorizontalIcon,
   PageHead,
@@ -19,10 +22,10 @@ import {
   PanelBody,
   PanelFooter,
   PanelHeader,
-  PillGroup,
   PopoverMenu,
   type PopoverMenuItem,
   SearchIcon,
+  SelectField,
   SkeletonRows,
   StatusBadge,
   SystemMark,
@@ -166,6 +169,7 @@ export function MyAccessView({
 
   const effectiveSettingsQuery = useEffectiveSettings();
 
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [extendTargetGrants, setExtendTargetGrants] = useState<readonly MyGrant[]>([]);
   const [extendDialogOpen, setExtendDialogOpen] = useState(false);
   const [levelTarget, setLevelTarget] = useState<MyGrant | null>(null);
@@ -725,6 +729,12 @@ export function MyAccessView({
     onFilterChange("all");
   };
 
+  const filterOptions = [
+    { value: "all" as const, label: t("myAccess.filter.all") },
+    { value: "expiring" as const, label: t("myAccess.filter.expiring") },
+    { value: "privileged" as const, label: t("myAccess.filter.privileged") },
+  ];
+
   const activeColMeta: Record<string, { label?: string; priorityClass?: string }> = {
     granted: { label: t("myAccess.col.granted"), priorityClass: "col-p-low" },
     expires: { label: t("myAccess.col.expires"), priorityClass: "col-fit" },
@@ -840,8 +850,8 @@ export function MyAccessView({
 
       <Panel>
         <PanelHeader tools>
-          <div className="fld c fld-filter">
-            <SearchIcon />
+          <div className="fld c fld-filter tb-q">
+            <SearchIcon size={16} />
             <input
               type="search"
               value={queryText}
@@ -851,23 +861,59 @@ export function MyAccessView({
             />
           </div>
           {tab === "active" ? (
-            <PillGroup
-              label={t("myAccess.filterAria")}
-              value={filter}
-              onValueChange={onFilterChange}
-              options={[
-                { value: "all", label: t("myAccess.filter.all") },
-                { value: "expiring", label: t("myAccess.filter.expiring") },
-                { value: "privileged", label: t("myAccess.filter.privileged") },
-              ]}
-            />
+            <>
+              <FilterSelect
+                id="my-access-filter"
+                label={t("myAccess.filterLabel")}
+                value={filter}
+                active={filter !== "all"}
+                onValueChange={onFilterChange}
+                options={filterOptions}
+                className="tb-1"
+              />
+              <FiltersButton
+                label={t("common.filters")}
+                activeCount={filter !== "all" ? 1 : 0}
+                tiers={["mobile"]}
+                onClick={() => setFiltersOpen(true)}
+              />
+            </>
           ) : null}
-          <span className="sp" />
           {hasActiveFilters ? (
-            <Button variant="tertiary" size="sm" onClick={resetFilters}>
-              {t("common.resetFilters")}
+            <Button
+              variant="tertiary"
+              size="sm"
+              className="tb-x"
+              aria-label={t("common.resetFilters")}
+              onClick={resetFilters}
+            >
+              {t("common.reset")}
             </Button>
           ) : null}
+          <span className="sp" />
+          <FiltersDrawer
+            open={filtersOpen}
+            onOpenChange={setFiltersOpen}
+            title={t("common.filters")}
+            closeLabel={t("common.close")}
+            applyLabel={t("common.showCount", {
+              count: formatCountWithMore(filteredActive.length, activeCanLoadMore, t),
+            })}
+            resetLabel={t("common.resetFilters")}
+            onReset={() => {
+              resetFilters();
+              setFiltersOpen(false);
+            }}
+            canReset={hasActiveFilters}
+          >
+            <SelectField
+              id="my-access-drawer-filter"
+              label={t("myAccess.filterLabel")}
+              value={filter}
+              options={filterOptions}
+              onValueChange={onFilterChange}
+            />
+          </FiltersDrawer>
         </PanelHeader>
 
         <PanelBody>

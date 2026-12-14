@@ -10,12 +10,15 @@ import {
   ConfirmDialog,
   EmptyState,
   FilterSelect,
+  FiltersButton,
+  FiltersDrawer,
   MiniProgress,
   PageHead,
   Panel,
   PanelBody,
   PanelFooter,
   PanelHeader,
+  SelectField,
   SkeletonRows,
   StatusBadge,
   type StatusShape,
@@ -127,6 +130,7 @@ export function CampaignsView({
     loadAll: true,
   });
 
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [cancelling, setCancelling] = useState<RecertificationCampaign | null>(null);
   const [cancelError, setCancelError] = useState<string | undefined>();
@@ -301,6 +305,27 @@ export function CampaignsView({
     getRowId: (row) => String(row.id),
   });
 
+  const statusOptions = useMemo(
+    () => [
+      { value: "all", label: t("recertification.admin.filterStatusAll") },
+      { value: "open", label: t("recertification.admin.status.open") },
+      { value: "completed", label: t("recertification.admin.status.completed") },
+      { value: "cancelled", label: t("recertification.admin.status.cancelled") },
+    ],
+    [t],
+  );
+  const scopeOptions = useMemo(
+    () => [
+      { value: "all_scopes", label: t("recertification.admin.filterScopeAll") },
+      { value: "all", label: t("recertification.admin.scopeAll") },
+      { value: "system", label: t("recertification.admin.scopeSystem") },
+      { value: "entitlement", label: t("recertification.admin.scopeEntitlement") },
+    ],
+    [t],
+  );
+  const activeFilterCount =
+    (statusFilter !== undefined ? 1 : 0) + (scopeKindFilter !== undefined ? 1 : 0);
+
   if (me && !isAdmin) {
     return <NoAccessState requiredAccess="admin" />;
   }
@@ -378,19 +403,26 @@ export function CampaignsView({
       <Panel>
         <PanelHeader tools>
           <FilterSelect<string>
+            id="campaigns-filter-status"
+            label={t("recertification.admin.filterStatus")}
             ariaLabel={t("recertification.admin.filterStatus")}
             value={statusFilter ?? "all"}
             onValueChange={(value) =>
               onStatusChange(value === "all" ? undefined : (value as RecertificationCampaignStatus))
             }
-            options={[
-              { value: "all", label: t("recertification.admin.filterStatusAll") },
-              { value: "open", label: t("recertification.admin.status.open") },
-              { value: "completed", label: t("recertification.admin.status.completed") },
-              { value: "cancelled", label: t("recertification.admin.status.cancelled") },
-            ]}
+            options={statusOptions}
+            active={statusFilter !== undefined}
+            renderValue={(opt, val) => (val === "all" ? t("common.all") : (opt?.label ?? val))}
+            title={
+              statusFilter === undefined
+                ? `${t("recertification.admin.filterStatus")}: ${t("common.all")}`
+                : undefined
+            }
+            className="tb-1"
           />
           <FilterSelect<string>
+            id="campaigns-filter-scope"
+            label={t("recertification.admin.filterScope")}
             ariaLabel={t("recertification.admin.filterScope")}
             value={scopeKindFilter ?? "all_scopes"}
             onValueChange={(value) =>
@@ -398,18 +430,35 @@ export function CampaignsView({
                 value === "all_scopes" ? undefined : (value as RecertificationScopeKind),
               )
             }
-            options={[
-              { value: "all_scopes", label: t("recertification.admin.filterScopeAll") },
-              { value: "all", label: t("recertification.admin.scopeAll") },
-              { value: "system", label: t("recertification.admin.scopeSystem") },
-              { value: "entitlement", label: t("recertification.admin.scopeEntitlement") },
-            ]}
+            options={scopeOptions}
+            active={scopeKindFilter !== undefined}
+            renderValue={(opt, val) =>
+              val === "all_scopes" ? t("common.all") : (opt?.label ?? val)
+            }
+            title={
+              scopeKindFilter === undefined
+                ? `${t("recertification.admin.filterScope")}: ${t("common.all")}`
+                : undefined
+            }
+            className="tb-wide"
           />
           {hasFilters ? (
-            <Button variant="tertiary" size="sm" onClick={onResetFilters}>
-              {t("common.resetFilters")}
+            <Button
+              variant="tertiary"
+              size="sm"
+              className="tb-x"
+              aria-label={t("common.resetFilters")}
+              onClick={onResetFilters}
+            >
+              {t("common.reset")}
             </Button>
           ) : null}
+          <FiltersButton
+            label={t("common.filters")}
+            activeCount={activeFilterCount}
+            tiers={["compact", "mobile"]}
+            onClick={() => setDrawerOpen(true)}
+          />
         </PanelHeader>
 
         <PanelBody>
@@ -540,6 +589,40 @@ export function CampaignsView({
           />
         ) : null}
       </Panel>
+
+      <FiltersDrawer
+        open={drawerOpen}
+        onOpenChange={setDrawerOpen}
+        title={t("common.filters")}
+        closeLabel={t("common.close")}
+        applyLabel={t("common.showCount", {
+          count: formatCountWithMore(items.length, canLoadMore, t),
+        })}
+        resetLabel={t("common.resetFilters")}
+        onReset={onResetFilters}
+        canReset={hasFilters}
+      >
+        <SelectField<string>
+          id="campaigns-drawer-status"
+          label={t("recertification.admin.filterStatus")}
+          options={statusOptions}
+          value={statusFilter ?? "all"}
+          onValueChange={(value) =>
+            onStatusChange(value === "all" ? undefined : (value as RecertificationCampaignStatus))
+          }
+        />
+        <SelectField<string>
+          id="campaigns-drawer-scope"
+          label={t("recertification.admin.filterScope")}
+          options={scopeOptions}
+          value={scopeKindFilter ?? "all_scopes"}
+          onValueChange={(value) =>
+            onScopeKindChange(
+              value === "all_scopes" ? undefined : (value as RecertificationScopeKind),
+            )
+          }
+        />
+      </FiltersDrawer>
 
       {createOpen ? (
         <CreateCampaignDialog

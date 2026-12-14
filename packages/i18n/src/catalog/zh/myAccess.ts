@@ -35,7 +35,7 @@ export const myAccess = {
   "myAccess.now.extendAll": "为全部 {count} 项延期",
   "myAccess.searchPlaceholder": "权限或群组",
   "myAccess.searchAria": "筛选我的权限",
-  "myAccess.filterAria": "按到期时间或类别筛选",
+  "myAccess.filterLabel": "显示",
   "myAccess.filter.all": "全部",
   "myAccess.filter.expiring": "即将到期",
   "myAccess.filter.privileged": "高权限",

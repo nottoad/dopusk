@@ -130,7 +130,7 @@ it("drops the management tab and its filters from the address when an employee c
   expect(await pageTitle()).toBe("Access catalog");
 
   // Base UI toggles through a hidden native input; happy-dom drops the click the visible control dispatches.
-  const toggle = screen.getByRole("checkbox", { name: "Hide access I already have" });
+  const toggle = screen.getByRole("checkbox", { name: "Hide granted" });
   const nativeInput = toggle.parentElement?.querySelector<HTMLInputElement>("input[type=checkbox]");
   if (!nativeInput) throw new Error("Missing checkbox input");
   fireEvent.click(nativeInput);

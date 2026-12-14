@@ -66,10 +66,15 @@ export type ApplicationListQuery = z.infer<typeof applicationListQuerySchema>;
 export const applicationListResponseSchema = createListResponseSchema(applicationDetailSchema);
 export type ApplicationListResponse = z.infer<typeof applicationListResponseSchema>;
 
+export const catalogApplicationItemSchema = applicationSummarySchema.extend({
+  systemCodes: z.array(z.string().min(1)),
+});
+export type CatalogApplicationItem = z.infer<typeof catalogApplicationItemSchema>;
+
 // Every signed-in caller reads the summaries to filter the catalog; counts and descriptions
 // stay in the administrator's directory.
 export const catalogApplicationsResponseSchema = z.object({
-  items: z.array(applicationSummarySchema),
+  items: z.array(catalogApplicationItemSchema),
 });
 export type CatalogApplicationsResponse = z.infer<typeof catalogApplicationsResponseSchema>;
 

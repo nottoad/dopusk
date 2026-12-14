@@ -36,7 +36,7 @@ const directory = {
   items: [
     createApplicationSummary(),
     createApplicationSummary({ id: SECOND_APPLICATION_ID, slug: "billing", name: "Billing" }),
-  ],
+  ].map((application) => ({ ...application, systemCodes: ["keycloak"] })),
 };
 
 function clickSelectOption(option: HTMLElement) {

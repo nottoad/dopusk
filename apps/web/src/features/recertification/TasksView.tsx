@@ -5,6 +5,8 @@ import {
   Button,
   EmptyState,
   FilterSelect,
+  FiltersButton,
+  FiltersDrawer,
   MoreHorizontalIcon,
   PageHead,
   Panel,
@@ -12,6 +14,7 @@ import {
   PanelFooter,
   PanelHeader,
   PopoverMenu,
+  SelectField,
   SkeletonRows,
   StatusBadge,
   type StatusShape,
@@ -103,6 +106,7 @@ export function TasksView({ tab, campaignId, onTabChange, onCampaignChange }: Ta
   });
 
   const decideMutation = useMutation(decideRecertificationItemMutationOptions());
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [dialogTarget, setDialogTarget] = useState<{
     task: RecertificationItem;
     action: "confirm" | "revoke";
@@ -357,6 +361,17 @@ export function TasksView({ tab, campaignId, onTabChange, onCampaignChange }: Ta
     getRowId: (row) => String(row.id),
   });
 
+  const showToolbar = campaignOptions.length > 1 || campaignId !== undefined || drawerOpen;
+  const campaignSelectOptions = useMemo(
+    () => [
+      { value: "all", label: t("recertification.tasks.filterCampaignAll") },
+      ...campaignOptions,
+    ],
+    [t, campaignOptions],
+  );
+  const handleCampaignSelect = (value: string) =>
+    onCampaignChange(value === "all" ? undefined : Number(value));
+
   if (me && !canSeeTasks) {
     return <NoAccessState requiredAccess="owner_or_admin" />;
   }
@@ -477,24 +492,41 @@ export function TasksView({ tab, campaignId, onTabChange, onCampaignChange }: Ta
       ) : null}
 
       <Panel>
-        {campaignOptions.length > 1 || campaignId !== undefined ? (
+        {showToolbar ? (
           <PanelHeader tools>
             <FilterSelect<string>
+              id="tasks-filter-campaign"
+              label={t("recertification.tasks.filterCampaign")}
               ariaLabel={t("recertification.tasks.filterCampaign")}
               value={campaignId !== undefined ? String(campaignId) : "all"}
-              onValueChange={(value) =>
-                onCampaignChange(value === "all" ? undefined : Number(value))
+              onValueChange={handleCampaignSelect}
+              options={campaignSelectOptions}
+              active={campaignId !== undefined}
+              renderValue={(opt, val) => (val === "all" ? t("common.all") : (opt?.label ?? val))}
+              title={
+                campaignId === undefined
+                  ? `${t("recertification.tasks.filterCampaign")}: ${t("common.all")}`
+                  : undefined
               }
-              options={[
-                { value: "all", label: t("recertification.tasks.filterCampaignAll") },
-                ...campaignOptions,
-              ]}
+              className="tb-1"
             />
             {campaignId !== undefined ? (
-              <Button variant="tertiary" size="sm" onClick={() => onCampaignChange(undefined)}>
-                {t("common.resetFilters")}
+              <Button
+                variant="tertiary"
+                size="sm"
+                className="tb-x"
+                aria-label={t("common.resetFilters")}
+                onClick={() => onCampaignChange(undefined)}
+              >
+                {t("common.reset")}
               </Button>
             ) : null}
+            <FiltersButton
+              label={t("common.filters")}
+              activeCount={campaignId !== undefined ? 1 : 0}
+              tiers={["mobile"]}
+              onClick={() => setDrawerOpen(true)}
+            />
           </PanelHeader>
         ) : null}
 
@@ -624,6 +656,29 @@ export function TasksView({ tab, campaignId, onTabChange, onCampaignChange }: Ta
           />
         ) : null}
       </Panel>
+
+      {showToolbar ? (
+        <FiltersDrawer
+          open={drawerOpen}
+          onOpenChange={setDrawerOpen}
+          title={t("common.filters")}
+          closeLabel={t("common.close")}
+          applyLabel={t("common.showCount", {
+            count: formatCountWithMore(items.length, canLoadMore, t),
+          })}
+          resetLabel={t("common.resetFilters")}
+          onReset={() => onCampaignChange(undefined)}
+          canReset={campaignId !== undefined}
+        >
+          <SelectField<string>
+            id="tasks-drawer-campaign"
+            label={t("recertification.tasks.filterCampaign")}
+            options={campaignSelectOptions}
+            value={campaignId !== undefined ? String(campaignId) : "all"}
+            onValueChange={handleCampaignSelect}
+          />
+        </FiltersDrawer>
+      ) : null}
 
       <DecideTaskDialog
         task={dialogTarget?.task ?? null}

@@ -12,15 +12,17 @@ import {
   Checkbox,
   ChevronDownIcon,
   EmptyState,
+  FilterSelect,
+  FiltersButton,
+  FiltersDrawer,
   GroupHeader,
   Panel,
   PanelBody,
   PanelFooter,
   PanelHeader,
-  PillGroup,
   SearchIcon,
+  SelectField,
   SkeletonRows,
-  SystemMark,
   useToast,
 } from "@dopusk/ui";
 import { useForm } from "@tanstack/react-form";
@@ -611,6 +613,7 @@ function GroupsStepInner({
 }) {
   const checkboxRefs = useRef(new Map<string, HTMLInputElement | null>());
   const pendingFocusPathRef = useRef<string | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   useEffect(() => {
     const targetPath = pendingFocusPathRef.current;
@@ -1032,6 +1035,30 @@ function GroupsStepInner({
   const snapshotAt = normalizeSnapshotAt(preview?.snapshotAt ?? selectedSystem?.snapshotAt ?? null);
   const snapshotMissing = Boolean(preview?.snapshotMissing ?? selectedSystem?.snapshotMissing);
   const showJobProgress = isRefreshingSnapshot || refreshJobStatus === "failed";
+  const systemOptions = useMemo(
+    () => systems.map((sys) => ({ value: sys.code, label: sys.name })),
+    [systems],
+  );
+  const stateOptions = useMemo(
+    () =>
+      [
+        { value: "all", label: t("common.all") },
+        { value: "new", label: t("catalogImport.step1.filterNew") },
+        { value: "exists", label: t("catalogImport.step1.filterExists") },
+        { value: "excluded", label: t("catalogImport.step1.filterExcluded") },
+      ] as const,
+    [t],
+  );
+  const activeFilterCount = search.state !== "all" ? 1 : 0;
+  const resetFilters = () => onSearchChange({ q: undefined, state: "all" });
+  const handleSystemChange = (nextSystem: string) => {
+    if (nextSystem === selectedSystemCode) return;
+    onSearchChange({
+      system: nextSystem || undefined,
+      q: undefined,
+      state: "all",
+    });
+  };
 
   return (
     <>
@@ -1066,43 +1093,7 @@ function GroupsStepInner({
         />
 
         <PanelHeader tools>
-          <div className="row gap-ui-8">
-            {selectedSystem ? (
-              <SystemMark
-                name={selectedSystem.name}
-                code={selectedSystem.code}
-                mark={selectedSystem.mark}
-                iconAt={selectedSystem.iconAt}
-                size={24}
-              />
-            ) : null}
-            <div className="fld c fld-select w-auto">
-              <select
-                id="catalog-import-system"
-                aria-label={t("catalogAdmin.filterSystemAria")}
-                title={selectedSystem?.name}
-                value={selectedSystemCode}
-                onChange={(e) =>
-                  onSearchChange({
-                    system: e.target.value || undefined,
-                    q: undefined,
-                    state: "all",
-                  })
-                }
-              >
-                {systems.map((sys) => (
-                  <option key={sys.code} value={sys.code}>
-                    {sys.name}
-                  </option>
-                ))}
-              </select>
-              <span className="fld-select-icon" aria-hidden="true">
-                <ChevronDownIcon />
-              </span>
-            </div>
-          </div>
-
-          <div className="fld c fld-filter">
+          <div className="fld c fld-filter tb-q">
             <SearchIcon />
             <input
               type="search"
@@ -1113,19 +1104,50 @@ function GroupsStepInner({
             />
           </div>
 
-          <PillGroup
-            label={t("catalogImport.step1.filterStateAria")}
+          <FilterSelect
+            id="catalog-import-system"
+            label={t("catalogAdmin.form.system")}
+            ariaLabel={t("catalogAdmin.filterSystemAria")}
+            value={selectedSystemCode}
+            onValueChange={handleSystemChange}
+            options={systemOptions}
+            className="tb-1"
+          />
+
+          <FilterSelect<ImportGroupStateFilter>
+            id="catalog-import-state"
+            label={t("catalogImport.step1.colState")}
+            ariaLabel={t("catalogImport.step1.filterStateAria")}
             value={search.state}
             onValueChange={(nextState) => onSearchChange({ state: nextState })}
-            options={[
-              { value: "all", label: t("common.all") },
-              { value: "new", label: t("catalogImport.step1.filterNew") },
-              { value: "exists", label: t("catalogImport.step1.filterExists") },
-              { value: "excluded", label: t("catalogImport.step1.filterExcluded") },
-            ]}
+            options={stateOptions}
+            active={search.state !== "all"}
+            className="tb-wide"
           />
-          {!snapshotMissing && filteredGroups.length > 0 ? (
-            <div className="m-flex">
+
+          {hasActiveFilters ? (
+            <Button
+              variant="tertiary"
+              size="sm"
+              className="tb-x"
+              aria-label={t("common.resetFilters")}
+              onClick={resetFilters}
+            >
+              {t("common.reset")}
+            </Button>
+          ) : null}
+
+          <FiltersButton
+            label={t("common.filters")}
+            activeCount={activeFilterCount}
+            tiers={["compact", "mobile"]}
+            onClick={() => setDrawerOpen(true)}
+          />
+        </PanelHeader>
+
+        {!snapshotMissing && filteredGroups.length > 0 ? (
+          <div className="panel-h tools m-flex">
+            <span className="tb-1" title={t("catalogImport.step1.selectAllAria")}>
               <Checkbox
                 id="catalog-import-step1-select-all-mobile"
                 label={t("catalogImport.step1.selectAllAria")}
@@ -1133,10 +1155,9 @@ function GroupsStepInner({
                 disabled={visibleSelectableCount === 0}
                 onCheckedChange={() => onToggleAllVisible()}
               />
-            </div>
-          ) : null}
-          <span className="sp" />
-        </PanelHeader>
+            </span>
+          </div>
+        ) : null}
 
         {showJobProgress && !snapshotMissing ? (
           <PanelBody pad>
@@ -1286,6 +1307,32 @@ function GroupsStepInner({
           />
         ) : null}
       </Panel>
+
+      <FiltersDrawer
+        open={drawerOpen}
+        onOpenChange={setDrawerOpen}
+        title={t("common.filters")}
+        closeLabel={t("common.close")}
+        applyLabel={t("common.showCount", { count: filteredGroups.length })}
+        resetLabel={t("common.resetFilters")}
+        onReset={resetFilters}
+        canReset={hasActiveFilters}
+      >
+        <SelectField
+          id="catalog-import-drawer-system"
+          label={t("catalogAdmin.form.system")}
+          options={systemOptions}
+          value={selectedSystemCode}
+          onValueChange={handleSystemChange}
+        />
+        <SelectField<ImportGroupStateFilter>
+          id="catalog-import-drawer-state"
+          label={t("catalogImport.step1.colState")}
+          options={stateOptions}
+          value={search.state}
+          onValueChange={(nextState) => onSearchChange({ state: nextState })}
+        />
+      </FiltersDrawer>
 
       <form
         onSubmit={(e) => {

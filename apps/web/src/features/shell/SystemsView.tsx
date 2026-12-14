@@ -548,7 +548,7 @@ export function SystemsView({ queryText = "", onQueryChange }: SystemsViewProps)
 
       <Panel>
         <PanelHeader tools>
-          <div className="fld c fld-filter">
+          <div className="fld c fld-filter tb-q">
             <SearchIcon />
             <input
               type="search"

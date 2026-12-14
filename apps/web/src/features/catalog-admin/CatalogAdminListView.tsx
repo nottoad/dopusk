@@ -8,10 +8,13 @@ import { formatDate, selectPlural } from "@dopusk/i18n";
 import {
   Button,
   Checkbox,
-  ChevronDownIcon,
   ConfirmDialog,
   EmptyState,
+  FilterSelect,
+  FiltersButton,
+  FiltersDrawer,
   GroupHeader,
+  GroupIcon,
   InfoDialog,
   MoreHorizontalIcon,
   PageHead,
@@ -23,6 +26,7 @@ import {
   PopoverMenu,
   type PopoverMenuItem,
   SearchIcon,
+  SelectField,
   SkeletonRows,
   StatusBadge,
   SystemMark,
@@ -53,8 +57,9 @@ import {
   updateEntitlementMutationOptions,
 } from "../../services";
 import { AssignApplicationDialog } from "../applications/AssignApplicationDialog";
+import { type SystemSelection, systemFilterModel } from "../applications/applicationOptions";
 import { CatalogItemSummary, type CatalogRowHeader } from "../catalog/CatalogItemSummary";
-import { CatalogTagFilter } from "../catalog/CatalogTagChips";
+import { CatalogTagFieldset } from "../catalog/CatalogTagChips";
 import { selectedCatalogTags, toggleCatalogTag } from "../catalog/catalogTags";
 import {
   CATALOG_ADMIN_GROUP_MODE_STORAGE_KEY,
@@ -64,6 +69,7 @@ import {
   readStoredGroupMode,
   writeStoredGroupMode,
 } from "../catalog/grouping";
+import { SystemFilterField, SystemFilterSelect } from "../catalog/SystemFilter";
 import { ModeListState } from "../governance/ModeListState";
 import { OwnerNames } from "../lists/OwnerNames";
 import { formatCountWithMore, ShowMoreButton } from "../lists/ShowMoreButton";
@@ -282,6 +288,7 @@ export function CatalogAdminListView({
   const [applyTaskIds, setApplyTaskIds] = useState<Record<number, number>>({});
   const [applyErrors, setApplyErrors] = useState<Record<number, ConnectorErrorReason | null>>({});
   const [dialog, setDialog] = useState<PendingDialogState | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [groupMode, setGroupMode] = useState<CatalogGroupMode>(() =>
     readStoredGroupMode(CATALOG_ADMIN_GROUP_MODE_STORAGE_KEY),
   );
@@ -349,6 +356,36 @@ export function CatalogAdminListView({
   const handleResetFilters = () => {
     onFiltersChange({});
   };
+
+  const systemFilter = systemFilterModel({
+    systems,
+    applications,
+    selection: { system: filters.system, applicationId: filters.applicationId },
+    filterLabel: t("catalog.systemFilterLabel"),
+    allLabel: t("catalogAdmin.filterAllSystems"),
+    t,
+  });
+  const selectSystem = ({ system, applicationId }: SystemSelection) => {
+    onFiltersChange({ ...filters, system, applicationId });
+  };
+  const stateOptions: { value: QuickFilterKey; label: string }[] = [
+    { value: "all", label: t("catalogAdmin.filterAll") },
+    { value: "draft", label: t("catalogAdmin.filterDrafts") },
+    { value: "notRequestable", label: t("catalogAdmin.filterNotRequestable") },
+    { value: "noOwners", label: t("catalogAdmin.filterNoOwners") },
+    { value: "noDescription", label: t("catalogAdmin.filterNoDescription") },
+    { value: "noTags", label: t("catalogAdmin.filterNoTags") },
+    { value: "notApplied", label: t("catalogAdmin.filterNotApplied") },
+  ];
+  const groupModeOptions: { value: CatalogGroupMode; label: string }[] = [
+    { value: "app", label: t("catalogAdmin.groupByApp") },
+    { value: "system", label: t("catalogAdmin.groupBySystem") },
+  ];
+  const activeFilterCount =
+    Number(systemFilter.value !== "") +
+    Number(selectedCatalogTags(filters.tag).length > 0) +
+    Number(quickFilter !== "all") +
+    Number(Boolean(filters.retired));
 
   const handleRetryApply = (item: AdminCatalogItem) => {
     setApplyErrors((prev) => ({ ...prev, [item.id]: null }));
@@ -543,30 +580,8 @@ export function CatalogAdminListView({
         ? [
             columnHelper.display({
               id: "select",
-              header: () =>
-                selectableItems.length > 0 ? (
-                  <TableCheckbox
-                    ariaLabel={t("catalogAdmin.bulk.selectAllAria")}
-                    checked={allSelected}
-                    indeterminate={selectedItems.length > 0 && !allSelected}
-                    onCheckedChange={(checked) =>
-                      setSelectedIds(
-                        checked ? new Set(selectableItems.map((item) => item.id)) : new Set(),
-                      )
-                    }
-                  />
-                ) : null,
-              cell: ({ row }) => {
-                const item = row.original;
-                if (item.retired) return null;
-                return (
-                  <TableCheckbox
-                    ariaLabel={t("catalogAdmin.bulk.selectRowAria", { name: item.name })}
-                    checked={selectedIds.has(item.id)}
-                    onCheckedChange={(checked) => toggleSelected(item.id, checked)}
-                  />
-                );
-              },
+              header: () => null,
+              cell: () => null,
             }),
           ]
         : []),
@@ -828,7 +843,6 @@ export function CatalogAdminListView({
 
     return baseCols;
   }, [
-    allSelected,
     applyErrors,
     applyTaskIds,
     filters.tag,
@@ -838,9 +852,6 @@ export function CatalogAdminListView({
     me,
     navigate,
     rowHeaders,
-    selectableItems,
-    selectedIds,
-    selectedItems.length,
     settings,
     t,
   ]);
@@ -850,6 +861,29 @@ export function CatalogAdminListView({
     columns,
     data: items,
   });
+
+  const renderSelectHeader = () =>
+    selectableItems.length > 0 ? (
+      <TableCheckbox
+        ariaLabel={t("catalogAdmin.bulk.selectAllAria")}
+        checked={allSelected}
+        indeterminate={selectedItems.length > 0 && !allSelected}
+        onCheckedChange={(checked) =>
+          setSelectedIds(checked ? new Set(selectableItems.map((item) => item.id)) : new Set())
+        }
+      />
+    ) : null;
+
+  const renderSelectCell = (item: AdminCatalogItem) => {
+    if (item.retired) return null;
+    return (
+      <TableCheckbox
+        ariaLabel={t("catalogAdmin.bulk.selectRowAria", { name: item.name })}
+        checked={selectedIds.has(item.id)}
+        onCheckedChange={(checked) => toggleSelected(item.id, checked)}
+      />
+    );
+  };
 
   const isDialogBusy =
     retireMutation.isPending || restoreMutation.isPending || deleteMutation.isPending;
@@ -966,7 +1000,7 @@ export function CatalogAdminListView({
 
       <Panel>
         <PanelHeader tools>
-          <div className="fld c fld-filter">
+          <div className="fld c fld-filter tb-q">
             <SearchIcon />
             <input
               type="search"
@@ -978,75 +1012,82 @@ export function CatalogAdminListView({
               }
             />
           </div>
-          <div className="fld c fld-select w-auto">
-            <select
-              id="catalog-admin-system-filter"
-              aria-label={t("catalogAdmin.filterSystemAria")}
-              title={
-                filters.system
-                  ? (systems.find((sys) => sys.code === filters.system)?.name ?? filters.system)
-                  : t("catalogAdmin.filterAllSystems")
-              }
-              value={filters.system ?? ""}
-              onChange={(e) => onFiltersChange({ ...filters, system: e.target.value || undefined })}
-            >
-              <option value="">{t("catalogAdmin.filterAllSystems")}</option>
-              {systems.map((sys) => (
-                <option key={sys.code} value={sys.code}>
-                  {sys.name}
-                </option>
-              ))}
-            </select>
-            <span className="fld-select-icon" aria-hidden="true">
-              <ChevronDownIcon />
-            </span>
-          </div>
-          {applications && applications.length > 0 ? (
-            <div className="fld c fld-select w-auto">
-              <select
-                id="catalog-admin-application-filter"
-                aria-label={t("catalog.applicationFilterLabel")}
-                title={
-                  filters.applicationId
-                    ? (applications.find((item) => item.id === filters.applicationId)?.name ??
-                      filters.applicationId)
-                    : t("catalog.applicationFilterAll")
-                }
-                value={filters.applicationId ?? ""}
-                onChange={(e) =>
-                  onFiltersChange({ ...filters, applicationId: e.target.value || undefined })
-                }
-              >
-                <option value="">{t("catalog.applicationFilterAll")}</option>
-                {applications.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-              <span className="fld-select-icon" aria-hidden="true">
-                <ChevronDownIcon />
-              </span>
-            </div>
+          {systemFilter.shown ? (
+            <SystemFilterSelect
+              model={systemFilter}
+              label={t("catalog.systemFilterLabel")}
+              onSelect={selectSystem}
+              className="tb-1"
+            />
           ) : null}
-          <CatalogTagFilter
+          <FilterSelect
+            label={t("catalogAdmin.colState")}
+            options={stateOptions}
+            value={quickFilter}
+            onValueChange={handleQuickFilterChange}
+            active={quickFilter !== "all"}
+            className="tb-wide"
+          />
+          {hasActiveFilters ? (
+            <Button
+              variant="tertiary"
+              size="sm"
+              className="tb-x"
+              aria-label={t("common.resetFilters")}
+              onClick={handleResetFilters}
+            >
+              {t("common.reset")}
+            </Button>
+          ) : null}
+          <FiltersButton
+            label={t("common.filters")}
+            activeCount={activeFilterCount}
+            tiers={["wide", "compact", "mobile"]}
+            onClick={() => setFiltersOpen(true)}
+          />
+          <span className="sp" />
+          <FilterSelect
+            ariaLabel={t("catalogAdmin.groupBy")}
+            icon={<GroupIcon size={16} />}
+            options={groupModeOptions}
+            value={groupMode}
+            onValueChange={handleGroupModeChange}
+            className="tb-wide"
+          />
+        </PanelHeader>
+
+        <FiltersDrawer
+          open={filtersOpen}
+          onOpenChange={setFiltersOpen}
+          title={t("common.filters")}
+          closeLabel={t("common.close")}
+          applyLabel={t("common.showCount", {
+            count: formatCountWithMore(items.length, canLoadMore, t),
+          })}
+          resetLabel={t("common.resetFilters")}
+          onReset={handleResetFilters}
+          canReset={hasActiveFilters}
+        >
+          {systemFilter.shown ? (
+            <SystemFilterField
+              id="catalog-admin-drawer-system"
+              model={systemFilter}
+              label={t("catalog.systemFilterLabel")}
+              onSelect={selectSystem}
+            />
+          ) : null}
+          <SelectField
+            id="catalog-admin-drawer-state"
+            label={t("catalogAdmin.colState")}
+            options={stateOptions}
+            value={quickFilter}
+            onValueChange={handleQuickFilterChange}
+          />
+          <CatalogTagFieldset
+            idPrefix="catalog-admin-drawer-tag"
             options={tagsQuery.data?.items}
             selected={selectedCatalogTags(filters.tag)}
             onToggle={handleToggleTag}
-          />
-          <PillGroup
-            label={t("catalogAdmin.colState")}
-            value={quickFilter}
-            onValueChange={handleQuickFilterChange}
-            options={[
-              { value: "all", label: t("catalogAdmin.filterAll") },
-              { value: "draft", label: t("catalogAdmin.filterDrafts") },
-              { value: "notRequestable", label: t("catalogAdmin.filterNotRequestable") },
-              { value: "noOwners", label: t("catalogAdmin.filterNoOwners") },
-              { value: "noDescription", label: t("catalogAdmin.filterNoDescription") },
-              { value: "noTags", label: t("catalogAdmin.filterNoTags") },
-              { value: "notApplied", label: t("catalogAdmin.filterNotApplied") },
-            ]}
           />
           <Checkbox
             id="catalog-admin-show-retired"
@@ -1056,20 +1097,16 @@ export function CatalogAdminListView({
               onFiltersChange({ ...filters, retired: checked ? true : undefined })
             }
           />
-          <span className="sp" />
-          <div className="row catalog-group-ctl">
-            <span className="sm mu catalog-group-ctl-label">{t("catalogAdmin.groupBy")}</span>
+          <div className="col gap-ui-4">
+            <span className="lab">{t("catalogAdmin.groupBy")}</span>
             <PillGroup
               label={t("catalogAdmin.groupBy")}
+              options={groupModeOptions}
               value={groupMode}
               onValueChange={handleGroupModeChange}
-              options={[
-                { value: "app", label: t("catalogAdmin.groupByApp") },
-                { value: "system", label: t("catalogAdmin.groupBySystem") },
-              ]}
             />
           </div>
-        </PanelHeader>
+        </FiltersDrawer>
 
         <PanelBody>
           {catalogQuery.isLoading ? (
@@ -1112,7 +1149,11 @@ export function CatalogAdminListView({
                     <tr key={headerGroup.id}>
                       {headerGroup.headers.map((header) => (
                         <th key={header.id} className={getHeaderClass(header.column.id)}>
-                          {header.isPlaceholder ? null : <table.FlexRender header={header} />}
+                          {header.isPlaceholder ? null : header.column.id === "select" ? (
+                            renderSelectHeader()
+                          ) : (
+                            <table.FlexRender header={header} />
+                          )}
                         </th>
                       ))}
                     </tr>
@@ -1139,7 +1180,11 @@ export function CatalogAdminListView({
                                   className={getCellClass(cell.column.id)}
                                   data-label={columnLabels[cell.column.id]}
                                 >
-                                  <table.FlexRender cell={cell} />
+                                  {cell.column.id === "select" ? (
+                                    renderSelectCell(row.original)
+                                  ) : (
+                                    <table.FlexRender cell={cell} />
+                                  )}
                                 </td>
                               ))}
                             </tr>
@@ -1154,7 +1199,11 @@ export function CatalogAdminListView({
                               className={getCellClass(cell.column.id)}
                               data-label={columnLabels[cell.column.id]}
                             >
-                              <table.FlexRender cell={cell} />
+                              {cell.column.id === "select" ? (
+                                renderSelectCell(row.original)
+                              ) : (
+                                <table.FlexRender cell={cell} />
+                              )}
                             </td>
                           ))}
                         </tr>

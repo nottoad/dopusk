@@ -10,7 +10,7 @@ import {
 import { ThemeProvider, ToastProvider } from "@dopusk/ui";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -305,5 +305,47 @@ describe("@dopusk/web My access", () => {
       expect(screen.getByText("Couldn’t load access")).toBeDefined();
       expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
     });
+  });
+
+  it("filters active access with a Show select in the toolbar and keeps it in the Filters drawer", async () => {
+    mockServer.use(
+      http.get("*/api/me", () => HttpResponse.json(createMeResponse({ role: "user", owns: [] }))),
+      http.get("*/api/grants/mine", () =>
+        HttpResponse.json({
+          items: [createMyGrant({ id: 301 })],
+          nextCursor: null,
+          serverTime: "2026-11-27T12:40:00Z",
+        }),
+      ),
+    );
+
+    renderMyAccess("/access?filter=privileged");
+    const toolbar = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>(".panel-h.tools");
+      if (!found) throw new Error("toolbar not rendered yet");
+      return found;
+    });
+
+    expect(within(toolbar).getByRole("combobox", { name: /Show/ }).textContent).toContain(
+      "Privileged",
+    );
+    expect(toolbar.querySelector(".pills")).toBeNull();
+    expect(within(toolbar).getByRole("button", { name: /^Filters/ }).textContent).toBe(
+      "Filters · 1",
+    );
+
+    fireEvent.click(within(toolbar).getByRole("button", { name: /^Filters/ }));
+    const drawer = await screen.findByRole("dialog", { name: "Filters" });
+    expect(within(drawer).getByLabelText("Show")).toBeTruthy();
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "Reset filters" }));
+    await waitFor(() =>
+      expect(
+        within(toolbar).queryByRole("button", { name: "Reset filters", hidden: true }),
+      ).toBeNull(),
+    );
+    expect(
+      within(toolbar).getByRole("combobox", { name: /Show/, hidden: true }).textContent,
+    ).toContain("All");
   });
 });

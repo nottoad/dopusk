@@ -4,7 +4,11 @@ import {
   Button,
   Checkbox,
   EmptyState,
+  FilterSelect,
+  FiltersButton,
+  FiltersDrawer,
   GroupHeader,
+  GroupIcon,
   PageHead,
   Panel,
   PanelBody,
@@ -12,7 +16,6 @@ import {
   PanelHeader,
   PillGroup,
   SearchIcon,
-  SelectField,
   SkeletonRows,
   StatusBadge,
   SystemMark,
@@ -36,7 +39,7 @@ import {
   personDetailQueryOptions,
   systemsQueryOptions,
 } from "../../services";
-import { applicationOptions } from "../applications/applicationOptions";
+import { type SystemSelection, systemFilterModel } from "../applications/applicationOptions";
 import { CatalogBundlesSection } from "../bundles/CatalogBundlesSection";
 import { OwnerNames } from "../lists/OwnerNames";
 import { formatCountWithMore, ShowMoreButton } from "../lists/ShowMoreButton";
@@ -51,7 +54,7 @@ import {
   type CatalogRowHeader,
   formatCatalogLocation,
 } from "./CatalogItemSummary";
-import { CatalogTagFilter } from "./CatalogTagChips";
+import { CatalogTagFieldset, CatalogTagFilter } from "./CatalogTagChips";
 import { CoverageBadge } from "./CoverageBadge";
 import { selectedCatalogTags, toggleCatalogTag } from "./catalogTags";
 import { catalogItemToDraftItem, type DraftPerson, useRequestDraft } from "./draftStore";
@@ -63,6 +66,7 @@ import {
   readStoredGroupMode,
   writeStoredGroupMode,
 } from "./grouping";
+import { SystemFilterField, SystemFilterSelect } from "./SystemFilter";
 import { useDraftReconcile } from "./useDraftReconcile";
 
 export interface CatalogViewSearchState {
@@ -187,6 +191,7 @@ export function CatalogView({
   }, [userId]);
   const [recipientResetNotice, setRecipientResetNotice] = useState(false);
   const [requestingBundle, setRequestingBundle] = useState<CatalogBundle | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [searchInput, setSearchInput] = useState(search.q ?? "");
   const [groupMode, setGroupMode] = useState<CatalogGroupMode>(() =>
     readStoredGroupMode(CATALOG_GROUP_MODE_STORAGE_KEY),
@@ -756,10 +761,17 @@ export function CatalogView({
     other: t("catalog.summarySystemsOther", { count: systemsCount }),
   });
 
-  const systemOptions = [
-    { value: "", label: t("common.all") },
-    ...systems.map((sys) => ({ value: sys.code, label: sys.name })),
-  ];
+  const systemFilter = systemFilterModel({
+    systems,
+    applications,
+    selection: { system: search.system, applicationId: search.applicationId },
+    filterLabel: t("catalog.systemFilterLabel"),
+    allLabel: t("catalog.systemFilterAll"),
+    t,
+  });
+  const selectSystem = ({ system, applicationId }: SystemSelection) => {
+    onUpdateSearch((prev) => ({ ...prev, system, applicationId }), { replace: true });
+  };
 
   const selectionCount = draft.items.length;
   const sendableCount = catalogReconciledLoaded
@@ -781,118 +793,144 @@ export function CatalogView({
 
   const isForbidden = catalogQuery.error instanceof ApiError && catalogQuery.error.is("forbidden");
 
+  const hideOwnedText =
+    draft.recipientMode === "other" && draft.recipient
+      ? t("catalog.hideOwnedOther", { person: draft.recipient.fullName })
+      : t("catalog.hideOwnedSelf");
+  const setHideOwned = (checked: boolean) => {
+    onUpdateSearch((prev) => ({ ...prev, hideOwned: checked ? true : undefined }), {
+      replace: true,
+    });
+  };
+  const groupModeOptions: { value: CatalogGroupMode; label: string }[] = [
+    { value: "app", label: t("catalog.groupByApp") },
+    { value: "system", label: t("catalog.groupBySystem") },
+  ];
+  const activeFilterCount =
+    Number(systemFilter.value !== "") +
+    Number(selectedTags.length > 0) +
+    Number(Boolean(search.hideOwned));
+
   const toolsHeader = (
-    <PanelHeader tools>
-      <div className="fld c fld-filter">
-        <SearchIcon />
-        <input
-          type="search"
-          value={searchInput}
-          aria-label={t("catalog.searchAria")}
-          placeholder={t("catalog.searchPlaceholder")}
-          onChange={(e) => setSearchInput(e.target.value)}
-        />
-      </div>
-
-      {systemOptions.length > 1 ? (
-        systemOptions.length <= 4 ? (
-          <PillGroup
-            label={t("catalog.systemFilterLabel")}
-            value={search.system ?? ""}
-            onValueChange={(nextSystem) => {
-              onUpdateSearch(
-                (prev) => ({
-                  ...prev,
-                  system: nextSystem || undefined,
-                }),
-                { replace: true },
-              );
-            }}
-            options={systemOptions}
-          />
-        ) : (
-          <SelectField
-            label={t("catalog.systemFilterLabel")}
-            compact
-            value={search.system ?? ""}
-            onValueChange={(nextSystem) => {
-              onUpdateSearch(
-                (prev) => ({
-                  ...prev,
-                  system: nextSystem || undefined,
-                }),
-                { replace: true },
-              );
-            }}
-            options={systemOptions}
-          />
-        )
-      ) : null}
-
-      {applications.length > 0 ? (
-        <SelectField
-          label={t("catalog.applicationFilterLabel")}
-          compact
-          value={search.applicationId ?? ""}
-          onValueChange={(nextApplication) => {
-            onUpdateSearch((prev) => ({ ...prev, applicationId: nextApplication || undefined }), {
-              replace: true,
-            });
-          }}
-          options={applicationOptions(applications, t("catalog.applicationFilterAll"))}
-        />
-      ) : null}
-
-      <CatalogTagFilter
-        options={tagsQuery.data?.items}
-        selected={selectedTags}
-        onToggle={handleToggleTag}
-      />
-
-      {!picker ? (
-        <Checkbox
-          id="catalog-hide-owned"
-          label={
-            draft.recipientMode === "other" && draft.recipient
-              ? t("catalog.hideOwnedOther", { person: draft.recipient.fullName })
-              : t("catalog.hideOwnedSelf")
-          }
-          checked={Boolean(search.hideOwned)}
-          onCheckedChange={(checked) => {
-            onUpdateSearch(
-              (prev) => ({
-                ...prev,
-                hideOwned: checked ? true : undefined,
-              }),
-              { replace: true },
-            );
-          }}
-        />
-      ) : null}
-
-      <span className="sp" />
-
-      {!picker ? (
-        <div className="row catalog-group-ctl">
-          <span className="sm mu catalog-group-ctl-label">{t("catalog.groupBy")}</span>
-          <PillGroup
-            label={t("catalog.groupBy")}
-            value={groupMode}
-            onValueChange={handleGroupModeChange}
-            options={[
-              { value: "app", label: t("catalog.groupByApp") },
-              { value: "system", label: t("catalog.groupBySystem") },
-            ]}
+    <>
+      <PanelHeader tools>
+        <div className="fld c fld-filter tb-q">
+          <SearchIcon />
+          <input
+            type="search"
+            value={searchInput}
+            aria-label={t("catalog.searchAria")}
+            placeholder={t("catalog.searchPlaceholder")}
+            onChange={(e) => setSearchInput(e.target.value)}
           />
         </div>
-      ) : null}
 
-      {hasActiveFilters ? (
-        <Button variant="tertiary" size="sm" onClick={resetAllFilters}>
-          {t("common.resetFilters")}
-        </Button>
-      ) : null}
-    </PanelHeader>
+        {systemFilter.shown ? (
+          <SystemFilterSelect
+            model={systemFilter}
+            label={t("catalog.systemFilterLabel")}
+            onSelect={selectSystem}
+            className="tb-1"
+          />
+        ) : null}
+
+        <CatalogTagFilter
+          options={tagsQuery.data?.items}
+          selected={selectedTags}
+          onToggle={handleToggleTag}
+          className="tb-wide"
+        />
+
+        {!picker ? (
+          <span className="tb-wide" title={hideOwnedText}>
+            <Checkbox
+              id="catalog-hide-owned"
+              label={t("catalog.hideOwnedShort")}
+              checked={Boolean(search.hideOwned)}
+              onCheckedChange={setHideOwned}
+            />
+          </span>
+        ) : null}
+
+        {hasActiveFilters ? (
+          <Button
+            variant="tertiary"
+            size="sm"
+            className="tb-x"
+            aria-label={t("common.resetFilters")}
+            onClick={resetAllFilters}
+          >
+            {t("common.reset")}
+          </Button>
+        ) : null}
+
+        <FiltersButton
+          label={t("common.filters")}
+          activeCount={activeFilterCount}
+          onClick={() => setFiltersOpen(true)}
+        />
+
+        <span className="sp" />
+
+        {!picker ? (
+          <FilterSelect
+            ariaLabel={t("catalog.groupBy")}
+            icon={<GroupIcon size={16} />}
+            options={groupModeOptions}
+            value={groupMode}
+            onValueChange={handleGroupModeChange}
+            className="tb-wide"
+          />
+        ) : null}
+      </PanelHeader>
+
+      <FiltersDrawer
+        open={filtersOpen}
+        onOpenChange={setFiltersOpen}
+        title={t("common.filters")}
+        closeLabel={t("common.close")}
+        applyLabel={t("common.showCount", {
+          count: formatCountWithMore(filteredItems.length, canLoadMore, t),
+        })}
+        resetLabel={t("common.resetFilters")}
+        onReset={resetAllFilters}
+        canReset={hasActiveFilters}
+      >
+        {systemFilter.shown ? (
+          <SystemFilterField
+            id="catalog-drawer-system"
+            model={systemFilter}
+            label={t("catalog.systemFilterLabel")}
+            onSelect={selectSystem}
+          />
+        ) : null}
+        <CatalogTagFieldset
+          idPrefix="catalog-drawer-tag"
+          options={tagsQuery.data?.items}
+          selected={selectedTags}
+          onToggle={handleToggleTag}
+        />
+        {!picker ? (
+          <>
+            <Checkbox
+              id="catalog-drawer-hide-owned"
+              label={hideOwnedText}
+              checked={Boolean(search.hideOwned)}
+              onCheckedChange={setHideOwned}
+            />
+            <div className="col gap-ui-4">
+              <span className="lab">{t("catalog.groupBy")}</span>
+              <PillGroup
+                label={t("catalog.groupBy")}
+                options={groupModeOptions}
+                value={groupMode}
+                onValueChange={handleGroupModeChange}
+              />
+            </div>
+          </>
+        ) : null}
+      </FiltersDrawer>
+    </>
   );
 
   const renderStatesOr = (content: ReactNode) => {
