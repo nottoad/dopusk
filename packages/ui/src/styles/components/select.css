@@ -51,4 +51,100 @@
   .select-positioner .select-item {
     white-space: nowrap;
   }
+
+  .fld.fsel {
+    width: auto;
+    max-width: var(--size-200);
+    justify-content: space-between;
+    cursor: pointer;
+  }
+
+  .fld.fsel > .fsel-t {
+    display: flex;
+    align-items: baseline;
+    gap: var(--size-6);
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .fsel .fsel-l {
+    flex: none;
+    color: var(--muted);
+    font-weight: 500;
+  }
+
+  .fsel .fsel-l.fsel-icon {
+    align-self: center;
+    display: inline-flex;
+  }
+
+  .fsel .fsel-v {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 500;
+  }
+
+  .fsel .fsel-i {
+    flex: none;
+    display: inline-flex;
+    color: var(--muted);
+  }
+
+  /* A filter away from its default uses the selected-pill style, never terracotta. */
+  .fld.fsel.on {
+    border-color: var(--ink);
+    box-shadow: inset 0 0 0 var(--line-half) var(--ink);
+  }
+
+  .fsel.on .fsel-v {
+    font-weight: 600;
+  }
+
+  .select-positioner .select-popup.fsel-pop {
+    min-width: var(--size-240);
+    max-width: var(--size-360);
+  }
+
+  .fsel-g + .fsel-g {
+    margin-top: var(--size-4);
+    padding-top: var(--size-4);
+    border-top: var(--line-thin) solid var(--line);
+  }
+
+  .fsel-gl {
+    padding: var(--size-8) var(--size-12) var(--size-4);
+    font-size: var(--size-12);
+    line-height: var(--size-16);
+    font-weight: 500;
+    color: var(--muted);
+  }
+
+  .select-item .fsel-o {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .select-item .fsel-c {
+    flex: none;
+    margin-left: auto;
+    font-size: var(--size-12);
+    line-height: var(--size-16);
+    color: var(--muted);
+  }
+
+  .select-item.fsel-sub {
+    padding-left: var(--size-36);
+  }
+
+  .select-item .fsel-ck {
+    flex: none;
+    width: var(--size-16);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
 }

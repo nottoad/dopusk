@@ -887,9 +887,16 @@ describe("application directory", () => {
       ({ id, slug, name, mark }) => ({ id, slug, name, mark }),
     );
     const page = await listCatalogApplications(db, user);
-    expect(page).toEqual({ items: expected });
+    expect(page).toEqual({
+      items: expected.map((item) => ({ ...item, systemCodes: [] })),
+    });
     expect(JSON.stringify(page)).not.toMatch(/entitlementsCount|description|createdAt/);
-    expect(await listCatalogApplications(db, admin)).toEqual({ items: expected });
+    expect(await listCatalogApplications(db, admin)).toEqual({
+      items: expected.map((item) => ({
+        ...item,
+        systemCodes: item.slug === "team" ? ["applications-core"] : [],
+      })),
+    });
   }, 30_000);
 
   it("matches an imported group to one application of the directory or to none", async () => {

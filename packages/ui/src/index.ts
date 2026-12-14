@@ -60,7 +60,19 @@ export {
   DateField,
   TextField,
 } from "./components/Field";
-export { FilterSelect } from "./components/FilterSelect";
+export {
+  FilterSelect,
+  type FilterSelectGroup,
+  type FilterSelectOption,
+  type FilterSelectProps,
+} from "./components/FilterSelect";
+export {
+  FiltersButton,
+  type FiltersButtonProps,
+  FiltersDrawer,
+  type FiltersDrawerProps,
+  type FilterToolbarTier,
+} from "./components/FiltersDrawer";
 export {
   CheckIcon,
   CheckSquareIcon,
@@ -71,6 +83,7 @@ export {
   GitCompareIcon,
   GlobeIcon,
   GridIcon,
+  GroupIcon,
   HomeIcon,
   InboxIcon,
   KeyIcon,
