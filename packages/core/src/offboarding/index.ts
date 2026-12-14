@@ -8,6 +8,7 @@ export {
   supportsTargetedDirectRoleRemoval,
   type TargetedDirectRoleRemovalConnector,
 } from "./direct-roles";
+export { executeMcpOffboarding } from "./execute";
 export {
   buildMembershipRevokeRef,
   extractOffboardingMembershipResult,

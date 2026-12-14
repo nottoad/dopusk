@@ -567,3 +567,22 @@ export const offboardPreviewSchema = z.object({
   ),
 });
 export type OffboardPreview = z.infer<typeof offboardPreviewSchema>;
+
+export const idempotencyKeySchema = z.string().regex(/^[A-Za-z0-9._:-]{8,128}$/);
+
+export const mcpOffboardBodySchema = offboardPreviewQuerySchema.extend({
+  justification: z.string().min(1),
+  planDigest: planDigestSchema,
+  idempotencyKey: idempotencyKeySchema,
+});
+export type McpOffboardBody = z.infer<typeof mcpOffboardBodySchema>;
+
+export const mcpOffboardResponseSchema = z.object({
+  personId: positiveIdSchema,
+  status: offboardOutcomeSchema,
+  planDigest: planDigestSchema,
+  requestId: positiveIdSchema.optional(),
+  planId: positiveIdSchema.optional(),
+  effectiveAt: isoDatetimeSchema.optional(),
+});
+export type McpOffboardResponse = z.infer<typeof mcpOffboardResponseSchema>;

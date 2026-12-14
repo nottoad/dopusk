@@ -1073,6 +1073,7 @@ export async function runOffboarding(
     ownershipTransfer: NormalizedOwnershipTransfer | undefined;
     now: Date;
     planId?: string;
+    auditDetails?: Readonly<Record<string, unknown>>;
   },
   options: OffboardOptions,
 ): Promise<OffboardingRun> {
@@ -1649,6 +1650,7 @@ export async function runOffboarding(
       personName: person.full_name,
       requestId: Number(offboardingRequest.id),
       ...(input.planId !== undefined ? { planId: Number(input.planId) } : {}),
+      ...input.auditDetails,
       reason: "offboarding",
       comment: justification,
       userBlocked: targetAuthUser !== undefined,
@@ -1744,18 +1746,25 @@ export async function offboardPerson(
     return out.built;
   });
 
-  if (unconfiguredAccountSystemCodes.length > 0) {
-    try {
-      getAppLogger("offboarding").warn("offboarding.missing_connector_schema", {
-        personId: Number(targetPersonId),
-        systemCodes: unconfiguredAccountSystemCodes,
-      });
-    } catch {
-      // Logging failure must not affect the committed use case.
-    }
-  }
-
+  warnUnconfiguredAccountSystems(targetPersonId, unconfiguredAccountSystemCodes);
   return detail;
+}
+
+export function warnUnconfiguredAccountSystems(
+  personId: string,
+  systemCodes: readonly string[],
+): void {
+  if (systemCodes.length === 0) {
+    return;
+  }
+  try {
+    getAppLogger("offboarding").warn("offboarding.missing_connector_schema", {
+      personId: Number(personId),
+      systemCodes,
+    });
+  } catch {
+    // Logging failure must not affect the committed use case.
+  }
 }
 
 export async function retryOffboarding(

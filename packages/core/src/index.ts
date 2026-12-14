@@ -219,6 +219,7 @@ export {
   cancelOffboarding,
   DISABLE_ACCOUNT_PRIORITY,
   type DirectRoleRemovalConnector,
+  executeMcpOffboarding,
   executeScheduledOffboarding,
   extractOffboardingDirectRoleResult,
   extractOffboardingMembershipResult,

@@ -18,6 +18,7 @@ import {
   createOutbox,
   DISABLE_ACCOUNT_PRIORITY,
   decideRequestItemWithExtension,
+  executeMcpOffboarding,
   executeSyncGrant,
   failSyncGrant,
   getPersonCard,
@@ -3233,6 +3234,321 @@ systems:
           previewOptions(),
         ),
       ).rejects.toMatchObject({ code: "forbidden" });
+    });
+
+    describe("execution through an agent", () => {
+      let executor: Extract<Actor, { kind: "agent" }>;
+      let keySeq = 0;
+      const newKey = () => {
+        keySeq += 1;
+        return `offboard-key-${keySeq}`;
+      };
+      const executeOptions = () => ({
+        clock,
+        outbox,
+        connectorSchemas,
+        boss,
+        systems: minimalConfig.systems,
+      });
+
+      beforeAll(async () => {
+        const id = crypto.randomUUID();
+        await db
+          .insertInto("agent_token")
+          .values({
+            id,
+            person_id: adminPersonId,
+            auth_user_id: "u-offboard.admin1",
+            token_hash: id.replaceAll("-", "").repeat(2),
+            scopes: ["mcp:offboard"],
+            created_at: clock.now(),
+            expires_at: new Date(clock.now().getTime() + 86_400_000),
+          })
+          .execute();
+        executor = {
+          kind: "agent",
+          agentId: id,
+          login: "offboard.admin1",
+          personId: Number(adminPersonId),
+          role: "admin",
+        };
+      });
+
+      const previewFor = (input: { personId: number } & Record<string, unknown>) =>
+        previewOffboarding(db, executor, input, executeOptions());
+      const execute = (
+        body: Parameters<typeof executeMcpOffboarding>[2],
+        actor: Actor = executor,
+      ) => executeMcpOffboarding(db, actor, body, executeOptions());
+      const attempt = async (personId: string, input: Record<string, unknown> = {}) => {
+        const preview = await previewFor({ personId: Number(personId), ...input });
+        return execute({
+          personId: Number(personId),
+          ...input,
+          justification: "Leaves the company",
+          planDigest: preview.planDigest,
+          idempotencyKey: newKey(),
+        });
+      };
+      const statusOf = async (personId: string) =>
+        (
+          await db
+            .selectFrom("person")
+            .select("status")
+            .where("id", "=", personId)
+            .executeTakeFirstOrThrow()
+        ).status;
+      const offboardedEvents = (personId: string) =>
+        db
+          .selectFrom("audit_event")
+          .select(["actor_kind", "actor_id", "details"])
+          .where("action", "=", AUDIT_ACTION.PERSON_OFFBOARDED)
+          .where("object_id", "=", personId)
+          .execute();
+      const settledKeys = async () =>
+        (
+          await db
+            .selectFrom("mcp_idempotency")
+            .select(["idempotency_key", "response_json"])
+            .where("credential_id", "=", executor.agentId)
+            .orderBy("idempotency_key")
+            .execute()
+        ).map((row) => [row.idempotency_key, row.response_json]);
+
+      it("offboards a previewed person once and answers a repeated key with the same result", async () => {
+        const target = await createPersonWithUser({
+          login: "exec.leaver",
+          fullName: "Exec Leaver",
+          email: "exec.leaver@example.com",
+        });
+        const other = await createPersonWithUser({
+          login: "exec.other",
+          fullName: "Exec Other",
+          email: "exec.other@example.com",
+        });
+        await db
+          .insertInto("external_account")
+          .values({
+            system_id: kcSystemId,
+            external_id: "kc-exec-leaver",
+            login: "exec.leaver",
+            person_id: target.personId,
+          })
+          .execute();
+        const grant = await seedGrant(target.personId, kcEntId, "active");
+        const preview = await previewFor({ personId: Number(target.personId) });
+        expect(preview).toMatchObject({ blockers: [], outcome: "offboarded" });
+
+        const body = {
+          personId: Number(target.personId),
+          justification: "Leaves the company",
+          planDigest: preview.planDigest,
+          idempotencyKey: newKey(),
+        };
+        const result = await execute(body);
+        expect(result).toEqual({
+          personId: Number(target.personId),
+          status: "offboarded",
+          planDigest: preview.planDigest,
+          requestId: expect.any(Number),
+        });
+        expect(await statusOf(target.personId)).toBe("disabled");
+        expect(await offboardedEvents(target.personId)).toEqual([
+          {
+            actor_kind: "agent",
+            actor_id: adminPersonId,
+            details: expect.objectContaining({
+              credentialId: executor.agentId,
+              planDigest: preview.planDigest,
+              idempotencyKey: body.idempotencyKey,
+              comment: "Leaves the company",
+              requestId: result.requestId,
+              revokedGrantIds: [Number(grant)],
+            }),
+          },
+        ]);
+
+        const settled = await settledKeys();
+        const before = await writeCounts();
+        expect(await execute(body)).toEqual(result);
+        for (const changed of [
+          { justification: "Another reason" },
+          { personId: Number(other.personId) },
+          { allowRetireServiceIdentities: true },
+          { planDigest: "0".repeat(64) },
+        ]) {
+          await expect(execute({ ...body, ...changed })).rejects.toMatchObject({
+            code: "conflict",
+            details: { reason: "idempotency_conflict" },
+          });
+        }
+        expect(await writeCounts()).toEqual(before);
+        expect(await settledKeys()).toEqual(settled);
+        expect(await statusOf(other.personId)).toBe("active");
+        expect(await offboardedEvents(target.personId)).toHaveLength(1);
+
+        await expect(execute({ ...body, idempotencyKey: newKey() })).rejects.toMatchObject({
+          code: "conflict",
+          details: { reason: "person_disabled" },
+        });
+      });
+
+      it("refuses a plan that changed since the preview and keeps the person active", async () => {
+        const target = await createPersonWithUser({
+          login: "exec.stale",
+          fullName: "Exec Stale",
+          email: "exec.stale@example.com",
+        });
+        const successor = await createPersonWithUser({
+          login: "exec.stale.successor",
+          fullName: "Exec Stale Successor",
+          email: "exec.stale.successor@example.com",
+        });
+        await seedGrant(target.personId, kcEntId, "active");
+        const personId = Number(target.personId);
+        const preview = await previewFor({ personId });
+        const key = newKey();
+        const before = await writeCounts();
+
+        await expect(
+          execute({
+            personId,
+            ownershipTransfer: { defaultToPersonId: Number(successor.personId) },
+            justification: "Leaves",
+            planDigest: preview.planDigest,
+            idempotencyKey: key,
+          }),
+        ).rejects.toMatchObject({ code: "conflict", details: { reason: "stale_revision" } });
+        await seedGrant(target.personId, glEntId, "pending");
+        await expect(
+          execute({
+            personId,
+            justification: "Leaves",
+            planDigest: preview.planDigest,
+            idempotencyKey: key,
+          }),
+        ).rejects.toMatchObject({ code: "conflict", details: { reason: "stale_revision" } });
+        expect(await statusOf(target.personId)).toBe("active");
+        expect(await writeCounts()).toEqual(before);
+
+        const fresh = await previewFor({ personId });
+        expect(
+          await execute({
+            personId,
+            justification: "Leaves",
+            planDigest: fresh.planDigest,
+            idempotencyKey: key,
+          }),
+        ).toMatchObject({ status: "offboarded", planDigest: fresh.planDigest });
+        expect(await statusOf(target.personId)).toBe("disabled");
+      });
+
+      it("refuses an admin, a service identity, a protected account and an unconfirmed retirement before disabling anyone", async () => {
+        const owner = await createPersonWithUser({
+          login: "exec.si.owner",
+          fullName: "Exec SI Owner",
+          email: "exec.si.owner@example.com",
+        });
+        const serviceIdentity = await seedServiceIdentity("exec.si", owner.personId);
+        const guarded = await createPersonWithUser({
+          login: "exec.guarded",
+          fullName: "Exec Guarded",
+          email: "exec.guarded@example.com",
+        });
+        await db
+          .insertInto("external_account")
+          .values({
+            system_id: glSystemId,
+            external_id: "gl-exec-guarded",
+            login: "exec.guarded",
+            person_id: guarded.personId,
+          })
+          .execute();
+        await db
+          .insertInto("external_object")
+          .values({
+            system_id: glSystemId,
+            kind: "account",
+            external_id: "gl-exec-guarded",
+            parent_external_id: "",
+            name: "exec.guarded",
+            attrs: JSON.stringify({ tokenAccount: true }),
+          })
+          .execute();
+        const before = await writeCounts();
+
+        for (const [personId, reason] of [
+          [secondAdminPersonId, "admin_target"],
+          [serviceIdentity, "service_identity_target"],
+          [guarded.personId, "protected_account"],
+          [owner.personId, "confirmation_required"],
+        ] as const) {
+          await expect(attempt(personId)).rejects.toMatchObject({
+            code: "conflict",
+            details: { reason },
+          });
+          expect(await statusOf(personId)).toBe("active");
+        }
+        await expect(
+          execute({
+            personId: Number(adminPersonId),
+            justification: "Leaves",
+            planDigest: "0".repeat(64),
+            idempotencyKey: newKey(),
+          }),
+        ).rejects.toMatchObject({ code: "forbidden", details: { reason: "own_account" } });
+        for (const actor of [adminActor, { ...executor, role: "user" as const }]) {
+          await expect(
+            execute(
+              {
+                personId: Number(owner.personId),
+                justification: "Leaves",
+                planDigest: "0".repeat(64),
+                idempotencyKey: newKey(),
+              },
+              actor,
+            ),
+          ).rejects.toMatchObject({ code: "forbidden" });
+        }
+        expect(await writeCounts()).toEqual(before);
+        expect(await statusOf(owner.personId)).toBe("active");
+
+        expect(await attempt(owner.personId, { allowRetireServiceIdentities: true })).toMatchObject(
+          {
+            status: "offboarded",
+          },
+        );
+        expect(await statusOf(owner.personId)).toBe("disabled");
+        expect(await statusOf(serviceIdentity)).toBe("disabled");
+      });
+
+      it("settles two concurrent calls with the same key as one offboarding", async () => {
+        const target = await createPersonWithUser({
+          login: "exec.race",
+          fullName: "Exec Race",
+          email: "exec.race@example.com",
+        });
+        await seedGrant(target.personId, kcEntId, "active");
+        const preview = await previewFor({ personId: Number(target.personId) });
+        const body = {
+          personId: Number(target.personId),
+          justification: "Leaves",
+          planDigest: preview.planDigest,
+          idempotencyKey: newKey(),
+        };
+
+        const [first, second] = await Promise.all([execute(body), execute(body)]);
+        expect(second).toEqual(first);
+        expect(first.status).toBe("offboarded");
+        expect(await offboardedEvents(target.personId)).toHaveLength(1);
+        const requests = await db
+          .selectFrom("request")
+          .select("id")
+          .where("beneficiary_id", "=", target.personId)
+          .where("kind", "=", "offboarding")
+          .execute();
+        expect(requests).toEqual([{ id: String(first.requestId) }]);
+      });
     });
   });
 });
