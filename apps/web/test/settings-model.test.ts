@@ -137,4 +137,49 @@ describe("settings model: sign-in, extension window and language", () => {
     ]);
     expect(getTighteningWarnings(domain, values)).toEqual([]);
   });
+
+  it("never marks an unanswered telemetry choice as modified and stays aligned with the update body", () => {
+    const unanswered = createAdminSettings({ telemetry: { enabled: null } });
+    const off = createAdminSettings({ telemetry: { enabled: false } });
+    const on = createAdminSettings({ telemetry: { enabled: true } });
+
+    const unansweredValues = adminSettingsToFormValues(unanswered);
+
+    for (const baseline of [unanswered, off, on]) {
+      expect(getModifiedFieldSet(baseline, unansweredValues).has("telemetryEnabled")).toBe(false);
+      expect(buildUpdateSettingsBody(baseline, unansweredValues, 2)).toEqual({
+        settings: {},
+        revision: 2,
+      });
+    }
+
+    expect(
+      getModifiedFieldSet(unanswered, { ...unansweredValues, telemetryEnabled: true }),
+    ).toEqual(new Set(["telemetryEnabled"]));
+    expect(
+      buildUpdateSettingsBody(unanswered, { ...unansweredValues, telemetryEnabled: true }, 2),
+    ).toEqual({
+      settings: { telemetry: { enabled: true } },
+      revision: 2,
+    });
+
+    expect(
+      getModifiedFieldSet(unanswered, { ...unansweredValues, telemetryEnabled: false }),
+    ).toEqual(new Set(["telemetryEnabled"]));
+    expect(
+      buildUpdateSettingsBody(unanswered, { ...unansweredValues, telemetryEnabled: false }, 2),
+    ).toEqual({
+      settings: { telemetry: { enabled: false } },
+      revision: 2,
+    });
+
+    expect(getModifiedFieldSet(off, { ...unansweredValues, telemetryEnabled: false }).size).toBe(0);
+    expect(getModifiedFieldSet(off, { ...unansweredValues, telemetryEnabled: true })).toEqual(
+      new Set(["telemetryEnabled"]),
+    );
+    expect(getModifiedFieldSet(on, { ...unansweredValues, telemetryEnabled: false })).toEqual(
+      new Set(["telemetryEnabled"]),
+    );
+    expect(getModifiedFieldSet(on, { ...unansweredValues, telemetryEnabled: true }).size).toBe(0);
+  });
 });

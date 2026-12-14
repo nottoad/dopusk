@@ -196,7 +196,13 @@ export function SetupSignInStep({ onNext, onConfirm, open = false }: SetupSignIn
   const reload = async () => {
     preserveEditsOnReloadRef.current = true;
     const result = await settingsQuery.refetch();
-    if (result.isSuccess) {
+    if (result.isSuccess && result.data) {
+      if (
+        form.state.values.telemetryEnabled === null &&
+        result.data.settings.telemetry.enabled !== null
+      ) {
+        form.setFieldValue("telemetryEnabled", result.data.settings.telemetry.enabled);
+      }
       setConflict(null);
       return;
     }

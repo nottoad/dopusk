@@ -419,7 +419,7 @@ export function getModifiedFieldSet(
   if (values.defaultLanguage !== baseline.defaultLanguage) {
     modified.add("defaultLanguage");
   }
-  if (values.telemetryEnabled !== baseline.telemetry.enabled) {
+  if (values.telemetryEnabled !== null && values.telemetryEnabled !== baseline.telemetry.enabled) {
     modified.add("telemetryEnabled");
   }
   if (values.recertificationEnabled !== baseline.recertificationEnabled) {
