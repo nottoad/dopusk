@@ -57,6 +57,14 @@ function renderRoute(initialPath: string, locale: "en" | "ru" = "en") {
   return { ...rendered, router, queryClient };
 }
 
+async function chooseGrouping(control: string, choice: string) {
+  fireEvent.click(screen.getByRole("combobox", { name: control }));
+  const option = await screen.findByRole("option", { name: choice });
+  fireEvent.pointerDown(option);
+  fireEvent.mouseDown(option);
+  fireEvent.click(option);
+}
+
 function getGroupHeaders(container: HTMLElement): Array<{ title: string; count: string }> {
   return Array.from(container.querySelectorAll("tbody tr.grp-row .grp")).map((el) => ({
     title: el.querySelector("b")?.textContent?.trim() ?? "",
@@ -254,8 +262,7 @@ describe("catalog row metadata", () => {
     expect(within(sentryRowEl).getByText(kc.name)).toBeDefined();
     expect(within(sentryRowEl).queryByText("sentry-prod-maintainer", { exact: false })).toBeNull();
 
-    const groupFieldset = screen.getByRole("group", { name: "Group by" });
-    fireEvent.click(within(groupFieldset).getByRole("button", { name: "System" }));
+    await chooseGrouping("Group by", "System");
 
     await waitFor(() => {
       const devSysRow = screen.getByRole("link", { name: "developer" }).closest("tr");
@@ -374,8 +381,7 @@ describe("catalog row metadata", () => {
     expect(within(vpnRowEl).queryByText(kc.name, { exact: false })).toBeNull();
     expect(within(vpnRowEl).getByText("Full corporate VPN")).toBeDefined();
 
-    const groupFieldset = screen.getByRole("group", { name: "Group by" });
-    fireEvent.click(within(groupFieldset).getByRole("button", { name: "System" }));
+    await chooseGrouping("Group by", "System");
 
     await waitFor(() => {
       const viewerSysRow = screen.getByRole("link", { name: "viewer" }).closest("tr");
@@ -474,8 +480,7 @@ describe("@dopusk/web catalog application grouping (#80)", () => {
     expect(vpnRow).not.toBeNull();
     expect(vpnRow?.querySelector(".tag")).toBeNull();
 
-    const groupFieldset = screen.getByRole("group", { name: "Group by" });
-    fireEvent.click(within(groupFieldset).getByRole("button", { name: "System" }));
+    await chooseGrouping("Group by", "System");
 
     await waitFor(() => {
       expect(getGroupHeaders(container)).toEqual([
@@ -586,8 +591,7 @@ describe("@dopusk/web catalog application grouping (#80)", () => {
       "Airflow Admin",
     ]);
 
-    const groupFieldset = screen.getByRole("group", { name: "Группировка" });
-    fireEvent.click(within(groupFieldset).getByRole("button", { name: "Система" }));
+    await chooseGrouping("Группировка", "Система");
 
     await waitFor(() => {
       expect(getGroupHeaders(container)).toEqual([

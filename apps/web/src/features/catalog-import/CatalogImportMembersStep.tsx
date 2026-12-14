@@ -521,8 +521,8 @@ function MembersStepInner({
         />
 
         {grants.length > 0 && !snapshotMissing ? (
-          <div className="m-flex flex-col">
-            <PanelHeader tools>
+          <div className="panel-h tools m-flex">
+            <span className="tb-1" title={t("catalogImport.step2.selectAllAria")}>
               <Checkbox
                 id="catalog-import-step2-select-all-mobile"
                 label={t("catalogImport.step2.selectAllAria")}
@@ -530,8 +530,7 @@ function MembersStepInner({
                 disabled={grants.length === 0}
                 onCheckedChange={() => onToggleAll()}
               />
-              <span className="sp" />
-            </PanelHeader>
+            </span>
           </div>
         ) : null}
 

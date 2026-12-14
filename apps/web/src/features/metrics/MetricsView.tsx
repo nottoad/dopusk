@@ -4,6 +4,9 @@ import {
   Button,
   DateField,
   EmptyState,
+  FilterSelect,
+  FiltersButton,
+  FiltersDrawer,
   PageHead,
   Panel,
   PanelBody,
@@ -104,6 +107,7 @@ function BaselineInput({ metric, label, value, onCommit }: BaselineInputProps) {
 export function MetricsView({ search, onSearchChange, onReset }: MetricsViewProps) {
   const { t, locale } = useI18n();
   const [nowMs] = useState(() => Date.now());
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const period = resolveMetricsPeriod(search);
   const params = useMemo(() => buildMetricsReportParams(search, nowMs), [search, nowMs]);
   const baseline = useMemo(() => readBaseline(search), [search]);
@@ -242,10 +246,91 @@ export function MetricsView({ search, onSearchChange, onReset }: MetricsViewProp
 
       <Panel>
         <PanelHeader tools>
-          <div className="acts w-full items-end">
+          <FilterSelect<MetricsPeriod>
+            id="metrics-period"
+            label={t("metrics.filter.period")}
+            options={periodOptions}
+            value={period}
+            active={period !== DEFAULT_METRICS_PERIOD}
+            onValueChange={handlePeriodChange}
+            className="tb-1"
+          />
+          {period === "custom" ? (
+            <>
+              <label className="fld c fsel tb-wide">
+                <span className="fsel-t">
+                  <span className="fsel-l">{t("metrics.filter.from")}</span>
+                  <input
+                    id="metrics-from"
+                    type="date"
+                    aria-label={t("metrics.filter.from")}
+                    value={search.from ?? ""}
+                    max={search.to || undefined}
+                    onChange={(e) =>
+                      onSearchChange(
+                        { ...pickMetricsSearch(search), from: e.target.value || undefined },
+                        { replace: true },
+                      )
+                    }
+                  />
+                </span>
+              </label>
+              <label className={dateRangeError ? "fld c fsel bad tb-wide" : "fld c fsel tb-wide"}>
+                <span className="fsel-t">
+                  <span className="fsel-l">{t("metrics.filter.to")}</span>
+                  <input
+                    id="metrics-to"
+                    type="date"
+                    aria-label={t("metrics.filter.to")}
+                    aria-invalid={dateRangeError ? true : undefined}
+                    title={dateRangeError}
+                    value={search.to ?? ""}
+                    min={search.from || undefined}
+                    onChange={(e) =>
+                      onSearchChange(
+                        { ...pickMetricsSearch(search), to: e.target.value || undefined },
+                        { replace: true },
+                      )
+                    }
+                  />
+                </span>
+              </label>
+            </>
+          ) : null}
+          <FiltersButton
+            label={t("common.filters")}
+            activeCount={period !== DEFAULT_METRICS_PERIOD ? 1 : 0}
+            tiers={["compact", "mobile"]}
+            onClick={() => setFiltersOpen(true)}
+          />
+          {hasNonDefault ? (
+            <Button
+              variant="tertiary"
+              size="sm"
+              className="tb-x"
+              aria-label={t("common.resetFilters")}
+              onClick={onReset}
+            >
+              {t("common.reset")}
+            </Button>
+          ) : null}
+          <span className="sp" />
+          {isRefreshing ? <span className="sm mu tb-wide">{t("metrics.refreshing")}</span> : null}
+          <FiltersDrawer
+            open={filtersOpen}
+            onOpenChange={setFiltersOpen}
+            title={t("common.filters")}
+            closeLabel={t("common.close")}
+            applyLabel={t("common.close")}
+            resetLabel={t("common.resetFilters")}
+            onReset={() => {
+              onReset();
+              setFiltersOpen(false);
+            }}
+            canReset={hasNonDefault}
+          >
             <SelectField<MetricsPeriod>
-              id="metrics-period"
-              compact
+              id="metrics-sheet-period"
               label={t("metrics.filter.period")}
               options={periodOptions}
               value={period}
@@ -254,8 +339,7 @@ export function MetricsView({ search, onSearchChange, onReset }: MetricsViewProp
             {period === "custom" ? (
               <>
                 <DateField
-                  id="metrics-from"
-                  compact
+                  id="metrics-sheet-from"
                   label={t("metrics.filter.from")}
                   value={search.from ?? ""}
                   max={search.to || undefined}
@@ -267,8 +351,7 @@ export function MetricsView({ search, onSearchChange, onReset }: MetricsViewProp
                   }
                 />
                 <DateField
-                  id="metrics-to"
-                  compact
+                  id="metrics-sheet-to"
                   label={t("metrics.filter.to")}
                   value={search.to ?? ""}
                   min={search.from || undefined}
@@ -282,16 +365,7 @@ export function MetricsView({ search, onSearchChange, onReset }: MetricsViewProp
                 />
               </>
             ) : null}
-            {hasNonDefault ? (
-              <>
-                <span className="sp" />
-                <Button variant="tertiary" size="sm" onClick={onReset}>
-                  {t("common.resetFilters")}
-                </Button>
-              </>
-            ) : null}
-            {isRefreshing ? <span className="sm mu">{t("metrics.refreshing")}</span> : null}
-          </div>
+          </FiltersDrawer>
         </PanelHeader>
 
         {report && !showEmpty ? (

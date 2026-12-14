@@ -30,6 +30,7 @@ export const bundles = {
     "Объединяйте доступы, которые часто запрашивают вместе, в\u00a0одну позицию каталога.",
   "bundles.admin.searchPlaceholder": "Поиск по\u00a0коду или названию",
   "bundles.admin.showRetired": "Показать выведенные",
+  "bundles.admin.showRetiredShort": "Выведенные",
   "bundles.admin.addBtn": "Новый пакет",
   "bundles.admin.colName": "Пакет",
   "bundles.admin.colComponents": "Состав",

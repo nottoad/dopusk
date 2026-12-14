@@ -29,6 +29,7 @@ export const bundles = {
   "bundles.admin.lead": "よく一緒に申請されるアクセス権限を1つのカタログ項目にまとめます。",
   "bundles.admin.searchPlaceholder": "コードまたは名前で検索",
   "bundles.admin.showRetired": "廃止済みを表示",
+  "bundles.admin.showRetiredShort": "廃止済み",
   "bundles.admin.addBtn": "新しいパッケージ",
   "bundles.admin.colName": "パッケージ",
   "bundles.admin.colComponents": "構成項目",

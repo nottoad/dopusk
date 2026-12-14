@@ -29,6 +29,7 @@ export const bundles = {
   "bundles.admin.lead": "将员工常同时申请的权限组合为一个权限目录条目。",
   "bundles.admin.searchPlaceholder": "按代码或名称搜索",
   "bundles.admin.showRetired": "显示已停用",
+  "bundles.admin.showRetiredShort": "已停用",
   "bundles.admin.addBtn": "新建访问包",
   "bundles.admin.colName": "访问包",
   "bundles.admin.colComponents": "组成权限",

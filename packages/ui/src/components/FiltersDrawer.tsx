@@ -38,6 +38,7 @@ export function FiltersButton({
       className={classes}
       onClick={onClick}
       aria-label={ariaLabel}
+      title={activeCount > 0 ? `${label} · ${activeCount}` : label}
     >
       <span>
         {label}

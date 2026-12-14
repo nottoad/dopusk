@@ -166,7 +166,7 @@ describe("admin merges one person into another", () => {
   async function seedGrant(
     personId: string,
     entitlementId: string,
-    status: "active" | "pending" | "revoking" | "revoked" = "active",
+    status: "active" | "pending" | "revoking" | "revoked" | "failed" = "active",
   ): Promise<string> {
     const row = await db
       .insertInto("access_grant")
@@ -1012,23 +1012,53 @@ describe("admin merges one person into another", () => {
     ]);
   });
 
-  it("refuses a disabled kept person and a disabled source that still has an account, a grant or an ownership", async () => {
+  it("refuses a disabled kept person and a disabled source with open grants, active bundles, ownerships or active service identities", async () => {
     const active = await seedPerson("merge.kept.disabled");
     const disabledTarget = await seedPerson("merge.kept.off", { status: "disabled" });
     await expectRefused({ target: disabledTarget, source: active }, [
       { reason: "merge_person_disabled", personId: Number(disabledTarget) },
     ]);
 
-    const withAccount = await seedPerson("merge.source.off-account", { status: "disabled" });
-    await seedAccount(systems.extA, "ext-a:off-account", withAccount);
-    await expectRefused({ target: active, source: withAccount }, [
-      { reason: "merge_person_disabled", personId: Number(withAccount) },
-    ]);
+    for (const grantStatus of ["pending", "active", "revoking"] as const) {
+      const withGrant = await seedPerson(`merge.source.off-grant-${grantStatus}`, {
+        status: "disabled",
+      });
+      const grantId = await seedGrant(
+        withGrant,
+        await seedEntitlement(systems.extA, `off-grant-${grantStatus}`),
+        grantStatus,
+      );
+      await expectRefused(
+        { target: active, source: withGrant },
+        grantStatus === "active"
+          ? [{ reason: "merge_person_disabled", personId: Number(withGrant) }]
+          : [
+              { reason: "merge_in_progress", grantId: Number(grantId) },
+              { reason: "merge_person_disabled", personId: Number(withGrant) },
+            ],
+      );
+    }
 
-    const withGrant = await seedPerson("merge.source.off-grant", { status: "disabled" });
-    await seedGrant(withGrant, await seedEntitlement(systems.extA, "off-grant"), "active");
-    await expectRefused({ target: active, source: withGrant }, [
-      { reason: "merge_person_disabled", personId: Number(withGrant) },
+    const withActiveBundle = await seedPerson("merge.source.off-bundle", { status: "disabled" });
+    const bundleEnt = await seedEntitlement(systems.extA, "off-bundle-ent");
+    const bundleReq = await seedRequest(withActiveBundle, withActiveBundle, bundleEnt);
+    const bundleRow = await db
+      .insertInto("access_bundle")
+      .values({ code: "merge-off-active-bundle", name: "Merge Off Active Bundle" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("bundle_grant")
+      .values({
+        person_id: withActiveBundle,
+        bundle_id: bundleRow.id,
+        request_id: bundleReq.requestId,
+        status: "active",
+        valid_from: clock.now(),
+      })
+      .execute();
+    await expectRefused({ target: active, source: withActiveBundle }, [
+      { reason: "merge_person_disabled", personId: Number(withActiveBundle) },
     ]);
 
     // Ownership left on a disabled person would wake up on the kept person.
@@ -1053,6 +1083,24 @@ describe("admin merges one person into another", () => {
       .execute();
     await expectRefused({ target: active, source: systemOwner }, [
       { reason: "merge_person_disabled", personId: Number(systemOwner) },
+    ]);
+
+    const withActiveServiceIdentity = await seedPerson("merge.source.off-active-si", {
+      status: "disabled",
+    });
+    await db
+      .insertInto("person")
+      .values({
+        login: "merge.off.active.si.bot",
+        full_name: "Merge Off Active SI",
+        kind: "service",
+        status: "active",
+        owner_id: withActiveServiceIdentity,
+        purpose: "CI",
+      })
+      .execute();
+    await expectRefused({ target: active, source: withActiveServiceIdentity }, [
+      { reason: "merge_person_disabled", personId: Number(withActiveServiceIdentity) },
     ]);
   });
 
@@ -1123,7 +1171,7 @@ describe("admin merges one person into another", () => {
     ]);
   });
 
-  it("merges an empty disabled source into an active kept person and keeps the other rules", async () => {
+  it("merges a disabled source (empty or with accounts, sign-in user, and closed grants) into an active kept person", async () => {
     const target = await seedPerson("merge.kept.off-empty", {
       email: "off-empty.kept@example.com",
     });
@@ -1180,10 +1228,107 @@ describe("admin merges one person into another", () => {
       },
     });
 
-    // An empty disabled source with a sign-in user is still refused, now for the sign-in alone.
-    const withSignIn = await seedPerson("merge.source.off-sign-in", { status: "disabled" });
-    await seedSignInUser("merge-off-source-user", withSignIn);
-    await expectRefused({ target, source: withSignIn }, [{ reason: "merge_source_has_sign_in" }]);
+    // A disabled source with accounts (same system, derived, untrusted sign-in), a sign-in user,
+    // and closed grants merges while keeping its accounts and sign-in user attached to the source.
+    await seedAccount(systems.identity, "idp:off-kept", target, "off-empty.kept@example.com");
+    await seedAccount(systems.extA, "ext-a:off-kept", target);
+    const offboarded = await seedPerson("merge.source.off-accounts", { status: "disabled" });
+    await seedAccount(systems.identity, "idp:off-source", offboarded, "off-source@example.com");
+    await seedAccount(systems.extA, "ext-a:off-source", offboarded);
+    await seedAccount(systems.ssh, "ssh:off-source", offboarded);
+    await seedSignInUser("merge-off-source-user", offboarded);
+    const closedEntRevoked = await seedEntitlement(systems.extA, "off-closed-revoked");
+    const closedEntFailed = await seedEntitlement(systems.extB, "off-closed-failed");
+    const revokedGrantId = await seedGrant(offboarded, closedEntRevoked, "revoked");
+    const failedGrantId = await seedGrant(offboarded, closedEntFailed, "failed");
+    const closedBundleReq = await seedRequest(offboarded, offboarded, closedEntRevoked);
+    const closedBundle = await db
+      .insertInto("access_bundle")
+      .values({ code: "merge-off-closed-bundle", name: "Merge Off Closed Bundle" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const closedBundleGrant = await db
+      .insertInto("bundle_grant")
+      .values({
+        person_id: offboarded,
+        bundle_id: closedBundle.id,
+        request_id: closedBundleReq.requestId,
+        status: "revoked",
+        valid_from: clock.now(),
+        revoked_at: clock.now(),
+        revoke_reason: "offboarding",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const offPreview = await previewPersonMerge(
+      tdb.appDb,
+      admin,
+      Number(target),
+      Number(offboarded),
+      options(),
+    );
+    expect(offPreview).toEqual({
+      canMerge: true,
+      blockers: [],
+      moves: { accounts: 0, grants: 2, bundleGrants: 1, requests: 1, approvals: 0, owners: 0 },
+    });
+    expect(
+      await mergePersons(tdb.appDb, admin, Number(target), Number(offboarded), options()),
+    ).toEqual(offPreview);
+
+    expect(await referencesTo(offboarded)).toEqual({
+      ...NO_REFERENCES,
+      accounts: 3,
+    });
+    expect((await syncedEmailOf("idp:off-source")).synced_email).toBe("off-source@example.com");
+    const authUserRow = await db
+      .selectFrom("auth_user")
+      .select("person_id")
+      .where("id", "=", "merge-off-source-user")
+      .executeTakeFirstOrThrow();
+    expect(authUserRow.person_id).toBe(offboarded);
+    expect(
+      await evaluateOidcSignIn(tdb.appDb, {
+        action: "sign-in",
+        userId: "merge-off-source-user",
+        email: "merge-off-source-user@example.com",
+        emailVerified: true,
+        identitySystem: IDENTITY_SYSTEM,
+        clock,
+      }),
+    ).toEqual({ allowed: false, reason: "person_disabled" });
+    await db
+      .updateTable("external_account")
+      .set({ created_by_dopusk: true })
+      .where("system_id", "=", systems.identity)
+      .where("external_id", "=", "idp:off-source")
+      .execute();
+    expect(await signIn("idp:off-source")).toEqual({
+      allowed: false,
+      reason: "person_disabled",
+    });
+
+    const movedClosedGrants = await db
+      .selectFrom("access_grant")
+      .select(["id", "person_id", "status"])
+      .where("id", "in", [revokedGrantId, failedGrantId])
+      .orderBy("id")
+      .execute();
+    expect(movedClosedGrants).toEqual([
+      { id: revokedGrantId, person_id: target, status: "revoked" },
+      { id: failedGrantId, person_id: target, status: "failed" },
+    ]);
+    const movedClosedBundle = await db
+      .selectFrom("bundle_grant")
+      .select(["id", "person_id", "status"])
+      .where("id", "=", closedBundleGrant.id)
+      .executeTakeFirstOrThrow();
+    expect(movedClosedBundle).toEqual({
+      id: closedBundleGrant.id,
+      person_id: target,
+      status: "revoked",
+    });
   });
 
   it("never merges a person that was already merged into another", async () => {
@@ -1212,7 +1357,7 @@ describe("admin merges one person into another", () => {
     const target = String(adminPersonId);
     const source = await seedPerson("merge.source.everything", {
       kind: "legacy",
-      status: "disabled",
+      status: "active",
       email: "everything.source@example.com",
     });
     const third = await seedPerson("merge.third.everything");
@@ -1259,6 +1404,25 @@ describe("admin merges one person into another", () => {
       { reason: "merge_derived_account_row", accountId: Number(derivedAccount) },
       { reason: "merge_owner_request_conflict", requestId: Number(ownedRequest.requestId) },
       { reason: "merge_identity_link_untrusted", accountId: Number(untrustedAccount) },
+      { reason: "own_account", personId: adminPersonId },
+    ]);
+
+    // When the same source is disabled, its accounts and sign-in stay on the source and stop
+    // firing account/sign-in blockers while open grants, tasks, requests, ownerships and
+    // merge_person_disabled still fire in rule order.
+    await db
+      .updateTable("person")
+      .set({ status: "disabled", disabled_at: clock.now() })
+      .where("id", "=", source)
+      .execute();
+    await expectRefused({ target, source }, [
+      { reason: "merge_open_grant_conflict", entitlementId: Number(conflict) },
+      { reason: "merge_in_progress", grantId: Number(inFlightGrant) },
+      { reason: "merge_in_progress", taskId: Number(personTask) },
+      { reason: "merge_open_request", requestId: Number(openRequest.requestId) },
+      { reason: "merge_same_item_decision", requestItemId: Number(decided.itemId) },
+      { reason: "merge_derived_account_grant", grantId: Number(derivedGrant) },
+      { reason: "merge_owner_request_conflict", requestId: Number(ownedRequest.requestId) },
       { reason: "merge_person_disabled", personId: Number(source) },
       { reason: "own_account", personId: adminPersonId },
     ]);

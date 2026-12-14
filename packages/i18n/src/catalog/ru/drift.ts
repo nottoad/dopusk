@@ -41,9 +41,7 @@ export const drift = {
 
   "drift.searchPlaceholder": "Доступ, учётка или сотрудник",
   "drift.searchAria": "Поиск расхождений и\u00a0прогонов",
-  "drift.filterSystemAria": "Фильтр по\u00a0системе",
   "drift.filterAllSystems": "Все системы",
-  "drift.filterKindAria": "Фильтр по\u00a0виду расхождения",
   "drift.filterAllManagement": "Любой режим ведения",
   "drift.filterAllKinds": "Все",
   "drift.filterExtra": "Лишние",
@@ -52,6 +50,10 @@ export const drift = {
   "drift.filterAccount": "Учётные записи",
   "drift.filterDirectRole": "Прямые роли",
 
+  "drift.filterGroupDirection": "Направление",
+  "drift.filterGroupDiffers": "Что расходится",
+  "drift.managedByDopuskShort": "dopusk",
+  "drift.managedByLeadsShort": "Руководители",
   "drift.col.access": "Доступ",
   "drift.col.mode": "Режим",
   "drift.col.account": "Учётная запись и\u00a0сотрудник",
