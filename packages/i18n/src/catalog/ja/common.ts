@@ -29,6 +29,8 @@ export const common = {
   "common.retry": "再試行",
   "common.reset": "リセット",
   "common.resetFilters": "フィルターをリセット",
+  "common.filters": "フィルター",
+  "common.showCount": "{count}件を表示",
   "common.clearSelection": "選択を解除",
   "common.sending": "送信中…",
   "common.moreActions": "その他の操作",
