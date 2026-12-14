@@ -30,8 +30,11 @@ export function TableCheckbox({
       indeterminate={indeterminate}
       onCheckedChange={onCheckedChange}
       disabled={disabled}
+      nativeButton
+      render={<button type="button" />}
+      onClick={(event) => event.stopPropagation()}
       className={[
-        "inline-flex items-center justify-center flex-none bg-transparent border-0 p-0",
+        "relative z-1 inline-flex items-center justify-center flex-none bg-transparent border-0 p-0 disabled:cursor-default",
         className,
       ]
         .filter(Boolean)
