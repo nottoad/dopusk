@@ -85,8 +85,8 @@ dopusk 面向中小型工程团队：在自有工具中统一处理权限申请�
 | 开源 IGA | midPoint | 自 4.10 起为 EUPL-1.2 | 是 | 是 | 是，通过分配的有效期 | 是 | 是 |
 | 基础设施访问 | Teleport Community Edition | 代码为 AGPL-3.0；免费二进制仅限员工少于 100 人且年收入低于 1000 万美元的公司 | 是 | 仅可通过 CLI 申请角色，由集群管理员审核 | 未说明 | 否 | 无 SCIM 撤销 |
 | 基础设施访问 | Teleport Enterprise | 商业许可 | 是，或 Teleport Cloud | 是 | 是 | 是 | 是 |
-| SaaS 权限管理 | Opal | 商业许可 | 是，需 Opal 提供的许可证；或使用 Opal 云 | 是 | 是 | 是 | 是 |
-| SaaS 权限管理 | C1（ConductorOne） | 商业许可；连接器 SDK 为 Apache-2.0 | 仅连接器；平台为多租户 SaaS | 是 | 是 | 是 | 是 |
+| SaaS 权限管理 | Opal | 未说明 | 是，需 Opal 提供的许可证；或使用 Opal 云 | 是 | 是 | 是 | 是 |
+| SaaS 权限管理 | C1（ConductorOne） | 平台未说明；连接器 SDK 为 Apache-2.0 | 连接器可自托管；平台本身是否支持自托管未说明（文档中为多租户 SaaS） | 是 | 是 | 是 | 是 |
 | 手工 | 工单或聊天 | — | — | 是，以消息形式 | 否：回收依赖有人记得 | 手工 | 按检查清单 |
 | 代码化 | Terraform 或 Git 加 Pull Request 审阅 | — | 是 | Pull Request 审阅 | 需要单独的定时变更 | 通过 Git 历史 | 每个系统各改一次 |
 
@@ -218,4 +218,4 @@ DCO 签署要求（`git commit -s`，无需签署 CLA）。如需搭建开发环
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: 7f216d17343bed80f1a149cbff05bad22ff691412353ad16693db03ba60b7ebd)
+[//]: # (dopusk-en-source: e6e63ae0ab4711ce2f850e95fbf96842aeace45f5637aa08158720d30f2312f6)

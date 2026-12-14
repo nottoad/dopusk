@@ -85,8 +85,8 @@ dopusk is for small and mid-size engineering teams that want requests, time-boun
 | Open-source IGA | midPoint | EUPL-1.2 since 4.10 | Yes | Yes | Yes, through validity dates on assignments | Yes | Yes |
 | Infrastructure access | Teleport Community Edition | Code AGPL-3.0; free binaries only for companies under 100 employees and $10M annual revenue | Yes | Role requests from the CLI, reviewed by a cluster administrator | Not stated | No | No SCIM deprovisioning |
 | Infrastructure access | Teleport Enterprise | Commercial | Yes, or Teleport Cloud | Yes | Yes | Yes | Yes |
-| SaaS access management | Opal | Commercial | Yes, with a license from Opal, or Opal's cloud | Yes | Yes | Yes | Yes |
-| SaaS access management | C1 (ConductorOne) | Commercial; connector SDK Apache-2.0 | Connectors only; the platform is multi-tenant SaaS | Yes | Yes | Yes | Yes |
+| SaaS access management | Opal | Not stated | Yes, with a license from Opal, or Opal's cloud | Yes | Yes | Yes | Yes |
+| SaaS access management | C1 (ConductorOne) | Platform not stated; connector SDK Apache-2.0 | Connectors can be self-hosted; platform self-hosting not stated (described as multi-tenant SaaS) | Yes | Yes | Yes | Yes |
 | By hand | Tickets or chat | — | — | Yes, as messages | No: removal depends on someone remembering | By hand | By checklist |
 | As code | Terraform or Git with pull request review | — | Yes | Pull request review | Needs a separate scheduled change | Through Git history | A change in every system |
 
