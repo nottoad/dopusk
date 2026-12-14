@@ -1293,6 +1293,153 @@ describe("Offboarding HTTP API (/api/people/:id/offboard, /retry, GET /api/peopl
       );
     });
 
+    it("archives a completed offboarding without a comment while rejecting in_progress and failed offboardings", async () => {
+      const personId = await newHolder("card.archive");
+      const grantId = await addGrant(personId, "kcA");
+      const requestId = await offboard(personId);
+
+      // While in_progress, offboarding cannot be archived.
+      expect((await card(requestId)).detail).toMatchObject({
+        status: "in_progress",
+        canArchive: false,
+      });
+      const whileRunning = await callApi("POST", `/api/requests/${requestId}/archive`, "admin", {});
+      expect(whileRunning.status).toBe(409);
+      expect(errorEnvelopeSchema.parse(await whileRunning.json()).details).toMatchObject({
+        reason: "not_archivable",
+      });
+
+      // When failed, offboarding still cannot be archived.
+      await finishDisable(personId, kcSystemId);
+      await finishDisable(personId, glSystemId);
+      await finishRevoke(grantId, "system_denied");
+      await recalculate(personId);
+      expect((await card(requestId)).detail).toMatchObject({
+        status: "failed",
+        canArchive: false,
+      });
+      const whileFailed = await callApi("POST", `/api/requests/${requestId}/archive`, "admin", {});
+      expect(whileFailed.status).toBe(409);
+      expect(errorEnvelopeSchema.parse(await whileFailed.json()).details).toMatchObject({
+        reason: "not_archivable",
+      });
+
+      // Once completed and closed, admin can archive it without a comment, while non-participants cannot.
+      expect((await retry(requestId)).status).toBe(202);
+      await finishRevoke(grantId);
+      await recalculate(personId);
+      const completed = (await card(requestId)).detail;
+      expect(completed.status).toBe("completed");
+      expect(completed.closedAt).toBeDefined();
+      expect(completed.canArchive).toBe(true);
+      expect((await card(requestId, "regular")).detail.canArchive).toBe(false);
+
+      const forbidden = await callApi("POST", `/api/requests/${requestId}/archive`, "regular", {});
+      expect(forbidden.status).toBe(403);
+
+      const archivedRes = await callApi("POST", `/api/requests/${requestId}/archive`, "admin", {});
+      expect(archivedRes.status).toBe(200);
+      const archivedDetail = requestDetailSchema.parse(await archivedRes.json());
+      expect(archivedDetail.archivedAt).toBeDefined();
+      expect(archivedDetail.canArchive).toBe(false);
+
+      const auditRows = await db
+        .selectFrom("audit_event")
+        .select(["action", "details"])
+        .where("object_type", "=", "request")
+        .where("object_id", "=", String(requestId))
+        .where("action", "=", "request.archived")
+        .execute();
+      expect(auditRows).toHaveLength(1);
+      expect(auditRows[0]?.details).not.toHaveProperty("comment");
+
+      const again = await callApi("POST", `/api/requests/${requestId}/archive`, "admin", {});
+      expect(again.status).toBe(409);
+      expect(errorEnvelopeSchema.parse(await again.json()).details).toMatchObject({
+        reason: "not_archivable",
+      });
+
+      // A completed offboarding archived with a comment records that comment in audit details.
+      const secondPersonId = await newHolder("card.archive.comment");
+      const secondRequestId = await offboard(secondPersonId);
+      await finishDisable(secondPersonId, kcSystemId);
+      await finishDisable(secondPersonId, glSystemId);
+      await recalculate(secondPersonId);
+      const withComment = await callApi(
+        "POST",
+        `/api/requests/${secondRequestId}/archive`,
+        "admin",
+        { comment: "Offboarding verified" },
+      );
+      expect(withComment.status).toBe(200);
+      const secondAuditRows = await db
+        .selectFrom("audit_event")
+        .select(["action", "details"])
+        .where("object_type", "=", "request")
+        .where("object_id", "=", String(secondRequestId))
+        .where("action", "=", "request.archived")
+        .execute();
+      expect(secondAuditRows).toHaveLength(1);
+      expect(secondAuditRows[0]?.details).toMatchObject({ comment: "Offboarding verified" });
+    });
+
+    it("returns an archived completed offboarding to working lists when a later disable fails", async () => {
+      const personId = await newHolder("card.reopen");
+      const grantId = await addGrant(personId, "kcA");
+      const requestId = await offboard(personId);
+      await finishDisable(personId, kcSystemId);
+      await finishDisable(personId, glSystemId);
+      await finishRevoke(grantId);
+      await recalculate(personId);
+
+      const archived = await callApi("POST", `/api/requests/${requestId}/archive`, "admin", {});
+      expect(archived.status).toBe(200);
+      expect((await card(requestId)).detail.archivedAt).toBeDefined();
+
+      // Reconcile/drift enqueues a new disable_account after the account was re-enabled externally.
+      clock.advanceBy(MINUTE);
+      await db
+        .insertInto("outbox_task")
+        .values({
+          operation: "disable_account",
+          person_id: personId,
+          system_id: kcSystemId,
+          idempotency_key: `disable_account:${personId}:${kcSystemId}:drift-reopen`,
+          status: "failed",
+          payload: { driftEventId: 1 },
+          last_error: "system_denied",
+          finished_at: clock.now(),
+        })
+        .execute();
+      await recalculate(personId);
+
+      const reopened = (await card(requestId)).detail;
+      expect(reopened.status).toBe("failed");
+      expect(reopened.closedAt).toBeUndefined();
+      expect(reopened.archivedAt).toBeUndefined();
+      expect(reopened.canArchive).toBe(false);
+
+      const activeList = await callApi("GET", "/api/requests?scope=all&archive=active", "admin");
+      expect(activeList.status).toBe(200);
+      const activeItems = ((await activeList.json()) as { items: { id: number }[] }).items;
+      expect(activeItems.some((item) => item.id === requestId)).toBe(true);
+
+      const archivedList = await callApi(
+        "GET",
+        "/api/requests?scope=all&archive=archived",
+        "admin",
+      );
+      expect(archivedList.status).toBe(200);
+      const archivedItems = ((await archivedList.json()) as { items: { id: number }[] }).items;
+      expect(archivedItems.some((item) => item.id === requestId)).toBe(false);
+
+      // Retrying the failed offboarding keeps it in working lists and out of the archive.
+      expect((await retry(requestId)).status).toBe(202);
+      const retrying = (await card(requestId)).detail;
+      expect(retrying.status).toBe("in_progress");
+      expect(retrying.archivedAt).toBeUndefined();
+    });
+
     it("queues only the failed steps again, once, together with the audit record", async () => {
       const personId = await newHolder("card.retry");
       const done = await addGrant(personId, "kcA");

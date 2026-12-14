@@ -67,9 +67,9 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-lo
   2. 在浏览器中打开打印出的 `/login#login-link=...` URL（令牌通过 URL 片段传输，从而避免进入 HTTP 服务器/代理日志及 `Referer` 请求头），然后点击 **Sign in**，通过 `POST /api/auth/login-link` 兑换为常规面板会话。
   3. 签发新链接会使同一管理员此前所有未使用的旧链接失效。链接签发（`admin.login_link_issued` + `cli.command`）以及兑换成功或失败（`admin.login_link_used` + `admin.sign_in` 或 `admin.login_link_failed`）均会记入审计日志，且绝不存储或记录明文令牌。
 
-### 归档失败的申请
+### 归档已结束的申请
 
-当申请的所有项目均已结束且至少一项失败时，管理员可以填写必需的备注并将其归档（申请人与接收人也可在 **Requests** 中归档）。此操作记录 `request.archived`，但不发送通知。重新启动处理的重试会将申请移回工作列表。
+管理员可以归档任何已结束的申请——所有项目均已进入终态的申请（包括已完成、已拒绝、已取消和失败的申请），以及已完成的离职回收申请（申请人与接收人也可在 **Requests** 中归档）。尚未完成的离职回收申请（`in_progress` 或 `failed`）会保留在工作列表中直至完成。当申请包含失败的项目或入职账号创建步骤时必须填写备注，其他情况下备注为选填；此操作记录 `request.archived`，但不发送通知。重新启动处理的重试会将申请移回工作列表。
 
 ## 初始设置
 
@@ -938,4 +938,4 @@ dopusk audit verify
 
 校验会读取审计日志及已保存链头的一致性快照。哈希链完整时退出码为 `0`；若链条断裂，会向 stderr 打印一条 `audit_event` ID 并以退出码 `1` 退出；若存在单个缺失事件，则会报告缺失的事件 ID。请将报告的 ID 与结构化审计日志及备份进行比对。能够同时篡改日志表与已保存链头的攻击者可以替换整条哈希链，因此务必另行留存外部日志与备份。
 
-[//]: # (dopusk-en-source: 9831723b9c582983db157998d8cd0041592d93bb6a9a6c054904e4392d814ac2)
+[//]: # (dopusk-en-source: 04f20f5947c6d8ca52bd563f596942ca5400471746fd8ad28404f2745a047bc3)

@@ -1019,7 +1019,14 @@ describe("Requests HTTP API (/api/requests, /api/request-items)", () => {
       }
       return Number(request.id);
     };
-    for (const statuses of [[], ["rejected"], ["failed", "pending"], ["failed", "approved"]]) {
+    for (const statuses of [
+      [],
+      ["pending"],
+      ["approved"],
+      ["failed", "pending"],
+      ["failed", "approved"],
+      ["provisioned", "pending"],
+    ]) {
       const id = await makeRequest(statuses);
       expect(
         (await call("POST", `/api/requests/${id}/archive`, "admin", { comment: "Done" })).status,
@@ -1040,6 +1047,230 @@ describe("Requests HTTP API (/api/requests, /api/request-items)", () => {
     expect(
       (await auditRows("request", id)).filter((row) => row.action === "request.archived"),
     ).toHaveLength(1);
+  });
+
+  it("archives completed, rejected, cancelled, and onboarding requests with optional comment rules", async () => {
+    const makeAccessRequest = async (
+      status: "completed" | "rejected" | "cancelled" | "failed",
+      itemStatuses: string[],
+    ) => {
+      const request = await db
+        .insertInto("request")
+        .values({
+          author_id: String(people.user1),
+          beneficiary_id: String(people.user2),
+          justification: `Archive ${status}`,
+          status,
+          closed_at: status === "failed" ? null : clock.now(),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      for (const [index, itemStatus] of itemStatuses.entries()) {
+        await db
+          .insertInto("request_item")
+          .values({
+            request_id: request.id,
+            entitlement_id: String([stdEntId, fixedEntId, privEntId, retiredEntId][index]),
+            status: itemStatus,
+            ...(itemStatus === "cancelled" ? { cancel_reason: "author_cancelled" } : {}),
+          })
+          .execute();
+      }
+      return Number(request.id);
+    };
+
+    const completedId = await makeAccessRequest("completed", ["provisioned"]);
+    const completedDetail = requestDetailSchema.parse(
+      (await call("GET", `/api/requests/${completedId}`, "user1")).body,
+    );
+    expect(completedDetail.canArchive).toBe(true);
+    expect(
+      requestDetailSchema.parse((await call("GET", `/api/requests/${completedId}`, "owner")).body)
+        .canArchive,
+    ).toBe(false);
+    expect((await call("POST", `/api/requests/${completedId}/archive`, "owner", {})).status).toBe(
+      403,
+    );
+    expect(
+      (
+        await call("POST", `/api/requests/${completedId}/archive`, "user1", {
+          comment: "Bad\u0000text",
+        })
+      ).status,
+    ).toBe(422);
+    const completedArchived = await call(
+      "POST",
+      `/api/requests/${completedId}/archive`,
+      "user1",
+      {},
+    );
+    expect(completedArchived.status).toBe(200);
+    const parsedCompleted = requestDetailSchema.parse(completedArchived.body);
+    expect(parsedCompleted.archivedAt).toBeDefined();
+    expect(parsedCompleted.canArchive).toBe(false);
+    const completedAudits = (await auditRows("request", completedId)).filter(
+      (row) => row.action === "request.archived",
+    );
+    expect(completedAudits).toHaveLength(1);
+    expect(completedAudits[0]?.details).not.toHaveProperty("comment");
+    expect((await call("POST", `/api/requests/${completedId}/archive`, "user1", {})).status).toBe(
+      409,
+    );
+
+    const rejectedId = await makeAccessRequest("rejected", ["rejected"]);
+    const rejectedArchived = await call("POST", `/api/requests/${rejectedId}/archive`, "user2", {
+      comment: "",
+    });
+    expect(rejectedArchived.status).toBe(200);
+    const rejectedAudits = (await auditRows("request", rejectedId)).filter(
+      (row) => row.action === "request.archived",
+    );
+    expect(rejectedAudits).toHaveLength(1);
+    expect(rejectedAudits[0]?.details).not.toHaveProperty("comment");
+
+    const cancelledId = await makeAccessRequest("cancelled", ["cancelled"]);
+    const cancelledArchived = await call("POST", `/api/requests/${cancelledId}/archive`, "admin", {
+      comment: "  Cleaned up  ",
+    });
+    expect(cancelledArchived.status).toBe(200);
+    const cancelledAudits = (await auditRows("request", cancelledId)).filter(
+      (row) => row.action === "request.archived",
+    );
+    expect(cancelledAudits).toHaveLength(1);
+    expect(cancelledAudits[0]?.details).toMatchObject({ comment: "Cleaned up" });
+
+    const failedId = await makeAccessRequest("failed", ["failed"]);
+    for (const body of [{}, { comment: "" }, { comment: "   " }]) {
+      const res = await call("POST", `/api/requests/${failedId}/archive`, "user1", body);
+      expect(res.status).toBe(422);
+      expect(errorEnvelopeSchema.parse(res.body).details?.issues).toEqual(
+        expect.arrayContaining([expect.objectContaining({ path: "comment" })]),
+      );
+    }
+
+    const kcSystem = await db
+      .selectFrom("target_system")
+      .select("id")
+      .where("code", "=", "keycloak")
+      .executeTakeFirstOrThrow();
+
+    const makeOnboarding = async (
+      login: string,
+      status: "completed" | "rejected" | "failed" | "in_progress",
+      itemStatus: "provisioned" | "rejected",
+      accountTaskStatus?: "done" | "failed",
+    ) => {
+      const person = await db
+        .insertInto("person")
+        .values({
+          login,
+          full_name: `Onboarding ${login}`,
+          email: `${login}@example.com`,
+          status: accountTaskStatus === "done" ? "active" : "pending",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const request = await db
+        .insertInto("request")
+        .values({
+          author_id: String(people.admin),
+          beneficiary_id: person.id,
+          kind: "onboarding",
+          justification: `Onboarding ${login}`,
+          status,
+          closed_at: status === "completed" || status === "rejected" ? clock.now() : null,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto("request_item")
+        .values({
+          request_id: request.id,
+          entitlement_id: String(stdEntId),
+          status: itemStatus,
+        })
+        .execute();
+      if (accountTaskStatus !== undefined) {
+        await db
+          .insertInto("outbox_task")
+          .values({
+            operation: "ensure_account",
+            person_id: person.id,
+            system_id: kcSystem.id,
+            idempotency_key: `ensure_account:${person.id}:${kcSystem.id}:${login}`,
+            status: accountTaskStatus,
+            payload: { onboardingRequestId: Number(request.id) },
+            ...(accountTaskStatus === "failed"
+              ? { last_error: "system_unavailable" }
+              : { finished_at: clock.now() }),
+          })
+          .execute();
+      }
+      return Number(request.id);
+    };
+
+    const failedAccountOnboardingId = await makeOnboarding(
+      "onb.failed.acc",
+      "failed",
+      "provisioned",
+      "failed",
+    );
+    expect(
+      requestDetailSchema.parse(
+        (await call("GET", `/api/requests/${failedAccountOnboardingId}`, "admin")).body,
+      ).canArchive,
+    ).toBe(true);
+    expect(
+      (await call("POST", `/api/requests/${failedAccountOnboardingId}/archive`, "admin", {}))
+        .status,
+    ).toBe(422);
+    expect(
+      (
+        await call("POST", `/api/requests/${failedAccountOnboardingId}/archive`, "admin", {
+          comment: "Account step failed",
+        })
+      ).status,
+    ).toBe(200);
+
+    const doneOnboardingId = await makeOnboarding(
+      "onb.done.acc",
+      "completed",
+      "provisioned",
+      "done",
+    );
+    expect(
+      requestDetailSchema.parse(
+        (await call("GET", `/api/requests/${doneOnboardingId}`, "admin")).body,
+      ).canArchive,
+    ).toBe(true);
+    expect(
+      (await call("POST", `/api/requests/${doneOnboardingId}/archive`, "admin", {})).status,
+    ).toBe(200);
+
+    const rejectedOnboardingId = await makeOnboarding("onb.rej.acc", "rejected", "rejected");
+    expect(
+      requestDetailSchema.parse(
+        (await call("GET", `/api/requests/${rejectedOnboardingId}`, "admin")).body,
+      ).canArchive,
+    ).toBe(true);
+    expect(
+      (await call("POST", `/api/requests/${rejectedOnboardingId}/archive`, "admin", {})).status,
+    ).toBe(200);
+
+    const awaitingAccountOnboardingId = await makeOnboarding(
+      "onb.wait.acc",
+      "in_progress",
+      "provisioned",
+    );
+    expect(
+      requestDetailSchema.parse(
+        (await call("GET", `/api/requests/${awaitingAccountOnboardingId}`, "admin")).body,
+      ).canArchive,
+    ).toBe(false);
+    expect(
+      (await call("POST", `/api/requests/${awaitingAccountOnboardingId}/archive`, "admin", {}))
+        .status,
+    ).toBe(409);
   });
 
   it("returns archived requests to working lists on grant retry and serializes a concurrent archive", async () => {

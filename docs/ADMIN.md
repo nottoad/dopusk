@@ -64,9 +64,9 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-lo
   2. Open the printed `/login#login-link=...` URL in your browser (the token travels in the URL fragment so it stays out of HTTP server/proxy logs and `Referer` headers) and click **Sign in** to exchange the token via `POST /api/auth/login-link` for a regular panel session.
   3. Issuing a new link invalidates any prior unused links for the same administrator. Both issuance (`admin.login_link_issued` + `cli.command`) and redemption or failure (`admin.login_link_used` + `admin.sign_in` or `admin.login_link_failed`) are recorded in the audit log without storing or logging the plaintext token.
 
-### Archiving failed requests
+### Archiving finished requests
 
-Administrators can archive a request with final items when at least one failed (the requester and recipient can also archive it from **Requests**). A comment is required; the action records `request.archived` without sending notifications. A retry that starts work restores it to working lists.
+Administrators can archive any finished request — one whose items are all final (including completed, rejected, cancelled, and failed requests) or a completed offboarding (the requester and recipient can also archive it from **Requests**). Unfinished offboardings (`in_progress` or `failed`) stay in working lists until completed. A comment is required when the request has a failed item or onboarding account step, and optional otherwise; the action records `request.archived` without sending notifications. A retry that starts work restores the request to working lists.
 
 ## Initial setup
 

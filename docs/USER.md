@@ -110,7 +110,7 @@ When administrators configure requestable access packages, **Catalog** shows an 
 
 Open **Requests** (`/requests`) to check status across **Sent by me**, **For me**, and **All** (visibility of other people's requests depends on Settings).
 
-When every item is final and at least one failed, the requester, recipient or an administrator can archive the request with a required comment. Choose **Archived requests** to find it again; its detail, decisions and audit remain available. A retry that starts work returns it to working requests.
+When a request is finished — every item is final, or an offboarding is completed — the requester, recipient or an administrator can archive it. A comment is required when a step failed, and optional otherwise. Choose **Archived requests** to find it again; its detail, decisions and audit remain available. A retry that starts work returns it to working requests.
 
 ![Requests list](screens/en/light/06-requests.png)
 

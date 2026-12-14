@@ -47,8 +47,8 @@ export function cancelRequestMutationOptions() {
 
 export function archiveRequestMutationOptions() {
   return mutationOptions({
-    mutationFn: async ({ id, body }: { id: number; body: ArchiveRequestBody }) =>
-      unwrapEden(await api.api.requests({ id }).archive.post(body)),
+    mutationFn: async ({ id, body }: { id: number; body?: ArchiveRequestBody }) =>
+      unwrapEden(await api.api.requests({ id }).archive.post(body ?? {})),
   });
 }
 
