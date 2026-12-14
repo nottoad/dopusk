@@ -163,7 +163,7 @@ test.describe("T5 FiltersDrawer and theme checks (ru)", () => {
           })
           .click();
       }
-      await expect(page.locator(".dk")).toHaveAttribute("data-theme", theme);
+      await expect(page.locator(".dk[data-theme]")).toHaveAttribute("data-theme", theme);
       const activePanelBg = await page
         .locator("main .panel")
         .first()
