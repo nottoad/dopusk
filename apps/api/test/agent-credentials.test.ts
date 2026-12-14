@@ -309,6 +309,21 @@ describe("agent credentials from the panel", () => {
     expect(granted.body.credential.scopes).toEqual(["mcp:read", "mcp:drift"]);
   });
 
+  it("issues the offboarding scope only to an administrator", async () => {
+    await setAgentsEnabled(true);
+    const before = await db.selectFrom("agent_token").select("id").execute();
+
+    const { response, body } = await issue("user", ["mcp:read", "mcp:offboard"]);
+    expect(response.status).toBe(403);
+    expect(body).toMatchObject({ code: "forbidden", details: { reason: "scope_beyond_role" } });
+    expect(await db.selectFrom("agent_token").select("id").execute()).toHaveLength(before.length);
+
+    const all = ["mcp:read", "mcp:request", "mcp:approve", "mcp:drift", "mcp:offboard"];
+    const granted = await issue("admin", all);
+    expect(granted.response.status).toBe(201);
+    expect(granted.body.credential.scopes).toEqual(all);
+  });
+
   it("answers 404 for another person's credential and lets only an administrator reach it", async () => {
     await setAgentsEnabled(true);
     const peer = await issue("peer");

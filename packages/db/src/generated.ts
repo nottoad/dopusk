@@ -305,6 +305,16 @@ export interface GovernanceRequest {
   updated_at: Generated<Timestamp>;
 }
 
+export interface McpIdempotency {
+  created_at: Timestamp;
+  credential_id: string;
+  expires_at: Timestamp;
+  idempotency_key: string;
+  request_hash: string;
+  response_json: Json;
+  tool_name: string;
+}
+
 export interface Notification {
   channel: string;
   created_at: Generated<Timestamp>;
@@ -563,6 +573,7 @@ export interface DB {
   external_account: ExternalAccount;
   external_object: ExternalObject;
   governance_request: GovernanceRequest;
+  mcp_idempotency: McpIdempotency;
   notification: Notification;
   offboarding_plan: OffboardingPlan;
   outbox_task: OutboxTask;

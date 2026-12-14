@@ -331,6 +331,10 @@ export const reason = {
     "No offboarding of this person waits for approval or its date",
   "reason.auth.offboarding_not_pending": "The offboarding is already approved",
   "reason.auth.offboarding_not_scheduled": "The offboarding is not approved yet",
+  "reason.auth.admin_target": "An admin is offboarded only in the panel",
+  "reason.auth.service_identity_target": "A service identity is retired, not offboarded",
+  "reason.auth.idempotency_conflict":
+    "This repeat key was already used with other values: use a new key",
   "reason.auth.account_exists": "The person already has an account",
   "reason.auth.no_approved_item": "No item is approved yet",
   "reason.auth.account_not_failed": "Account creation can be retried only after it fails",
