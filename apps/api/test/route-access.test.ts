@@ -6,12 +6,12 @@ import {
   adminCatalogListResponseSchema,
   approvalsListResponseSchema,
   errorEnvelopeSchema,
-  generateOpenApiDocument,
   ROUTES,
   type RouteAccess,
   type RouteKey,
   sshCertificateListResponseSchema,
 } from "@dopusk/contract";
+import { generateOpenApiDocument } from "@dopusk/contract/app";
 import { parseApiMarkdownRoutes } from "@dopusk/contract/testing";
 import { getSettingsState, issueAdminLoginLink } from "@dopusk/core";
 import {

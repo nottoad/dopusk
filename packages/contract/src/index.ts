@@ -1,9 +1,4 @@
-export {
-  type App,
-  type ContractHandlers,
-  createApp,
-  generateOpenApiDocument,
-} from "./app";
+export type { App, ContractHandlers } from "./app";
 export * from "./common";
 export * from "./naming";
 export {

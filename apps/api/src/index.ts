@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { type AppConfig, getConfigSecretValues, systemClock } from "@dopusk/config";
-import { type ContractHandlers, createApp as createContractApp } from "@dopusk/contract";
+import type { ContractHandlers } from "@dopusk/contract";
+import { createApp as createContractApp } from "@dopusk/contract/app";
 import {
   type Actor,
   AppError,

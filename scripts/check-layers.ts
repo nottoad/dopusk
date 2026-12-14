@@ -445,6 +445,10 @@ function isElysiaSpecifier(spec: string): boolean {
   return spec === "elysia" || spec.startsWith("elysia/");
 }
 
+function allowsElysia(pkgName: string): boolean {
+  return pkgName === "@dopusk/contract" || pkgName === "@dopusk/api";
+}
+
 function findCycles(graph: Map<string, Set<string>>): string[][] {
   const state = new Map<string, "visiting" | "visited">();
   const stack: string[] = [];
@@ -519,6 +523,7 @@ function checkManifest(
         key === "." ||
         key === "./testing" ||
         (isConnectorPkg(ws.name) && key === "./schema") ||
+        (ws.name === "@dopusk/contract" && key === "./app") ||
         (ws.name === "@dopusk/ui" && (key === "./styles.css" || key === "./art"));
       if (!allowedKey) {
         errors.push(`${relManifest}: disallowed export key "${key}"`);
@@ -526,6 +531,8 @@ function checkManifest(
         errors.push(`${relManifest}: export "." must point to "./src/index.ts"`);
       } else if (key === "./schema" && target !== "./src/schema.ts") {
         errors.push(`${relManifest}: export "./schema" must point to "./src/schema.ts"`);
+      } else if (key === "./app" && target !== "./src/app.ts") {
+        errors.push(`${relManifest}: export "./app" must point to "./src/app.ts"`);
       } else if (key === "./testing" && target !== "./testing/index.ts") {
         errors.push(`${relManifest}: export "./testing" must point to "./testing/index.ts"`);
       } else if (key === "./styles.css" && target !== "./src/styles/index.css") {
@@ -539,7 +546,7 @@ function checkManifest(
   const checkDepGroup = (group: Record<string, string> | undefined, isDev: boolean): void => {
     if (!group) return;
     for (const [dep, version] of Object.entries(group)) {
-      if (isElysiaSpecifier(dep) && ws.name !== "@dopusk/contract" && ws.name !== "@dopusk/api") {
+      if (isElysiaSpecifier(dep) && !allowsElysia(ws.name)) {
         errors.push(`${relManifest}: "elysia" is allowed only in @dopusk/contract and @dopusk/api`);
       }
 
@@ -757,11 +764,7 @@ export function checkLayers(rootDir: string = process.cwd()): string[] {
           continue;
         }
 
-        if (
-          isElysiaSpecifier(spec) &&
-          ws.name !== "@dopusk/contract" &&
-          ws.name !== "@dopusk/api"
-        ) {
+        if (isElysiaSpecifier(spec) && !allowsElysia(ws.name)) {
           errors.push(`${relRoot}: "elysia" is allowed only in @dopusk/contract and @dopusk/api`);
           continue;
         }
@@ -798,6 +801,12 @@ export function checkLayers(rootDir: string = process.cwd()): string[] {
         const targetWs = byName.get(pkg);
         if (!targetWs) {
           errors.push(`${relRoot}: unknown workspace import "${spec}"`);
+          continue;
+        }
+
+        // The app factory and OpenAPI generator pull the whole server stack into a bundle.
+        if (spec === "@dopusk/contract/app" && !allowsElysia(ws.name)) {
+          errors.push(`${relRoot}: "${spec}" is allowed only in @dopusk/contract and @dopusk/api`);
           continue;
         }
 

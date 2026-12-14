@@ -529,6 +529,58 @@ describe("check-layers", () => {
     ).toBe(true);
   });
 
+  function contractAppFiles(): Record<string, string> {
+    const files = baseCleanFiles();
+    files["packages/contract/package.json"] = pkgJson("@dopusk/contract", {
+      exports: { ".": "./src/index.ts", "./app": "./src/app.ts" },
+      deps: { elysia: "catalog:" },
+    });
+    files["packages/contract/src/app.ts"] =
+      'import { Elysia } from "elysia";\nexport const createApp = () => new Elysia();\n';
+    files["apps/api/src/index.ts"] =
+      'import { createApp } from "@dopusk/contract/app";\nexport { createApp };\n';
+    return files;
+  }
+
+  it("allows @dopusk/contract/app where elysia is allowed", () => {
+    expect(checkLayers(makeTempTree(contractAppFiles()))).toEqual([]);
+  });
+
+  it("rejects @dopusk/contract/app where elysia is forbidden, type-only imports included", () => {
+    const files = contractAppFiles();
+    files["apps/web/package.json"] = pkgJson("@dopusk/web", {
+      deps: { "@dopusk/contract": "workspace:*" },
+    });
+    files["apps/web/src/page.ts"] =
+      'import { createApp } from "@dopusk/contract/app";\nvoid createApp;\n';
+    files["apps/web/src/types.ts"] =
+      'import type { App } from "@dopusk/contract/app";\nexport type { App };\n';
+    files["packages/core/src/index.ts"] = 'export * from "@dopusk/contract/app";\n';
+
+    const reason = ': "@dopusk/contract/app" is allowed only in @dopusk/contract and @dopusk/api';
+    expect(checkLayers(makeTempTree(files))).toEqual([
+      `apps/web/src/page.ts${reason}`,
+      `apps/web/src/types.ts${reason}`,
+      `packages/core/src/index.ts${reason}`,
+    ]);
+  });
+
+  it("accepts the ./app export only on @dopusk/contract and only pointing to src/app.ts", () => {
+    const files = contractAppFiles();
+    files["packages/contract/package.json"] = pkgJson("@dopusk/contract", {
+      exports: { ".": "./src/index.ts", "./app": "./src/index.ts" },
+      deps: { elysia: "catalog:" },
+    });
+    files["packages/testing/package.json"] = pkgJson("@dopusk/testing", {
+      exports: { ".": "./src/index.ts", "./app": "./src/app.ts" },
+    });
+
+    expect(checkLayers(makeTempTree(files))).toEqual([
+      'packages/contract/package.json: export "./app" must point to "./src/app.ts"',
+      'packages/testing/package.json: disallowed export key "./app"',
+    ]);
+  });
+
   it("allows @dopusk/connector-*/testing imports from apps/api tests while keeping src forbidden", () => {
     const cleanFiles = baseCleanFiles();
     cleanFiles["packages/connector-keycloak/package.json"] = pkgJson("@dopusk/connector-keycloak", {
