@@ -113,7 +113,11 @@ dopuskがツールのサインイン経路に介在することはありませ�
 
 ## リリース状況
 
-dopuskはCalVer（`YYYY.M.MICRO`）で定期的にリリースしています。公開中のバージョンとリリースノートは[GitHub Releases](https://github.com/nottoad/dopusk/releases)にあります。
+dopuskは中小規模のエンジニアリングチームでの本番利用に対応しており、すでに1つの環境が本番で稼働しています。dopuskはCalVer（`YYYY.M.MICRO`）で定期的にリリースしています。公開中のバージョンとリリースノートは[GitHub Releases](https://github.com/nottoad/dopusk/releases)にあります。
+
+- **アップグレード。** リリースは飛ばしてもかまいません。`migrate`が未適用のデータベースマイグレーションをすべて順番に適用します。飛ばした各リリースのリリースノートを読み、アップグレードの前には毎回データベースをバックアップしてください（[Upgrade](docs/INSTALL.md#upgrade)）。
+- **サポート。** 修正は、セキュリティ修正も含めて最新リリースにのみ入ります。
+- **メンテナンス。** 1人のメンテナーがすべての変更をレビューし、マージします。
 
 ## クイックスタート
 
@@ -197,4 +201,4 @@ Issueとプルリクエストを歓迎します。メンテナーがすべての
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: 778caa988d8b7d3ab8f0cb833655af67409461ba35a54a00dd575d68a167f3c3)
+[//]: # (dopusk-en-source: 01c37960c0f731ba3369b99da74ece99fe1bba210de6914f92ec7198cc1a5163)

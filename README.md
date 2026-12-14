@@ -113,7 +113,11 @@ Exact pins: [docs/STACK.md](docs/STACK.md).
 
 ## Status
 
-dopusk publishes regular CalVer releases (`YYYY.M.MICRO`). Find published versions and release notes in [GitHub Releases](https://github.com/nottoad/dopusk/releases).
+dopusk is ready for production use by small and mid-size engineering teams; one installation already runs it in production. It publishes regular CalVer releases (`YYYY.M.MICRO`); find versions and release notes in [GitHub Releases](https://github.com/nottoad/dopusk/releases).
+
+- **Upgrades.** You can skip releases: `migrate` applies every pending database migration in order. Read the notes of each release you skip, and back up the database before every upgrade ([Upgrade](docs/INSTALL.md#upgrade)).
+- **Support.** Fixes, including security fixes, land in the latest release only.
+- **Maintenance.** One maintainer reviews and merges every change.
 
 ## Quick start
 

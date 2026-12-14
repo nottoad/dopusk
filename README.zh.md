@@ -113,7 +113,11 @@ dopusk 不在工具的登录认证路径中：即使 dopusk 暂时不可用，�
 
 ## 发布状态
 
-dopusk 定期发布 CalVer 版本（`YYYY.M.MICRO`）。可在 [GitHub Releases](https://github.com/nottoad/dopusk/releases) 查看已发布版本与更新说明。
+dopusk 已可供中小型工程团队用于生产环境，已有一套部署在生产环境中运行。dopusk 定期发布 CalVer 版本（`YYYY.M.MICRO`）。可在 [GitHub Releases](https://github.com/nottoad/dopusk/releases) 查看已发布版本与更新说明。
+
+- **升级。** 可以跳过版本：`migrate` 会按顺序执行所有待执行的数据库迁移。请阅读每个被跳过版本的更新说明，并在每次升级前备份数据库（[升级](docs/zh/INSTALL.md#升级)）。
+- **支持。** 修复（包括安全修复）只发布在最新版本中。
+- **维护。** 由一位维护者审阅并合并每一项变更。
 
 ## 快速开始
 
@@ -198,4 +202,4 @@ DCO 签署要求（`git commit -s`，无需签署 CLA）。如需搭建开发环
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: 778caa988d8b7d3ab8f0cb833655af67409461ba35a54a00dd575d68a167f3c3)
+[//]: # (dopusk-en-source: 01c37960c0f731ba3369b99da74ece99fe1bba210de6914f92ec7198cc1a5163)
