@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
-import { meQueryOptions, setupStateQueryOptions } from "../../services";
+import { meQueryOptions } from "../../services/me";
+import { setupStateQueryOptions } from "../../services/setup";
 import { isSetupDeferred, markSetupDeferred, shouldAutoOpenSetup } from "./setupModel";
 
 export function useSetupAutoOpen(search: Record<string, unknown>) {

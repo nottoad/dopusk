@@ -4,6 +4,10 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
+  "sideEffects": [
+    "./src/styles/index.css",
+    "*.css"
+  ],
   "exports": {
     ".": "./src/index.ts",
     "./art": "./src/art/dopusk-art.ts",

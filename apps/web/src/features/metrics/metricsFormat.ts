@@ -1,74 +1,25 @@
 import type { MetricsReportResponse } from "@dopusk/contract";
-import { queryDateOrDatetimeSchema } from "@dopusk/contract";
 import type { TranslationKey } from "@dopusk/i18n";
-import { z } from "zod";
 import type { MetricsReportParams } from "../../services/metrics";
+import {
+  BASELINE_PREFIX,
+  isBaselineValue,
+  type MetricsPeriod,
+  type MetricsSearch,
+  readBaselineValues,
+  toBaselineKeys,
+} from "./metricsSearch";
 
-// Baseline keys travel in the address in the API's own `baseline.<metric>=<number>` form.
-const BASELINE_PREFIX = "baseline.";
-// Mirrors the API's baseline key check.
-const BASELINE_METRIC_RE = /^[a-zA-Z0-9._-]+$/;
+export { isBaselineValue, type MetricsPeriod, type MetricsSearch } from "./metricsSearch";
+
 const MS_PER_DAY = 86_400_000;
 
-const METRICS_PERIODS = ["7d", "30d", "90d", "custom"] as const;
-export type MetricsPeriod = (typeof METRICS_PERIODS)[number];
 export const DEFAULT_METRICS_PERIOD: MetricsPeriod = "30d";
 const PERIOD_DAYS: Record<Exclude<MetricsPeriod, "custom">, number> = {
   "7d": 7,
   "30d": 30,
   "90d": 90,
 };
-
-export type MetricsSearch = {
-  period?: MetricsPeriod;
-  from?: string;
-  to?: string;
-  [key: `baseline.${string}`]: string | undefined;
-};
-
-const metricsSearchSchema = z.object({
-  period: z.enum(METRICS_PERIODS).optional().catch(undefined),
-  from: queryDateOrDatetimeSchema.catch(undefined),
-  to: queryDateOrDatetimeSchema.catch(undefined),
-});
-
-export function isBaselineValue(value: string): boolean {
-  const trimmed = value.trim();
-  if (trimmed === "") return false;
-  const parsed = Number(trimmed);
-  return Number.isFinite(parsed) && parsed >= 0;
-}
-
-// The router JSON-parses address values and merges them with the validated search,
-// so baseline keys arrive as strings or numbers and may carry anything.
-function readBaselineValues(raw: Record<string, unknown>): Record<string, string> {
-  const baseline: Record<string, string> = {};
-  for (const [key, value] of Object.entries(raw)) {
-    if (!key.startsWith(BASELINE_PREFIX)) continue;
-    const text = typeof value === "number" ? String(value) : value;
-    if (typeof text !== "string") continue;
-    const metric = key.slice(BASELINE_PREFIX.length);
-    if (BASELINE_METRIC_RE.test(metric) && isBaselineValue(text)) {
-      baseline[metric] = text.trim();
-    }
-  }
-  return baseline;
-}
-
-function toBaselineKeys(baseline: Record<string, string>): Record<`baseline.${string}`, string> {
-  const keys: Record<`baseline.${string}`, string> = {};
-  for (const [metric, value] of Object.entries(baseline)) {
-    keys[`${BASELINE_PREFIX}${metric}`] = value;
-  }
-  return keys;
-}
-
-export function parseMetricsSearch(raw: Record<string, unknown>): MetricsSearch {
-  return {
-    ...metricsSearchSchema.parse(raw),
-    ...toBaselineKeys(readBaselineValues(raw)),
-  };
-}
 
 export function resolveMetricsPeriod(search: MetricsSearch): MetricsPeriod {
   if (search.period) return search.period;
