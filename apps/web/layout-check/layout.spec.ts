@@ -890,7 +890,16 @@ for (const language of LANGUAGES) {
         page,
       }) => {
         await openDemoPage(page, "/people", width, catalog);
-        await page.getByRole("checkbox", { name: catalog["people.showMerged"] }).click();
+        if (width < 568) {
+          // Below the compact tier the toggle lives only in the Filters drawer.
+          await page.getByRole("button", { name: catalog["common.filters"] }).click();
+          const drawer = page.getByRole("dialog", { name: catalog["common.filters"] });
+          await drawer.getByRole("checkbox", { name: catalog["people.showMerged"] }).click();
+          await page.keyboard.press("Escape");
+          await expect(drawer).toBeHidden();
+        } else {
+          await page.getByRole("checkbox", { name: catalog["people.showMergedShort"] }).click();
+        }
         await expect(
           page
             .locator("main table.tbl tbody tr:not(.grp-row)")

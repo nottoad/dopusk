@@ -37,7 +37,7 @@ export const myAccess = {
   "myAccess.now.extendAll": "Продлить все\u00a0{count}",
   "myAccess.searchPlaceholder": "Доступ или группа",
   "myAccess.searchAria": "Фильтр моих доступов",
-  "myAccess.filterAria": "Фильтр по\u00a0сроку или классу",
+  "myAccess.filterLabel": "Показать",
   "myAccess.filter.all": "Все",
   "myAccess.filter.expiring": "Истекают",
   "myAccess.filter.privileged": "Привилегированные",

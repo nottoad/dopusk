@@ -4,14 +4,16 @@ import {
   Button,
   EmptyState,
   FilterSelect,
+  FiltersButton,
+  FiltersDrawer,
   GroupHeader,
   PageHead,
   Panel,
   PanelBody,
   PanelFooter,
   PanelHeader,
-  PillGroup,
   SearchIcon,
+  SelectField,
   SkeletonRows,
   StatusBadge,
   type SummaryProps,
@@ -21,7 +23,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
-import { Fragment, useCallback, useMemo } from "react";
+import { Fragment, useCallback, useMemo, useState } from "react";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { meQueryOptions, requestsListQueryOptions, useEffectiveSettings } from "../../services";
@@ -341,6 +343,7 @@ function RequestListTable({
 
 export function RequestsListView({ search, onSearchChange }: RequestsListViewProps) {
   const { t, locale } = useI18n();
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const meQuery = useQuery(meQueryOptions());
   const settingsQuery = useEffectiveSettings();
 
@@ -459,6 +462,28 @@ export function RequestsListView({ search, onSearchChange }: RequestsListViewPro
 
   const hasActiveFilters =
     Boolean(queryNormalized) || search.status !== "all" || search.type !== "all";
+
+  const activeFilterCount =
+    (search.archive !== "active" ? 1 : 0) +
+    (search.status !== "all" ? 1 : 0) +
+    (search.type !== "all" ? 1 : 0);
+
+  const archiveOptions = [
+    { value: "active" as const, label: t("requests.activeRequests") },
+    { value: "archived" as const, label: t("requests.archivedRequests") },
+  ];
+  const statusOptions = [
+    { value: "all" as const, label: t("requests.filterStatusAll") },
+    { value: "in_progress" as const, label: t("requests.filterStatusInProgress") },
+    { value: "completed" as const, label: t("requests.filterStatusCompleted") },
+  ];
+  const typeOptions = [
+    { value: "all" as const, label: t("requests.typeAll") },
+    { value: "access" as const, label: t("requests.typeAccess") },
+    { value: "extension" as const, label: t("requests.typeExtension") },
+    { value: "onboarding" as const, label: t("requests.typeOnboarding") },
+    { value: "offboarding" as const, label: t("requests.typeOffboarding") },
+  ];
 
   const resetFilters = () => {
     handleSearchChange({
@@ -592,8 +617,8 @@ export function RequestsListView({ search, onSearchChange }: RequestsListViewPro
       ) : (
         <Panel>
           <PanelHeader tools>
-            <div className="fld c fld-filter">
-              <SearchIcon />
+            <div className="fld c fld-filter tb-q">
+              <SearchIcon size={16} />
               <input
                 type="search"
                 value={search.q ?? ""}
@@ -606,45 +631,93 @@ export function RequestsListView({ search, onSearchChange }: RequestsListViewPro
             </div>
             <FilterSelect
               id="requests-archive-filter"
-              ariaLabel={t("requests.archiveFilter")}
+              label={t("requests.title")}
               value={search.archive}
+              active={search.archive !== "active"}
               onValueChange={(archive) => handleSearchChange({ ...search, archive }, false)}
-              options={[
-                { value: "active", label: t("requests.activeRequests") },
-                { value: "archived", label: t("requests.archivedRequests") },
-              ]}
+              options={archiveOptions}
+              className="tb-wide"
             />
-            <PillGroup
-              label={t("requests.filterStatusAria")}
+            <FilterSelect
+              id="requests-status-filter"
+              label={t("requests.colStatus")}
               value={search.status}
+              active={search.status !== "all"}
               onValueChange={(nextStatus) =>
                 handleSearchChange({ ...search, status: nextStatus }, false)
               }
-              options={[
-                { value: "all", label: t("requests.filterStatusAll") },
-                { value: "in_progress", label: t("requests.filterStatusInProgress") },
-                { value: "completed", label: t("requests.filterStatusCompleted") },
-              ]}
+              options={statusOptions}
+              className="tb-1"
             />
             <FilterSelect
               id="requests-type-filter"
-              ariaLabel={t("requests.filterTypeLabel")}
+              label={t("requests.filterTypeLabel")}
               value={search.type}
+              active={search.type !== "all"}
+              renderValue={(option, value) =>
+                value === "all" ? t("common.all") : (option?.label ?? value)
+              }
               onValueChange={(nextType) => handleSearchChange({ ...search, type: nextType }, false)}
-              options={[
-                { value: "all", label: t("requests.typeAll") },
-                { value: "access", label: t("requests.typeAccess") },
-                { value: "extension", label: t("requests.typeExtension") },
-                { value: "onboarding", label: t("requests.typeOnboarding") },
-                { value: "offboarding", label: t("requests.typeOffboarding") },
-              ]}
+              options={typeOptions}
+              className="tb-wide"
             />
-            <span className="sp" />
+            <FiltersButton
+              label={t("common.filters")}
+              activeCount={activeFilterCount}
+              onClick={() => setFiltersOpen(true)}
+            />
             {hasActiveFilters ? (
-              <Button variant="tertiary" size="sm" onClick={resetFilters}>
-                {t("common.resetFilters")}
+              <Button
+                variant="tertiary"
+                size="sm"
+                className="tb-x"
+                aria-label={t("common.resetFilters")}
+                onClick={resetFilters}
+              >
+                {t("common.reset")}
               </Button>
             ) : null}
+            <FiltersDrawer
+              open={filtersOpen}
+              onOpenChange={setFiltersOpen}
+              title={t("common.filters")}
+              closeLabel={t("common.close")}
+              applyLabel={t("common.showCount", {
+                count: formatCountWithMore(filteredItems.length, canLoadMore, t),
+              })}
+              resetLabel={t("common.resetFilters")}
+              onReset={() => {
+                resetFilters();
+                setFiltersOpen(false);
+              }}
+              canReset={hasActiveFilters}
+            >
+              <SelectField
+                id="requests-drawer-archive-filter"
+                label={t("requests.title")}
+                value={search.archive}
+                options={archiveOptions}
+                onValueChange={(archive) => handleSearchChange({ ...search, archive }, false)}
+              />
+              <SelectField
+                id="requests-drawer-status-filter"
+                label={t("requests.colStatus")}
+                value={search.status}
+                options={statusOptions}
+                onValueChange={(nextStatus) =>
+                  handleSearchChange({ ...search, status: nextStatus }, false)
+                }
+              />
+              <SelectField
+                id="requests-drawer-type-filter"
+                label={t("requests.filterTypeLabel")}
+                value={search.type}
+                options={typeOptions}
+                onValueChange={(nextType) =>
+                  handleSearchChange({ ...search, type: nextType }, false)
+                }
+              />
+            </FiltersDrawer>
           </PanelHeader>
 
           <PanelBody>

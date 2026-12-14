@@ -15,7 +15,7 @@ export const users = {
   "users.summary.regularOther": "人のユーザー",
   "users.searchPlaceholder": "名前、メールアドレス、またはログイン名",
   "users.searchAria": "ユーザーを検索",
-  "users.filterRoleAria": "ロールまたは状態で絞り込み",
+  "users.filterLabel": "表示",
   "users.filter.all": "すべて",
   "users.filter.admins": "管理者",
   "users.filter.blocked": "ブロック中",

@@ -15,7 +15,7 @@ export const users = {
   "users.summary.regularOther": "users",
   "users.searchPlaceholder": "Name, email or login",
   "users.searchAria": "Search users",
-  "users.filterRoleAria": "Filter by role or status",
+  "users.filterLabel": "Show",
   "users.filter.all": "All",
   "users.filter.admins": "Admins",
   "users.filter.blocked": "Blocked",
