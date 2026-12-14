@@ -40,6 +40,16 @@
     @slot;
   }
 }
+@custom-variant tools-compact {
+  @container tools (max-width: calc(941rem / 13)) {
+    @slot;
+  }
+}
+@custom-variant tools-mobile {
+  @container tools (max-width: calc(567rem / 13)) {
+    @slot;
+  }
+}
 @custom-variant site-extra-narrow {
   @media (max-width: 22.4375rem) {
     @slot;
