@@ -99,6 +99,7 @@ export const serviceIdentities = {
   "serviceIdentities.agents.scope.request": "Submit access requests (mcp:request)",
   "serviceIdentities.agents.scope.approve": "Decide standard approvals (mcp:approve)",
   "serviceIdentities.agents.scope.drift": "Read and resolve drift (mcp:drift)",
+  "serviceIdentities.agents.scope.offboard": "Preview and offboard people (mcp:offboard)",
   "serviceIdentities.agents.issue.title": "Issue agent key",
   "serviceIdentities.agents.issue.description":
     "The key is shown once after creation. Keep it private.",

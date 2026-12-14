@@ -468,6 +468,9 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `offboarding_not_open` | No offboarding of this person waits for approval or its date | Person card (offboarding banner) |
 | `offboarding_not_pending` | The offboarding is already approved | Person card (offboarding banner) |
 | `offboarding_not_scheduled` | The offboarding is not approved yet | Person card (offboarding banner) |
+| `admin_target` | An admin is offboarded only in the panel | MCP `execute_offboarding` |
+| `service_identity_target` | A service identity is retired, not offboarded | MCP `execute_offboarding` |
+| `idempotency_conflict` | This repeat key was already used with other values: use a new key | MCP `execute_offboarding` |
 | `account_exists` | The person already has an account | Onboarding (retry account creation) |
 | `no_approved_item` | No item is approved yet | Same |
 | `account_not_failed` | Account creation can be retried only after it fails | Same |

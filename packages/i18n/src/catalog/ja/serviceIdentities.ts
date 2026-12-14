@@ -99,6 +99,8 @@ export const serviceIdentities = {
   "serviceIdentities.agents.scope.request": "アクセス申請の送信（mcp:request）",
   "serviceIdentities.agents.scope.approve": "標準承認の決定（mcp:approve）",
   "serviceIdentities.agents.scope.drift": "ドリフトの閲覧と解決（mcp:drift）",
+  "serviceIdentities.agents.scope.offboard":
+    "メンバーのオフボーディングの確認と実行（mcp:offboard）",
   "serviceIdentities.agents.issue.title": "エージェントキーを発行",
   "serviceIdentities.agents.issue.description":
     "キーは発行後に一度だけ表示されます。安全に保管してください。",

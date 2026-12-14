@@ -1671,7 +1671,8 @@
                                 "mcp:read",
                                 "mcp:request",
                                 "mcp:approve",
-                                "mcp:drift"
+                                "mcp:drift",
+                                "mcp:offboard"
                               ]
                             }
                           },
@@ -1798,7 +1799,7 @@
                   },
                   "scopes": {
                     "minItems": 1,
-                    "maxItems": 4,
+                    "maxItems": 5,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -1806,7 +1807,8 @@
                         "mcp:read",
                         "mcp:request",
                         "mcp:approve",
-                        "mcp:drift"
+                        "mcp:drift",
+                        "mcp:offboard"
                       ]
                     }
                   },
@@ -1835,7 +1837,7 @@
                   },
                   "scopes": {
                     "minItems": 1,
-                    "maxItems": 4,
+                    "maxItems": 5,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -1843,7 +1845,8 @@
                         "mcp:read",
                         "mcp:request",
                         "mcp:approve",
-                        "mcp:drift"
+                        "mcp:drift",
+                        "mcp:offboard"
                       ]
                     }
                   },
@@ -1872,7 +1875,7 @@
                   },
                   "scopes": {
                     "minItems": 1,
-                    "maxItems": 4,
+                    "maxItems": 5,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -1880,7 +1883,8 @@
                         "mcp:read",
                         "mcp:request",
                         "mcp:approve",
-                        "mcp:drift"
+                        "mcp:drift",
+                        "mcp:offboard"
                       ]
                     }
                   },
@@ -1929,7 +1933,8 @@
                               "mcp:read",
                               "mcp:request",
                               "mcp:approve",
-                              "mcp:drift"
+                              "mcp:drift",
+                              "mcp:offboard"
                             ]
                           }
                         },
@@ -53796,7 +53801,8 @@
                                 "mcp:read",
                                 "mcp:request",
                                 "mcp:approve",
-                                "mcp:drift"
+                                "mcp:drift",
+                                "mcp:offboard"
                               ]
                             }
                           },
@@ -70253,6 +70259,9 @@
                   "offboarding_not_open",
                   "offboarding_not_pending",
                   "offboarding_not_scheduled",
+                  "admin_target",
+                  "service_identity_target",
+                  "idempotency_conflict",
                   "account_exists",
                   "no_approved_item",
                   "account_not_failed",

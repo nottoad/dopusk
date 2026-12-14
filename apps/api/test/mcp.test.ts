@@ -2,6 +2,11 @@ import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AppConfig, loadConfig } from "@dopusk/config";
+import {
+  type AgentScope,
+  mcpOffboardResponseSchema,
+  offboardPreviewSchema,
+} from "@dopusk/contract";
 import { type Actor, issueAdminLoginLink, issueAgentCredential } from "@dopusk/core";
 import { type DopuskDatabase, syncTargetSystems } from "@dopusk/db";
 import { createPgAgentCredentials } from "@dopusk/mcp";
@@ -107,7 +112,7 @@ describe("POST /mcp on the panel address", () => {
     return { kind: "user" as const, personId: Number(personId), userId, role, login };
   }
 
-  async function issueToken(scopes: readonly ("mcp:read" | "mcp:request")[]): Promise<string> {
+  async function issueToken(scopes: readonly AgentScope[]): Promise<string> {
     const issued = await issueAgentCredential(
       db,
       admin,
@@ -240,6 +245,7 @@ describe("POST /mcp on the panel address", () => {
       expect(reply.result.tools.map((tool: { name: string }) => tool.name)).toEqual([
         "list_my_grants",
         "get_person_grants",
+        "list_people",
       ]);
     }
   });
@@ -338,5 +344,37 @@ describe("POST /mcp on the panel address", () => {
     } finally {
       start.mockRestore();
     }
+  });
+
+  it("previews and runs an offboarding through the panel endpoint", async () => {
+    const token = await issueToken(["mcp:offboard"]);
+    const leaver = await seedPerson("mcp.leaver", "user");
+    const callTool = async (name: string, args: object) => {
+      const response = await mcp(token, rpc("tools/call", { name, arguments: args }));
+      expect(response.status).toBe(200);
+      const reply = await response.json();
+      expect(reply.result.isError).toBe(false);
+      return reply.result.structuredContent;
+    };
+
+    const preview = offboardPreviewSchema.parse(
+      await callTool("preview_offboarding", { personId: leaver.personId }),
+    );
+    expect(preview).toMatchObject({ blockers: [], outcome: "offboarded" });
+    const result = mcpOffboardResponseSchema.parse(
+      await callTool("execute_offboarding", {
+        personId: leaver.personId,
+        justification: "Leaves the company",
+        planDigest: preview.planDigest,
+        idempotencyKey: "api-offboard-0001",
+      }),
+    );
+    expect(result).toMatchObject({ personId: leaver.personId, status: "offboarded" });
+    const person = await db
+      .selectFrom("person")
+      .select("status")
+      .where("id", "=", String(leaver.personId))
+      .executeTakeFirstOrThrow();
+    expect(person.status).toBe("disabled");
   });
 });

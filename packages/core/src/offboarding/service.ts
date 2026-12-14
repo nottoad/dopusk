@@ -932,105 +932,113 @@ export async function validateLockedOffboardingTarget(
   const targetAuthUser = await assertPersonNotLastAdmin(trx, person.id, now);
 
   if (ownershipTransfer) {
-    assertValidTransferRecipients(ownershipTransfer, lockedRecipients);
+    await validateOwnershipTransfer(trx, person, ownershipTransfer, lockedRecipients);
+  }
 
-    if (ownershipTransfer.systems.size > 0) {
-      const ownedSystems = await trx
-        .selectFrom("system_owner")
-        .innerJoin("target_system", "target_system.id", "system_owner.system_id")
-        .select("target_system.code")
-        .where("system_owner.person_id", "=", person.id)
-        .execute();
-      const ownedSystemCodes = new Set(ownedSystems.map((s) => s.code));
-      for (const [systemCode, entry] of ownershipTransfer.systems) {
-        if (!ownedSystemCodes.has(systemCode)) {
-          throw new AppError("validation", "System is not owned by the offboarded person", {
-            issues: [{ path: entry.path, message: `Person does not own system ${systemCode}` }],
-          });
-        }
-      }
-    }
+  return { person, lockedRecipients, targetAuthUser };
+}
 
-    if (ownershipTransfer.entitlements.size > 0) {
-      const ownedEntitlements = await trx
-        .selectFrom("entitlement_owner")
-        .select("entitlement_id")
-        .where("person_id", "=", person.id)
-        .execute();
-      const ownedEntitlementIds = new Set(ownedEntitlements.map((e) => e.entitlement_id));
-      for (const [entitlementId, entry] of ownershipTransfer.entitlements) {
-        if (!ownedEntitlementIds.has(entitlementId)) {
-          throw new AppError(
-            "validation",
-            "Entitlement is not directly owned by the offboarded person",
-            {
-              issues: [
-                {
-                  path: entry.path,
-                  message: `Person does not directly own entitlement ${entitlementId}`,
-                },
-              ],
-            },
-          );
-        }
-      }
-    }
+// Every successor must be an active person and the person must own what the handoff names. Reads
+// only, so a preview runs it on unlocked rows and an offboarding on the rows it has locked.
+export async function validateOwnershipTransfer(
+  trx: DopuskDatabase | Transaction<DB>,
+  person: Pick<Selectable<Person>, "id" | "kind">,
+  ownershipTransfer: NormalizedOwnershipTransfer,
+  lockedRecipients: ReadonlyMap<string, LockedRecipientRow>,
+): Promise<void> {
+  assertValidTransferRecipients(ownershipTransfer, lockedRecipients);
 
-    if (
-      ownershipTransfer.serviceIdentities.size > 0 ||
-      ownershipTransfer.defaultToPersonId !== undefined
-    ) {
-      const ownedServiceIdentities =
-        person.kind === "service"
-          ? []
-          : await trx
-              .selectFrom("person")
-              .select("id")
-              .where("kind", "=", "service")
-              .where("owner_id", "=", person.id)
-              .where("status", "!=", "disabled")
-              .where("merged_into", "is", null)
-              .execute();
-      const ownedSiIds = new Set(ownedServiceIdentities.map((s) => s.id));
-      for (const [siId, entry] of ownershipTransfer.serviceIdentities) {
-        if (!ownedSiIds.has(siId)) {
-          throw new AppError(
-            "validation",
-            "Service identity is not actively owned by the offboarded person",
-            {
-              issues: [
-                {
-                  path: entry.path,
-                  message: `Person does not actively own service identity ${siId}`,
-                },
-              ],
-            },
-          );
-        }
-        const recipient = lockedRecipients.get(entry.toPersonId);
-        if (recipient) {
-          assertServiceIdentityOwnerEligible(
-            recipient,
-            entry.path.replace(/\.personId$/, ".toPersonId"),
-          );
-        }
-      }
-      if (
-        ownershipTransfer.defaultToPersonId !== undefined &&
-        ownedServiceIdentities.some((s) => !ownershipTransfer.serviceIdentities.has(s.id))
-      ) {
-        const defaultRecipient = lockedRecipients.get(ownershipTransfer.defaultToPersonId);
-        if (defaultRecipient) {
-          assertServiceIdentityOwnerEligible(
-            defaultRecipient,
-            "ownershipTransfer.defaultToPersonId",
-          );
-        }
+  if (ownershipTransfer.systems.size > 0) {
+    const ownedSystems = await trx
+      .selectFrom("system_owner")
+      .innerJoin("target_system", "target_system.id", "system_owner.system_id")
+      .select("target_system.code")
+      .where("system_owner.person_id", "=", person.id)
+      .execute();
+    const ownedSystemCodes = new Set(ownedSystems.map((s) => s.code));
+    for (const [systemCode, entry] of ownershipTransfer.systems) {
+      if (!ownedSystemCodes.has(systemCode)) {
+        throw new AppError("validation", "System is not owned by the offboarded person", {
+          issues: [{ path: entry.path, message: `Person does not own system ${systemCode}` }],
+        });
       }
     }
   }
 
-  return { person, lockedRecipients, targetAuthUser };
+  if (ownershipTransfer.entitlements.size > 0) {
+    const ownedEntitlements = await trx
+      .selectFrom("entitlement_owner")
+      .select("entitlement_id")
+      .where("person_id", "=", person.id)
+      .execute();
+    const ownedEntitlementIds = new Set(ownedEntitlements.map((e) => e.entitlement_id));
+    for (const [entitlementId, entry] of ownershipTransfer.entitlements) {
+      if (!ownedEntitlementIds.has(entitlementId)) {
+        throw new AppError(
+          "validation",
+          "Entitlement is not directly owned by the offboarded person",
+          {
+            issues: [
+              {
+                path: entry.path,
+                message: `Person does not directly own entitlement ${entitlementId}`,
+              },
+            ],
+          },
+        );
+      }
+    }
+  }
+
+  if (
+    ownershipTransfer.serviceIdentities.size > 0 ||
+    ownershipTransfer.defaultToPersonId !== undefined
+  ) {
+    const ownedServiceIdentities =
+      person.kind === "service"
+        ? []
+        : await trx
+            .selectFrom("person")
+            .select("id")
+            .where("kind", "=", "service")
+            .where("owner_id", "=", person.id)
+            .where("status", "!=", "disabled")
+            .where("merged_into", "is", null)
+            .execute();
+    const ownedSiIds = new Set(ownedServiceIdentities.map((s) => s.id));
+    for (const [siId, entry] of ownershipTransfer.serviceIdentities) {
+      if (!ownedSiIds.has(siId)) {
+        throw new AppError(
+          "validation",
+          "Service identity is not actively owned by the offboarded person",
+          {
+            issues: [
+              {
+                path: entry.path,
+                message: `Person does not actively own service identity ${siId}`,
+              },
+            ],
+          },
+        );
+      }
+      const recipient = lockedRecipients.get(entry.toPersonId);
+      if (recipient) {
+        assertServiceIdentityOwnerEligible(
+          recipient,
+          entry.path.replace(/\.personId$/, ".toPersonId"),
+        );
+      }
+    }
+    if (
+      ownershipTransfer.defaultToPersonId !== undefined &&
+      ownedServiceIdentities.some((s) => !ownershipTransfer.serviceIdentities.has(s.id))
+    ) {
+      const defaultRecipient = lockedRecipients.get(ownershipTransfer.defaultToPersonId);
+      if (defaultRecipient) {
+        assertServiceIdentityOwnerEligible(defaultRecipient, "ownershipTransfer.defaultToPersonId");
+      }
+    }
+  }
 }
 
 export async function findOpenOffboardingPlanId(
@@ -1044,6 +1052,27 @@ export async function findOpenOffboardingPlanId(
     .where("status", "in", ["pending_approval", "scheduled"])
     .executeTakeFirst();
   return open?.id;
+}
+
+// Locks the active service identities the person owns in ascending ID order, after the owner lock
+// and before any audit insert, so concurrent retirements or offboardings serialize cleanly.
+export async function lockOwnedServiceIdentities(
+  trx: Transaction<DB>,
+  owner: Pick<Selectable<Person>, "id" | "kind">,
+): Promise<Selectable<Person>[]> {
+  if (owner.kind === "service") {
+    return [];
+  }
+  return trx
+    .selectFrom("person")
+    .selectAll()
+    .where("kind", "=", "service")
+    .where("owner_id", "=", owner.id)
+    .where("status", "!=", "disabled")
+    .where("merged_into", "is", null)
+    .orderBy("id", "asc")
+    .forUpdate()
+    .execute();
 }
 
 export interface OffboardingRun {
@@ -1065,6 +1094,7 @@ export async function runOffboarding(
     ownershipTransfer: NormalizedOwnershipTransfer | undefined;
     now: Date;
     planId?: string;
+    auditDetails?: Readonly<Record<string, unknown>>;
   },
   options: OffboardOptions,
 ): Promise<OffboardingRun> {
@@ -1073,21 +1103,7 @@ export async function runOffboarding(
   const admin = { personId: input.authorPersonId };
   const attemptUnconfigured = new Set<string>();
 
-  // Lock active service identities owned by this person in ascending ID order after the owner
-  // lock and before any audit insert so concurrent retirements or offboardings serialize cleanly.
-  const ownedServiceIdentities =
-    person.kind === "service"
-      ? []
-      : await trx
-          .selectFrom("person")
-          .selectAll()
-          .where("kind", "=", "service")
-          .where("owner_id", "=", person.id)
-          .where("status", "!=", "disabled")
-          .where("merged_into", "is", null)
-          .orderBy("id", "asc")
-          .forUpdate()
-          .execute();
+  const ownedServiceIdentities = await lockOwnedServiceIdentities(trx, person);
 
   if (ownershipTransfer && ownershipTransfer.serviceIdentities.size > 0) {
     const ownedSiIds = new Set(ownedServiceIdentities.map((s) => s.id));
@@ -1641,6 +1657,7 @@ export async function runOffboarding(
       personName: person.full_name,
       requestId: Number(offboardingRequest.id),
       ...(input.planId !== undefined ? { planId: Number(input.planId) } : {}),
+      ...input.auditDetails,
       reason: "offboarding",
       comment: justification,
       userBlocked: targetAuthUser !== undefined,
@@ -1736,18 +1753,25 @@ export async function offboardPerson(
     return out.built;
   });
 
-  if (unconfiguredAccountSystemCodes.length > 0) {
-    try {
-      getAppLogger("offboarding").warn("offboarding.missing_connector_schema", {
-        personId: Number(targetPersonId),
-        systemCodes: unconfiguredAccountSystemCodes,
-      });
-    } catch {
-      // Logging failure must not affect the committed use case.
-    }
-  }
-
+  warnUnconfiguredAccountSystems(targetPersonId, unconfiguredAccountSystemCodes);
   return detail;
+}
+
+export function warnUnconfiguredAccountSystems(
+  personId: string,
+  systemCodes: readonly string[],
+): void {
+  if (systemCodes.length === 0) {
+    return;
+  }
+  try {
+    getAppLogger("offboarding").warn("offboarding.missing_connector_schema", {
+      personId: Number(personId),
+      systemCodes,
+    });
+  } catch {
+    // Logging failure must not affect the committed use case.
+  }
 }
 
 export async function retryOffboarding(

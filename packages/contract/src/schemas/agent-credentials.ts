@@ -6,9 +6,21 @@ import {
   personSummarySchema,
 } from "../common";
 
-export const AGENT_SCOPES = ["mcp:read", "mcp:request", "mcp:approve", "mcp:drift"] as const;
+export const AGENT_SCOPES = [
+  "mcp:read",
+  "mcp:request",
+  "mcp:approve",
+  "mcp:drift",
+  "mcp:offboard",
+] as const;
 export const agentScopeSchema = z.enum(AGENT_SCOPES);
 export type AgentScope = z.infer<typeof agentScopeSchema>;
+
+// Only an administrator may hold these scopes, because only an administrator may use their tools.
+export const ADMIN_AGENT_SCOPES = [
+  "mcp:drift",
+  "mcp:offboard",
+] as const satisfies readonly AgentScope[];
 
 export const MAX_AGENT_CREDENTIAL_TTL_DAYS = 90;
 export const MAX_AGENT_CREDENTIAL_LABEL_LENGTH = 64;

@@ -6,6 +6,9 @@ import {
   driftListResponseSchema,
   grantsMineResponseSchema,
   itemDecisionResponseSchema,
+  mcpOffboardResponseSchema,
+  offboardPreviewSchema,
+  peopleListResponseSchema,
   personCardSchema,
   requestDetailSchema,
   taskAcceptedSchema,
@@ -38,7 +41,15 @@ const replySchema = z.object({
       structuredContent: z.unknown().optional(),
       isError: z.boolean().optional(),
       tools: z
-        .array(z.object({ name: z.string(), annotations: z.object({ readOnlyHint: z.boolean() }) }))
+        .array(
+          z.object({
+            name: z.string(),
+            annotations: z.object({
+              readOnlyHint: z.boolean(),
+              destructiveHint: z.boolean().optional(),
+            }),
+          }),
+        )
         .optional(),
       protocolVersion: z.string().optional(),
     })
@@ -430,6 +441,7 @@ systems:
     expect((await rpc(readToken, "tools/list")).result?.tools?.map((tool) => tool.name)).toEqual([
       "list_my_grants",
       "get_person_grants",
+      "list_people",
     ]);
     expect((await call(readToken, "create_request")).error?.code).toBe(-32001);
     expect((await call(userDriftToken, "accept_drift", { id: 1 })).error?.code).toBe(-32001);
@@ -984,5 +996,244 @@ systems:
       system_id: glSys.id,
     });
     await expectAudit(AUDIT_ACTION.DRIFT_ENFORCE_ENQUEUED, found.id, admin.personId, driftToken);
+  });
+
+  describe("offboarding and people tools", () => {
+    let offboarder: Actor & { kind: "user" };
+    let offboardToken: string;
+
+    beforeAll(async () => {
+      offboarder = await seedPerson("offboarder", "admin");
+      offboardToken = await issueToken(offboarder, ["mcp:read", "mcp:offboard"]);
+    });
+
+    async function previewOf(token: string, personId: number) {
+      const reply = await call(token, "preview_offboarding", { personId });
+      expect(reply.result?.isError).toBe(false);
+      return offboardPreviewSchema.parse(reply.result?.structuredContent);
+    }
+
+    it("offers the offboarding tools only to an administrator holding the offboarding scope", async () => {
+      const tools = (await rpc(offboardToken, "tools/list")).result?.tools ?? [];
+      expect(tools.map(({ name, annotations }) => [name, annotations])).toEqual([
+        ["list_my_grants", { readOnlyHint: true }],
+        ["get_person_grants", { readOnlyHint: true }],
+        ["list_people", { readOnlyHint: true }],
+        ["preview_offboarding", { readOnlyHint: true }],
+        ["execute_offboarding", { readOnlyHint: false, destructiveHint: true }],
+      ]);
+      const listed: unknown = await (
+        await post(offboardToken, { jsonrpc: "2.0", id: 1, method: "tools/list" })
+      ).json();
+      const inputs = z
+        .object({
+          result: z.object({
+            tools: z.array(
+              z.object({
+                name: z.string(),
+                inputSchema: z.object({ required: z.array(z.string()).optional() }),
+              }),
+            ),
+          }),
+        })
+        .parse(listed);
+      expect(
+        inputs.result.tools
+          .find(({ name }) => name === "execute_offboarding")
+          ?.inputSchema.required?.sort(),
+      ).toEqual(["idempotencyKey", "justification", "personId", "planDigest"]);
+      expect((await call(offboardToken, "approve_offboarding", { personId: 1 })).error).toEqual({
+        code: -32602,
+        message: "Unknown tool",
+      });
+
+      const userToken = await storeToken(requester, ["mcp:read", "mcp:offboard"]);
+      expect((await rpc(userToken, "tools/list")).result?.tools?.map(({ name }) => name)).toEqual([
+        "list_my_grants",
+        "get_person_grants",
+        "list_people",
+      ]);
+      for (const token of [userToken, adminToken]) {
+        expect(
+          (await call(token, "preview_offboarding", { personId: owner.personId })).error?.code,
+        ).toBe(-32001);
+        expect((await call(token, "execute_offboarding", {})).error?.code).toBe(-32001);
+      }
+    });
+
+    it("runs a previewed offboarding once per idempotency key and readies the queue only to run it", async () => {
+      let readied = 0;
+      const shared = handle;
+      handle = createMcpHttpHandler({
+        ...handlerOptions(),
+        queueReady: async () => {
+          readied += 1;
+        },
+        authenticate,
+      });
+      try {
+        const leaver = await seedPerson("offboard-leaver");
+        const plan = await previewOf(offboardToken, leaver.personId);
+        expect(plan).toMatchObject({ blockers: [], outcome: "offboarded" });
+        expect(readied).toBe(0);
+
+        const args = {
+          personId: leaver.personId,
+          justification: "Leaves the company",
+          planDigest: plan.planDigest,
+          idempotencyKey: "mcp-offboard-0001",
+        };
+        expect(
+          (
+            await call(offboardToken, "execute_offboarding", {
+              ...args,
+              effectiveAt: "2026-07-02T10:00:00.000Z",
+            })
+          ).result,
+        ).toMatchObject({ isError: true, structuredContent: { code: "validation" } });
+        const { idempotencyKey: _omitted, ...withoutKey } = args;
+        expect((await call(offboardToken, "execute_offboarding", withoutKey)).result).toMatchObject(
+          {
+            isError: true,
+            structuredContent: { code: "validation" },
+          },
+        );
+
+        const done = await call(offboardToken, "execute_offboarding", args);
+        expect(done.result?.isError).toBe(false);
+        expect(mcpOffboardResponseSchema.parse(done.result?.structuredContent)).toMatchObject({
+          personId: leaver.personId,
+          status: "offboarded",
+          planDigest: plan.planDigest,
+          requestId: expect.any(Number),
+        });
+        expect(readied).toBeGreaterThan(0);
+        await expectAudit(
+          AUDIT_ACTION.PERSON_OFFBOARDED,
+          leaver.personId,
+          offboarder.personId,
+          offboardToken,
+        );
+        const event = await testDb.appDb
+          .selectFrom("audit_event")
+          .select("details")
+          .where("action", "=", AUDIT_ACTION.PERSON_OFFBOARDED)
+          .where("object_id", "=", String(leaver.personId))
+          .executeTakeFirstOrThrow();
+        expect(event.details).toMatchObject({
+          planDigest: plan.planDigest,
+          idempotencyKey: args.idempotencyKey,
+          comment: args.justification,
+        });
+        expect(JSON.stringify(event.details)).not.toContain(offboardToken);
+
+        expect((await call(offboardToken, "execute_offboarding", args)).result).toEqual(
+          done.result,
+        );
+        expect(
+          (await call(offboardToken, "execute_offboarding", { ...args, justification: "Other" }))
+            .result,
+        ).toMatchObject({
+          isError: true,
+          structuredContent: { code: "conflict", reason: "idempotency_conflict" },
+        });
+        const person = await testDb.appDb
+          .selectFrom("person")
+          .select("status")
+          .where("id", "=", String(leaver.personId))
+          .executeTakeFirstOrThrow();
+        expect(person.status).toBe("disabled");
+      } finally {
+        handle = shared;
+      }
+    });
+
+    it("stops the offboarding tools once the role, the credential or the sign-in is withdrawn", async () => {
+      const delegate = await seedPerson("offboard-delegate", "admin");
+      const kept = await seedPerson("offboard-kept");
+      const ping = { jsonrpc: "2.0", id: 1, method: "ping" };
+      const lowered = await issueToken(delegate, ["mcp:offboard"]);
+      await previewOf(lowered, kept.personId);
+      await testDb.appDb
+        .updateTable("auth_user")
+        .set({ role: "user" })
+        .where("id", "=", delegate.userId)
+        .execute();
+      expect(
+        (await call(lowered, "preview_offboarding", { personId: kept.personId })).error?.code,
+      ).toBe(-32001);
+      expect((await call(lowered, "execute_offboarding", {})).error?.code).toBe(-32001);
+      await testDb.appDb
+        .updateTable("auth_user")
+        .set({ role: "admin" })
+        .where("id", "=", delegate.userId)
+        .execute();
+
+      const revoked = await issueToken(delegate, ["mcp:offboard"]);
+      await previewOf(revoked, kept.personId);
+      await testDb.ownerDb
+        .updateTable("agent_token")
+        .set({ revoked_at: clock.now() })
+        .where("id", "=", (await readStoredCredential(revoked)).id)
+        .execute();
+      expect((await post(revoked, ping)).status).toBe(401);
+
+      const banned = await issueToken(delegate, ["mcp:offboard"]);
+      await previewOf(banned, kept.personId);
+      await testDb.appDb
+        .updateTable("auth_user")
+        .set({ banned: true })
+        .where("id", "=", delegate.userId)
+        .execute();
+      expect((await post(banned, ping)).status).toBe(401);
+    });
+
+    it("allows ten offboarding runs and sixty previews or people searches a minute", async () => {
+      const limited = await seedPerson("offboard-limited", "admin");
+      const token = await issueToken(limited, ["mcp:read", "mcp:offboard"]);
+      for (let run = 0; run < 10; run += 1) {
+        expect((await call(token, "execute_offboarding", {})).result?.structuredContent).toEqual({
+          code: "validation",
+        });
+      }
+      expect((await call(token, "execute_offboarding", {})).error?.code).toBe(-32002);
+      for (let read = 0; read < 30; read += 1) {
+        expect(
+          (await call(token, "preview_offboarding", { personId: 999_999 })).result,
+        ).toMatchObject({
+          structuredContent: { code: "not_found" },
+        });
+        expect((await call(token, "list_people", { limit: 1 })).result?.isError).toBe(false);
+      }
+      expect((await call(token, "preview_offboarding", { personId: 999_999 })).error?.code).toBe(
+        -32002,
+      );
+      expect((await call(token, "list_people", {})).error?.code).toBe(-32002);
+    });
+
+    it("finds people by email only for an administrator's agent", async () => {
+      const found = await seedPerson("people-find");
+      await testDb.appDb
+        .updateTable("person")
+        .set({ email: "people-find@example.com" })
+        .where("id", "=", String(found.personId))
+        .execute();
+      const byEmail = await call(offboardToken, "list_people", {
+        email: "people-find@example.com",
+      });
+      expect(peopleListResponseSchema.parse(byEmail.result?.structuredContent).items).toEqual([
+        expect.objectContaining({ id: found.personId, email: "people-find@example.com" }),
+      ]);
+
+      const userToken = await issueToken(requester, ["mcp:read"]);
+      expect(
+        (await call(userToken, "list_people", { email: "people-find@example.com" })).result
+          ?.structuredContent,
+      ).toEqual({ code: "forbidden", reason: "visibility" });
+      const byLogin = await call(userToken, "list_people", { q: "people-find" });
+      const items = peopleListResponseSchema.parse(byLogin.result?.structuredContent).items;
+      expect(items.map(({ id }) => id)).toEqual([found.personId]);
+      expect(items[0]?.email).toBeUndefined();
+    });
   });
 });
