@@ -247,7 +247,7 @@ export function ApplicationsView({ query, onQueryChange, tabs }: ApplicationsVie
 
       <Panel>
         <PanelHeader tools>
-          <div className="fld c fld-filter">
+          <div className="fld c fld-filter tb-q">
             <SearchIcon />
             <input
               type="search"

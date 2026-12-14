@@ -5,6 +5,8 @@ import {
   Checkbox,
   ConfirmDialog,
   EmptyState,
+  FiltersButton,
+  FiltersDrawer,
   MoreHorizontalIcon,
   PageHead,
   Panel,
@@ -49,6 +51,7 @@ export function BundlesAdminView({ query, onQueryChange, tabs }: BundlesAdminVie
 
   const [searchInput, setSearchInput] = useState(query ?? "");
   const [showRetired, setShowRetired] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<AdminBundle | undefined>();
   const [retiring, setRetiring] = useState<AdminBundle | null>(null);
@@ -82,6 +85,14 @@ export function BundlesAdminView({ query, onQueryChange, tabs }: BundlesAdminVie
 
   const items = listQuery.data?.items ?? [];
   const hasFilters = Boolean(query) || showRetired;
+  const canReset = hasFilters || searchInput.trim().length > 0;
+  const activeFilterCount = showRetired ? 1 : 0;
+
+  const resetFilters = () => {
+    setSearchInput("");
+    setShowRetired(false);
+    onQueryChange?.(undefined, { replace: true });
+  };
 
   const invalidateAll = () =>
     Promise.all([
@@ -182,7 +193,7 @@ export function BundlesAdminView({ query, onQueryChange, tabs }: BundlesAdminVie
 
       <Panel>
         <PanelHeader tools>
-          <div className="fld c fld-filter">
+          <div className="fld c fld-filter tb-q">
             <SearchIcon />
             <input
               type="search"
@@ -192,11 +203,30 @@ export function BundlesAdminView({ query, onQueryChange, tabs }: BundlesAdminVie
               onChange={(e) => setSearchInput(e.target.value)}
             />
           </div>
-          <Checkbox
-            id="bundles-admin-retired"
-            label={t("bundles.admin.showRetired")}
-            checked={showRetired}
-            onCheckedChange={setShowRetired}
+          <span className="tb-1" title={t("bundles.admin.showRetired")}>
+            <Checkbox
+              id="bundles-admin-retired"
+              label={t("bundles.admin.showRetiredShort")}
+              checked={showRetired}
+              onCheckedChange={setShowRetired}
+            />
+          </span>
+          {canReset ? (
+            <Button
+              variant="tertiary"
+              size="sm"
+              className="tb-x"
+              aria-label={t("common.resetFilters")}
+              onClick={resetFilters}
+            >
+              {t("common.reset")}
+            </Button>
+          ) : null}
+          <FiltersButton
+            label={t("common.filters")}
+            activeCount={activeFilterCount}
+            tiers={["mobile"]}
+            onClick={() => setDrawerOpen(true)}
           />
         </PanelHeader>
 
@@ -219,15 +249,7 @@ export function BundlesAdminView({ query, onQueryChange, tabs }: BundlesAdminVie
               }
               action={
                 hasFilters ? (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      setSearchInput("");
-                      setShowRetired(false);
-                      onQueryChange?.(undefined, { replace: true });
-                    }}
-                  >
+                  <Button variant="secondary" size="sm" onClick={resetFilters}>
                     {t("common.resetFilters")}
                   </Button>
                 ) : (
@@ -369,6 +391,24 @@ export function BundlesAdminView({ query, onQueryChange, tabs }: BundlesAdminVie
 
         {items.length > 0 ? <PanelFooter count={countLabel} /> : null}
       </Panel>
+
+      <FiltersDrawer
+        open={drawerOpen}
+        onOpenChange={setDrawerOpen}
+        title={t("common.filters")}
+        closeLabel={t("common.close")}
+        applyLabel={t("common.showCount", { count: items.length })}
+        resetLabel={t("common.resetFilters")}
+        onReset={resetFilters}
+        canReset={canReset}
+      >
+        <Checkbox
+          id="bundles-admin-drawer-retired"
+          label={t("bundles.admin.showRetired")}
+          checked={showRetired}
+          onCheckedChange={setShowRetired}
+        />
+      </FiltersDrawer>
 
       <BundleFormDialog
         open={formOpen}
