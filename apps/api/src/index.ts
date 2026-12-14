@@ -68,6 +68,7 @@ import {
   isForeignMcpOrigin,
   SECURITY_HEADERS,
 } from "./http/security";
+import { createStaticCompressor } from "./http/static-compression";
 import { createMcpEndpoint } from "./mcp";
 import { createMetricsReportHandlers } from "./metrics-report";
 import { createOffboardingHandlers } from "./offboarding";
@@ -204,9 +205,18 @@ function toApiApp(
         component: "api",
       },
       async ({ correlationId }) =>
-        runWithAuditCorrelation(resolveAuditCorrelationUuid(correlationId), () =>
-          elysia.handle(request),
-        ),
+        runWithAuditCorrelation(resolveAuditCorrelationUuid(correlationId), async () => {
+          const response = await elysia.handle(request);
+          if (request.method === "HEAD" && response.body !== null) {
+            await response.body.cancel();
+            return new Response(null, {
+              status: response.status,
+              statusText: response.statusText,
+              headers: response.headers,
+            });
+          }
+          return response;
+        }),
     );
   };
 
@@ -241,6 +251,7 @@ export function createApp(deps: ApiDeps): ApiApp {
   const hostname = deps.hostname ?? DEFAULT_HOSTNAME;
   const staticDir = deps.staticDir ?? DEFAULT_STATIC_DIR;
   const indexHtmlPath = join(staticDir, "index.html");
+  const staticCompressor = createStaticCompressor();
   const clock = deps.clock ?? systemClock;
   const checkReady = deps.checkReady ?? (() => checkDatabaseReady(deps.db));
   const secretValues = getConfigSecretValues(deps.config);
@@ -844,13 +855,14 @@ export function createApp(deps: ApiDeps): ApiApp {
         if (!isApiPath(request.url) && (request.method === "GET" || request.method === "HEAD")) {
           if (existsSync(indexHtmlPath)) {
             set.status = 200;
-            return new Response(request.method === "HEAD" ? null : Bun.file(indexHtmlPath), {
-              status: 200,
-              headers: {
+            return staticCompressor.createFallbackResponse(
+              request,
+              Bun.file(indexHtmlPath),
+              new Headers({
                 "content-type": "text/html; charset=utf-8",
                 ...SECURITY_HEADERS,
-              },
-            });
+              }),
+            );
           }
         }
         const res = mapErrorToResponse("NOT_FOUND", error, logger);
@@ -877,14 +889,21 @@ export function createApp(deps: ApiDeps): ApiApp {
 
   if (existsSync(staticDir)) {
     return toApiApp(
-      baseApp.use(
-        staticPlugin({
-          assets: staticDir,
-          prefix: "/",
-          indexHTML: true,
-          silent: true,
-        }),
-      ),
+      baseApp
+        .mapResponse({ as: "global" }, ({ request, responseValue, set }) => {
+          if (isApiPath(request.url) || !(responseValue instanceof Blob)) {
+            return undefined;
+          }
+          return staticCompressor.compressStaticBlob(request, responseValue, set);
+        })
+        .use(
+          staticPlugin({
+            assets: staticDir,
+            prefix: "/",
+            indexHTML: true,
+            silent: true,
+          }),
+        ),
       port,
       hostname,
       deps.observability,
