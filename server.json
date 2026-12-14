@@ -1,0 +1,32 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.nottoad/dopusk",
+  "title": "dopusk",
+  "description": "Request access, read grants and resolve drift in a self-hosted dopusk instance.",
+  "repository": {
+    "url": "https://github.com/nottoad/dopusk",
+    "source": "github"
+  },
+  "websiteUrl": "https://dopusk.dev",
+  "version": "2026.12.11",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://{panel_host}/mcp",
+      "variables": {
+        "panel_host": {
+          "description": "Host name of your dopusk panel, for example dopusk.example.com",
+          "isRequired": true
+        }
+      },
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "Bearer followed by a dopusk agent key (dpsk_ag_...)",
+          "isRequired": true,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

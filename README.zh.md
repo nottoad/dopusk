@@ -26,6 +26,7 @@
 
 [功能特性](#功能特性) · [连接器](#连接器) · [架构](#架构) · [快速开始](#快速开始) · [文档](#文档) · [参与贡献](#参与贡献)
 
+[![试用在线演示](https://img.shields.io/badge/Try_the_live_demo-dopusk.dev%2Fdemo-0969da?style=for-the-badge)](https://dopusk.dev/demo/)
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Nottoad/dopusk?quickstart=1)
 
 <img alt="dopusk Web 面板：等待审批的权限申请、权限目录与对账报告" src="docs/screens/readme/hero-light.png#gh-light-mode-only" width="100%">
@@ -50,6 +51,7 @@ dopusk 不在工具的登录认证路径中：即使 dopusk 暂时不可用，�
 - **审批与自动审批** — 支持单步或双步审批及职责分离，配备邮件或即时通讯通知；可选开启当负责人为他人申请自己负责的标准权限项时自动批准第一步。
 - **有效期与回收** — 提供续期提醒、持有人主动放弃权限与权限级别变更；到期后在有效 `enforce`（强制执行）模式下排队执行外部系统回收，在 `observe`（仅观察）或 `off` 模式下仅在本地关闭授权记录；入职配置与离职回收均以单一流程执行。
 - **权限漂移对账** — 以 dopusk 为事实来源；定时检查会发现多余权限、缺失权限以及 Keycloak 群组设置偏差，在 `observe` 模式下仅记录漂移，在 `enforce` 模式下自动修正。
+- **权限复核** — 负责人在复核活动中确认或撤销权限，范围可以是全部权限、单个系统或单个目录项；可在设置中开启针对全部权限的定期复核。
 - **目录与成员导入** — 从目标系统快照将现有群组、团队与角色导入为权限目录草稿，并将现有成员记录为有效授权记录而不中断线上权限，随后可平滑地从 `observe` 过渡到 `enforce`。
 - **哈希链审计日志** — 每次申请、审批决定、授予与回收都在同一数据库事务中写入审计记录；通过数据库角色与触发器强制实现只追加存储，并可使用 `dopusk audit verify` 校验哈希链完整性。
 - **服务身份与智能体密钥** — 为流水线和机器人创建有负责人的非人类身份，适用常规审批、有效期、停用与审计流程；还可在个人资料中为智能体签发一次性限定作用域的 MCP 密钥。
@@ -61,16 +63,32 @@ dopusk 不在工具的登录认证路径中：即使 dopusk 暂时不可用，�
 连接器具备幂等性并隔离运行在 `worker` 内，可通过连接器开发套件（connector kit）接入新的目标系统，而无需修改申请、审批或审计逻辑。登录支持可配置的身份提供方列表：Keycloak、Google Workspace 或其他 OIDC 服务，以及通过 OAuth 登录的 GitHub（[ADR-0013](docs/adr/0013-oidc-provider-list.md)、[ADR-0014](docs/adr/0014-oidc-email-trust-and-linking.md)、[安装指南](docs/zh/INSTALL.md)）。用户可在个人资料中关联更多登录方式；最后一种登录方式不能被取消关联。
 
 - **Keycloak** — 群组、Realm 与 Client 角色映射、成员关系、账号管理、群组设置漂移检测与 OIDC 登录。
-- **GitLab** — 限定范围的群组与项目成员管理，支持按授权设置权限级别与有效期、群组树导入及可选账号配置。
 - **GitHub** — 通过 GitHub App 管理限定范围的团队成员与可选的组织直属成员，支持团队权限级别与目录导入；面向团队以 GitHub 为中心的场景，另支持 OAuth 登录。
-- **Google Workspace** — 支持 Google OIDC 登录以及通过 Directory API 管理限定范围的 Google Groups 直接成员。
-- **PostgreSQL** — 管理已配置分组角色的 SQL 成员关系，支持无密码个人账号或 JIT 账号；JIT 账号在最后一个受管授权被回收后自动禁用登录并终止会话。配合 Keycloak SAML 联邦，dopusk 还可管理人员的 Yandex Cloud 账号，用于临时访问 Managed PostgreSQL。
+- **GitLab** — 限定范围的群组与项目成员管理，支持按授权设置权限级别与有效期、群组树导入及可选账号配置。
 - **Kubernetes** — 按配置的 `ClusterRole` 权限阶梯为 OIDC 用户管理限定命名空间内的 `RoleBinding` 授权，并受 RBAC 与 `ValidatingAdmissionPolicy` 边界保护。
 - **Tailscale** — 通过 OAuth 管理已有 tailnet 策略组中的受限成员，支持 ETag 并发校验与已关联用户导入。
 - **Headscale** — 通过 API 密钥管理自托管 Headscale 策略组中的受限成员，支持版本检查与已关联用户导入。
+- **PostgreSQL** — 管理已配置分组角色的 SQL 成员关系，支持无密码个人账号或 JIT 账号；JIT 账号在最后一个受管授权被回收后自动禁用登录并终止会话。配合 Keycloak SAML 联邦，dopusk 还可管理人员的 Yandex Cloud 账号，用于临时访问 Managed PostgreSQL。
 - **SSH 证书** — 由仅运行在 `worker` 中的 Ed25519 CA 为有效主机组授权签发短期 OpenSSH 用户证书。
 - **WireGuard / AmneziaWG** — 通过独立网关代理管理对等节点（peer）；支持通过邮件发送 `.conf` 配置文件与二维码，或由持有人在浏览器中一次性领取下载 `.conf` 或查看二维码。
+- **Google Workspace** — 支持 Google OIDC 登录以及通过 Directory API 管理限定范围的 Google Groups 直接成员。
+- **Sentry** — 通过内部集成管理组织角色与团队成员关系，支持邀请成员并在离职回收时移除；适用于自托管 Sentry 24.10 及以上版本或 sentry.io。
 - **连接器开发套件** — 可扩展的统一接口（`packages/connector-kit`），用于接入更多目标系统。
+
+## 与其他方案的对比
+
+dopusk 面向中小型工程团队：在自有工具中统一处理权限申请、限时授权、权限复核与离职回收，并以单个镜像加 PostgreSQL 的方式自托管。其他产品的信息均来自其官方页面（截至 2026 年 12 月），欢迎指正。
+
+| 类别 | 产品或方式 | 许可证 | 自托管 | 带审批的申请 | 限时访问并自动回收 | 权限复核 | 离职回收 |
+|---|---|---|---|---|---|---|---|
+| 权限生命周期 | **dopusk** | Apache-2.0 | 是：单个镜像加 PostgreSQL | 是 | 是 | 是 | 是 |
+| 开源 IGA | midPoint | 自 4.10 起为 EUPL-1.2 | 是 | 是 | 是，通过分配的有效期 | 是 | 是 |
+| 基础设施访问 | Teleport Community Edition | 代码为 AGPL-3.0；免费二进制仅限员工少于 100 人且年收入低于 1000 万美元的公司 | 是 | 仅可通过 CLI 申请角色，由集群管理员审核 | 未说明 | 否 | 无 SCIM 撤销 |
+| 基础设施访问 | Teleport Enterprise | 商业许可 | 是，或 Teleport Cloud | 是 | 是 | 是 | 是 |
+| SaaS 权限管理 | Opal | 未说明 | 是，需 Opal 提供的许可证；或使用 Opal 云 | 是 | 是 | 是 | 是 |
+| SaaS 权限管理 | C1（ConductorOne） | 平台未说明；连接器 SDK 为 Apache-2.0 | 连接器可自托管；平台本身是否支持自托管未说明（文档中为多租户 SaaS） | 是 | 是 | 是 | 是 |
+| 手工 | 工单或聊天 | — | — | 是，以消息形式 | 否：回收依赖有人记得 | 手工 | 按检查清单 |
+| 代码化 | Terraform 或 Git 加 Pull Request 审阅 | — | 是 | Pull Request 审阅 | 需要单独的定时变更 | 通过 Git 历史 | 每个系统各改一次 |
 
 ## 架构
 
@@ -111,11 +129,15 @@ dopusk 不在工具的登录认证路径中：即使 dopusk 暂时不可用，�
 
 ## 发布状态
 
-dopusk 定期发布 CalVer 版本（`YYYY.M.MICRO`）。可在 [GitHub Releases](https://github.com/nottoad/dopusk/releases) 查看已发布版本与更新说明。
+dopusk 已可供中小型工程团队用于生产环境，已有一套部署在生产环境中运行。dopusk 定期发布 CalVer 版本（`YYYY.M.MICRO`）。可在 [GitHub Releases](https://github.com/nottoad/dopusk/releases) 查看已发布版本与更新说明。
+
+- **升级。** 可以跳过版本：`migrate` 会按顺序执行所有待执行的数据库迁移。请阅读每个被跳过版本的更新说明，并在每次升级前备份数据库（[升级](docs/zh/INSTALL.md#升级)）。
+- **支持。** 修复（包括安全修复）只发布在最新版本中。
+- **维护。** 由一位维护者审阅并合并每一项变更。
 
 ## 快速开始
 
-点击 [在 Codespaces 中打开](https://codespaces.new/Nottoad/dopusk?quickstart=1) 即可使用示例数据运行最新版本。面板启动后，按[转发地址说明](docs/INSTALL.md#try-it-in-github-codespaces)执行下方的登录与申请体验步骤。
+可以先在浏览器中试用[在线演示](https://dopusk.dev/demo/)：使用虚构数据的面板，无需安装，也不会保存任何内容。点击 [在 Codespaces 中打开](https://codespaces.new/Nottoad/dopusk?quickstart=1) 即可使用示例数据运行最新版本。面板启动后，按[转发地址说明](docs/INSTALL.md#try-it-in-github-codespaces)执行下方的登录与申请体验步骤。
 
 本地体验环境通过 Docker Compose 启动 PostgreSQL、Keycloak 测试 realm、Mailpit、GitLab 模拟服务、`api` 与 `worker`。以下步骤将带您从克隆仓库到完成一次由 dopusk 申请、审批并授予权限的全流程。
 
@@ -185,14 +207,17 @@ bun run stand:seed   # 写入示例权限目录、系统负责人以及 @example
 ## 参与贡献
 
 欢迎提交 Issue 与 Pull Request；维护者会审阅并合并每一项变更。
+提问与分享想法请前往 [GitHub Discussions](https://github.com/nottoad/dopusk/discussions)。
 请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)：了解项目规范、本地检查命令、Conventional Commits 以及
 DCO 签署要求（`git commit -s`，无需签署 CLA）。如需搭建开发环境，请参照 [快速开始](#快速开始)。
 面向人类贡献者与 AI 智能体的规则见 [AGENTS.md](AGENTS.md)。
 
 项目参与受 [行为准则](CODE_OF_CONDUCT.md) 约束。如发现安全漏洞，请按照 [SECURITY.md](SECURITY.md) 的说明通过 GitHub 私有漏洞报告渠道提交，切勿在公开 Issue 中披露。
 
+[![Repobeats 分析：提交、拉取请求、议题和主要贡献者](https://repobeats.axiom.co/api/embed/d7613c73c35ed3085cf35b680bf7a6579d380e44.svg "Repobeats analytics image")](https://github.com/nottoad/dopusk/graphs/contributors)
+
 ## 许可证
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: 99360c392c80f8e073caed9e0e5be5357704651f535f26a69960806552ebf2d1)
+[//]: # (dopusk-en-source: d8609f403e2889451b7775d9bb96d7f9c1447371c0b6c5c7824e580c0604cee5)
