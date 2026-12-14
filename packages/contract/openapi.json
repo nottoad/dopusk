@@ -26006,13 +26006,9 @@
                 "type": "object",
                 "properties": {
                   "comment": {
-                    "type": "string",
-                    "minLength": 1
+                    "type": "string"
                   }
                 },
-                "required": [
-                  "comment"
-                ],
                 "additionalProperties": false
               }
             },
@@ -26022,13 +26018,9 @@
                 "type": "object",
                 "properties": {
                   "comment": {
-                    "type": "string",
-                    "minLength": 1
+                    "type": "string"
                   }
                 },
-                "required": [
-                  "comment"
-                ],
                 "additionalProperties": false
               }
             },
@@ -26038,13 +26030,9 @@
                 "type": "object",
                 "properties": {
                   "comment": {
-                    "type": "string",
-                    "minLength": 1
+                    "type": "string"
                   }
                 },
-                "required": [
-                  "comment"
-                ],
                 "additionalProperties": false
               }
             }

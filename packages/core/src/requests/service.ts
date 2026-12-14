@@ -1,6 +1,7 @@
 import { type AppConfig, systemClock } from "@dopusk/config";
 import type {
   AdminSettings,
+  ArchiveRequestBody,
   CancelCommentBody,
   CancelReason,
   CatalogTerm,
@@ -43,7 +44,6 @@ import { getEffectiveSettings, getSettings } from "../settings";
 import {
   type Caller,
   callerOf,
-  isArchivableRequest,
   lockRequestRow,
   mayArchiveRequest,
   PERSON_COLUMNS,
@@ -51,6 +51,7 @@ import {
   type RequestRow,
   requireRequestPrincipal,
   requireUser,
+  resolveRequestArchivability,
   toCaller,
 } from "./common";
 import {
@@ -760,7 +761,7 @@ export async function archiveRequest(
   db: DopuskDatabase,
   actor: Actor | null,
   id: number,
-  input: { comment: string },
+  input: ArchiveRequestBody,
   options: {
     clock: Clock;
     correlationId?: string;
@@ -780,14 +781,19 @@ export async function archiveRequest(
           reason: "archive_not_allowed",
         });
       }
-      const comment = input.comment.trim();
-      if (!comment) {
+      const archivability = await resolveRequestArchivability(
+        trx,
+        request,
+        options.identitySystemCode,
+      );
+      if (!archivability.archivable) {
+        throw new AppError("conflict", "Request cannot be archived", { reason: "not_archivable" });
+      }
+      const comment = input.comment?.trim() ?? "";
+      if (archivability.commentRequired && !comment) {
         throw new AppError("validation", "Comment is required", {
           issues: [{ path: "comment", message: "Comment is required" }],
         });
-      }
-      if (!(await isArchivableRequest(trx, request, options.identitySystemCode))) {
-        throw new AppError("conflict", "Request cannot be archived", { reason: "not_archivable" });
       }
       const updated = await trx
         .updateTable("request")
@@ -799,7 +805,7 @@ export async function archiveRequest(
         action: AUDIT_ACTION.REQUEST_ARCHIVED,
         objectType: AUDIT_OBJECT_TYPE.REQUEST,
         objectId: Number(request.id),
-        details: { comment },
+        details: comment ? { comment } : {},
       });
       return {
         result: await buildRequestDetail(trx, updated, caller, options.identitySystemCode),

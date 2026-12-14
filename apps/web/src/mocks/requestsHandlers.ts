@@ -1142,7 +1142,7 @@ export const requestsDevHandlers = [
     }
     const updated = { ...detail, archivedAt: new Date().toISOString(), canArchive: false };
     requestsStore.set(id, updated);
-    recordArchivedRequest(id, body.data.comment, updated.archivedAt);
+    recordArchivedRequest(id, body.data.comment ?? "", updated.archivedAt);
     return HttpResponse.json(updated);
   }),
 
