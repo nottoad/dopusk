@@ -43,6 +43,8 @@ export interface SystemFilterSystem {
   code: string;
   name: string;
   type?: string;
+  // How many entries of the screen the system holds, shown next to its name.
+  count?: number;
 }
 
 export interface SystemSelection {
@@ -63,6 +65,9 @@ export interface SystemFilterModel {
 const squash = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
 // The connector type to name next to a system, unless its own name already says it.
+const counted = (label: string, count: number | undefined) =>
+  count === undefined ? label : `${label} · ${count}`;
+
 function unnamedType({ name, type }: SystemFilterSystem): string | undefined {
   if (!type) return undefined;
   const typeName = CONNECTORS.get(type)?.name ?? type;
@@ -101,12 +106,12 @@ export function systemFilterModel({
     selections.set(system.code, { system: system.code });
     section.rows.push({
       value: system.code,
-      label: system.name,
+      label: counted(system.name, system.count),
       caption: type ?? (nested.length > 0 ? t("systems.allApplications") : undefined),
     });
     section.fields.push({
       value: system.code,
-      label: type ? `${system.name} (${type})` : system.name,
+      label: counted(type ? `${system.name} (${type})` : system.name, system.count),
     });
     for (const application of nested) {
       const choice = { system: system.code, applicationId: application.id };

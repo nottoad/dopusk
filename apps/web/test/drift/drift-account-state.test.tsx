@@ -701,8 +701,11 @@ describe("drift account state rows, actions, and dialogs", () => {
 
     expect(await screen.findByText("Grouped Account Person")).toBeTruthy();
 
-    const accountFilter = screen.getByRole("button", { name: "Account state" });
-    fireEvent.click(accountFilter);
+    fireEvent.click(screen.getByRole("combobox", { name: "Kind" }));
+    const accountOption = await screen.findByRole("option", { name: "Account state" });
+    fireEvent.pointerDown(accountOption);
+    fireEvent.mouseDown(accountOption);
+    fireEvent.click(accountOption);
 
     await waitFor(() => {
       expect(requestedKinds).toContain("account");
