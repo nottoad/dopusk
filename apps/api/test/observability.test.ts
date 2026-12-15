@@ -5,12 +5,12 @@ import { join, resolve } from "node:path";
 import { loadConfig } from "@dopusk/config";
 import type { Actor } from "@dopusk/core";
 import { createKysely, createServicePool, type DopuskDatabase } from "@dopusk/db";
-import { ManualClock } from "@dopusk/testing";
 import {
   initObservability,
   type ObservabilityRuntime,
   type SpanProcessorLike,
 } from "@dopusk/observability";
+import { ManualClock } from "@dopusk/testing";
 import { createTestApp } from "./app";
 import { createIdleBoss } from "./boss";
 import { blockOutboundNetwork } from "./offline";
