@@ -28,6 +28,7 @@ jobs:
           node-version-file: .tool-versions
 
       - name: Set up Bun
+        shell: bash
         env:
           BUN_VERSION: "1.4.5"
           BUN_SHA256: 94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb
