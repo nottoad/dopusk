@@ -185,7 +185,7 @@ bun run stand:seed   # примерный каталог, владельцы с�
 |---|---|
 | [Руководство пользователя](docs/ru/USER.md) | запрос, продление и согласование доступов; мои доступы; люди |
 | [Руководство администратора](docs/ru/ADMIN.md) | роли, настройки, каталог, импорт, drift, ротация секретов |
-| [Adoption](docs/ADOPTION.md) (англ.) | блоки `removed` Terraform, импорт и постепенный переход `observe` → `enforce` |
+| [Adoption](docs/ru/ADOPTION.md) | блоки `removed` Terraform, импорт и постепенный переход `observe` → `enforce` |
 | [Установка](docs/ru/INSTALL.md) | Kubernetes, values Helm chart, секреты, проверка коннекторов; [Docker Compose на одном хосте](deploy/compose/minimal/README.md); [весь стек на одном хосте](deploy/compose/full/README.md) (демо) |
 | [Runbooks](docs/runbooks/index.md) (англ.) | сбои, ошибки коннекторов, компрометация учётных данных, восстановление |
 | [Локальный стенд](deploy/compose/README.md) (англ.) | стенд в Docker Compose, тестовые учётные записи, сдвиг часов |
