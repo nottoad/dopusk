@@ -178,7 +178,7 @@ export const en = {
       {
         icon: "terminal",
         title: "MCP endpoint",
-        text: "`api` serves `https://<panel>/mcp` with scoped credentials for agents to read grants, submit requests, decide standard items and resolve drift under the same rules and audit. No separate process.",
+        text: "`api` serves `https://<panel>/mcp` with scoped credentials for agents to read grants, find people, submit requests, decide standard items, resolve drift and offboard people for an administrator after a preview, under the same rules and audit. No separate process.",
       },
       {
         art: "isolated",
