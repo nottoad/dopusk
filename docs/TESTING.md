@@ -11,7 +11,7 @@ Related docs: [ARCHITECTURE.md](./ARCHITECTURE.md), [API.md](./API.md), [STACK.m
 
 ## Tests — minimum
 
-Only the maintainer decides whether a new criterion gets the "— test" marker, with no numeric cap. A marked criterion requires an automated test. Verify other criteria during review, using the local stand when the check needs manual inspection or interaction.
+A new major feature ships with automated tests for its critical rules (criteria marked "— test"). Only the maintainer decides whether a new criterion gets the "— test" marker, with no numeric cap. A marked criterion requires an automated test. Verify other criteria during review, using the local stand when the check needs manual inspection or interaction.
 
 - **`bun test`** (PostgreSQL in testcontainers) — critical rules only:
   - Governance approvals — test: disabled settings preserve direct execution; enabling a control needs two active administrators; a second administrator can approve or reject, the requester cannot approve, cancellation does not apply the change, stale targets and changed import plans are refused, audit records include both actors and the mode diff, and API and panel consumers report a pending request instead of a completed change;

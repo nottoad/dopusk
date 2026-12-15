@@ -113,7 +113,7 @@ A pull request merges only after these four checks pass for its latest revision:
 | **Lint and validate Helm chart** | Helm lint and render tests, Kubernetes schema validation, Prometheus alert rule tests, and validation of the minimal and full Compose deployments |
 | **Build, scan, and verify image** | The image built from the pull request: a vulnerability scan that fails on high or critical findings with a fix, no test code or development packages inside, and `migrate`, `api` and `worker` running as non-root on a read-only filesystem |
 
-The E2E smoke scenarios, the arm64 image build and the site build run on every pull request as well.
+The E2E smoke scenarios, the arm64 image build and the site build run on every pull request as well. GitHub CodeQL (JavaScript/TypeScript and GitHub Actions) also runs on every pull request and every push to `main`.
 
 ## AI-assisted contributions
 
