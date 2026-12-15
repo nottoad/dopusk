@@ -116,7 +116,7 @@ The database lives in the volume `postgres_data`; `docker compose down -v` delet
 docker compose exec -T postgres pg_dump --no-unlogged-table-data -U dopusk -Fc dopusk > "dopusk-$(date +%F).dump"
 ```
 
-The planned VPN browser download will store sealed profile remainders awaiting pickup in `vpn_profile_pickup`. This `UNLOGGED` table will be empty after restoring a dump made with the command above or after PostgreSQL crash recovery. Its rows will also be absent on replicas. Losing pending pickups is expected. [Backup requirements](../../../docs/runbooks/index.md#requirements)
+VPN browser download stores sealed profile remainders awaiting pickup in `vpn_profile_pickup`, and service-credential rotation stores sealed tokens awaiting pickup in `credential_pickup`. Both are `UNLOGGED` tables, so they are empty after restoring a dump made with the command above or after PostgreSQL crash recovery. Their rows are also absent on replicas. Losing pending pickups is expected. [Backup requirements](../../../docs/runbooks/index.md#requirements)
 
 Restore as in [database-restore.md](../../../docs/runbooks/database-restore.md): `docker compose stop worker api` stands in for `worker.replicas: 0`, then `pg_restore`, then `docker compose up -d`.
 
