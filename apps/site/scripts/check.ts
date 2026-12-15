@@ -404,6 +404,37 @@ async function siteCheck(
   if (!isFile(robotsPath)) errors.push("dist/robots.txt is missing");
 
   const tracked = trackedFiles();
+  const fundingUrlsPath = join(dist, ".well-known", "funding-manifest-urls");
+  if (!isFile(fundingUrlsPath)) {
+    errors.push("dist/.well-known/funding-manifest-urls is missing: add it to apps/site/public");
+  } else {
+    const lines = readFileSync(fundingUrlsPath, "utf8")
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+    if (lines.length === 0) {
+      errors.push("dist/.well-known/funding-manifest-urls has no funding manifest URLs");
+    }
+    for (const line of lines) {
+      const url = URL.parse(line);
+      if (url?.protocol !== "https:" || url.hostname === "") {
+        errors.push(`dist/.well-known/funding-manifest-urls: ${line} is not a valid https:// URL`);
+        continue;
+      }
+      const rawPrefix = "/nottoad/dopusk/main/";
+      if (
+        url.origin === "https://raw.githubusercontent.com" &&
+        url.pathname.startsWith(rawPrefix)
+      ) {
+        const path = url.pathname.slice(rawPrefix.length);
+        if (!tracked.has(path)) {
+          errors.push(
+            `dist/.well-known/funding-manifest-urls: ${line} points to ${path}, which is not a tracked file`,
+          );
+        }
+      }
+    }
+  }
   const docsConfig = readDocsConfig(repoRoot);
   const docsPageList = collectDocsPages(docsConfig);
   const docsPages = new Set(docsPageList);
