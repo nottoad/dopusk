@@ -15,7 +15,7 @@
 
 [![CI](https://github.com/nottoad/dopusk/actions/workflows/ci.yml/badge.svg)](https://github.com/nottoad/dopusk/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/nottoad/dopusk/badge)](https://scorecard.dev/viewer/?uri=github.com/nottoad/dopusk)
-[![Release](https://img.shields.io/github/v/release/Nottoad/dopusk)](https://github.com/nottoad/dopusk/releases)
+[![Release](https://img.shields.io/github/v/release/nottoad/dopusk)](https://github.com/nottoad/dopusk/releases)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![DCO](https://img.shields.io/badge/DCO-required-brightgreen.svg)](https://developercertificate.org/)
 [![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-fe5196.svg?logo=conventionalcommits&logoColor=white)](https://www.conventionalcommits.org/)
@@ -28,7 +28,7 @@
 [功能特性](#功能特性) · [连接器](#连接器) · [架构](#架构) · [快速开始](#快速开始) · [文档](#文档) · [参与贡献](#参与贡献)
 
 [![试用在线演示](https://img.shields.io/badge/Try_the_live_demo-dopusk.dev%2Fdemo-0969da?style=for-the-badge)](https://dopusk.dev/demo/)
-[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Nottoad/dopusk?quickstart=1)
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/nottoad/dopusk?quickstart=1)
 
 <img alt="dopusk Web 面板：等待审批的权限申请、权限目录与对账报告" src="docs/screens/readme/hero-light.png#gh-light-mode-only" width="100%">
 <img alt="dopusk Web 面板：等待审批的权限申请、权限目录与对账报告" src="docs/screens/readme/hero-dark.png#gh-dark-mode-only" width="100%">
@@ -140,7 +140,7 @@ dopusk 已可供中小型工程团队用于生产环境，已有一套部署在�
 
 ## 快速开始
 
-可以先在浏览器中试用[在线演示](https://dopusk.dev/demo/)：使用虚构数据的面板，无需安装，也不会保存任何内容。点击 [在 Codespaces 中打开](https://codespaces.new/Nottoad/dopusk?quickstart=1) 即可使用示例数据运行最新版本。面板启动后，按[转发地址说明](docs/zh/INSTALL.md#在-github-codespaces-中体验)执行下方的登录与申请体验步骤。
+可以先在浏览器中试用[在线演示](https://dopusk.dev/demo/)：使用虚构数据的面板，无需安装，也不会保存任何内容。点击 [在 Codespaces 中打开](https://codespaces.new/nottoad/dopusk?quickstart=1) 即可使用示例数据运行最新版本。面板启动后，按[转发地址说明](docs/zh/INSTALL.md#在-github-codespaces-中体验)执行下方的登录与申请体验步骤。
 
 本地体验环境通过 Docker Compose 启动 PostgreSQL、Keycloak 测试 realm、Mailpit、GitLab 模拟服务、`api` 与 `worker`。以下步骤将带您从克隆仓库到完成一次由 dopusk 申请、审批并授予权限的全流程。
 
@@ -223,4 +223,4 @@ DCO 签署要求（`git commit -s`，无需签署 CLA）。如需搭建开发环
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: 33ae0c70a2ab50eafa9498d7ba656250535dad4ba2616c32f019dfd6dd9342d6)
+[//]: # (dopusk-en-source: 8528d76d9665be1219a2126abc17a9fab727061818b1d2862b387a065f53636e)

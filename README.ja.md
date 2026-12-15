@@ -15,7 +15,7 @@
 
 [![CI](https://github.com/nottoad/dopusk/actions/workflows/ci.yml/badge.svg)](https://github.com/nottoad/dopusk/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/nottoad/dopusk/badge)](https://scorecard.dev/viewer/?uri=github.com/nottoad/dopusk)
-[![Release](https://img.shields.io/github/v/release/Nottoad/dopusk)](https://github.com/nottoad/dopusk/releases)
+[![Release](https://img.shields.io/github/v/release/nottoad/dopusk)](https://github.com/nottoad/dopusk/releases)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![DCO](https://img.shields.io/badge/DCO-required-brightgreen.svg)](https://developercertificate.org/)
 [![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-fe5196.svg?logo=conventionalcommits&logoColor=white)](https://www.conventionalcommits.org/)
@@ -28,7 +28,7 @@
 [機能](#機能) · [コネクタ](#コネクタ) · [アーキテクチャ](#アーキテクチャ) · [クイックスタート](#クイックスタート) · [ドキュメント](#ドキュメント) · [コントリビュート](#コントリビュート)
 
 [![ライブデモを試す](https://img.shields.io/badge/Try_the_live_demo-dopusk.dev%2Fdemo-0969da?style=for-the-badge)](https://dopusk.dev/demo/)
-[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Nottoad/dopusk?quickstart=1)
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/nottoad/dopusk?quickstart=1)
 
 <img alt="dopuskのWebパネル：承認待ちのアクセス申請、アクセスカタログ、リコンサイルのレポート" src="docs/screens/readme/hero-light.png#gh-light-mode-only" width="100%">
 <img alt="dopuskのWebパネル：承認待ちのアクセス申請、アクセスカタログ、リコンサイルのレポート" src="docs/screens/readme/hero-dark.png#gh-dark-mode-only" width="100%">
@@ -140,7 +140,7 @@ dopuskは中小規模のエンジニアリングチームでの本番利用に�
 
 ## クイックスタート
 
-まずはブラウザで[ライブデモ](https://dopusk.dev/demo/)を試せます。架空のデータを使ったパネルで、インストールは不要、何も保存されません。[Open in Codespaces](https://codespaces.new/Nottoad/dopusk?quickstart=1)から、サンプルデータ入りの最新リリースを実行できます。パネルが開いたら、[転送アドレスの説明](docs/INSTALL.md#try-it-in-github-codespaces)に従って、下記のサインインと申請の手順を試してください。
+まずはブラウザで[ライブデモ](https://dopusk.dev/demo/)を試せます。架空のデータを使ったパネルで、インストールは不要、何も保存されません。[Open in Codespaces](https://codespaces.new/nottoad/dopusk?quickstart=1)から、サンプルデータ入りの最新リリースを実行できます。パネルが開いたら、[転送アドレスの説明](docs/INSTALL.md#try-it-in-github-codespaces)に従って、下記のサインインと申請の手順を試してください。
 
 ローカル環境は、PostgreSQL、Keycloakのテスト用realm、Mailpit、GitLabのスタブ、`api`、`worker`をDocker Composeで起動します。以下の手順で、クローンから、dopuskによる申請・承認・付与までを一通り体験できます。
 
@@ -222,4 +222,4 @@ Issueとプルリクエストを歓迎します。メンテナーがすべての
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: 33ae0c70a2ab50eafa9498d7ba656250535dad4ba2616c32f019dfd6dd9342d6)
+[//]: # (dopusk-en-source: 8528d76d9665be1219a2126abc17a9fab727061818b1d2862b387a065f53636e)
