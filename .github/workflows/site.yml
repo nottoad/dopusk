@@ -81,6 +81,7 @@ jobs:
         with:
           name: site
           path: apps/site/dist
+          include-hidden-files: true
           if-no-files-found: error
           overwrite: true
 
@@ -120,6 +121,9 @@ jobs:
         with:
           name: site
           path: apps/site/dist
+
+      - name: Verify funding manifest URLs
+        run: test -s apps/site/dist/.well-known/funding-manifest-urls
 
       - name: Deploy static assets
         working-directory: apps/site

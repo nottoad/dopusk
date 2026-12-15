@@ -879,6 +879,17 @@ GitLab 不允许移除或修改顶级群组的唯一所有者，包括仅修改�
 
 若怀疑私钥泄露，请立即按照[凭据泄露应急手册](../runbooks/credential-compromise.md#compromised-ssh-certificate-authority)撤销信任。
 
+### Sentry 内部集成令牌
+
+内部集成令牌本身不会过期。请按照 `systems[].secretExpiresAt` 中记录的周期轮换令牌。
+
+1. 在 Sentry 中打开组织的 **Settings → Developer Settings → Custom Integrations**，创建一个新的 **Custom Internal Integration**，并授予 [接入 Sentry](./INSTALL.md#接入-sentry) 中列出的权限。
+2. 将新令牌存入密钥管理系统中映射至 `DOPUSK_SENTRY_TOKEN`（或 `systems[].secrets.tokenEnv`）的键下。
+3. 重启 `worker` 使 Pod 加载更新后的 Secret。
+4. 在部署配置中更新 `systems[].secretExpiresAt` 并应用。
+5. 在 `dopusk` 的 **Systems**（`/admin/systems`）中对 Sentry 点击 **Test connection**，确认状态显示 **Connected**。
+6. 在 Sentry 中吊销旧令牌。
+
 ## 指标报告与编辑人员信息
 
 ### 指标报告
@@ -938,4 +949,4 @@ dopusk audit verify
 
 校验会读取审计日志及已保存链头的一致性快照。哈希链完整时退出码为 `0`；若链条断裂，会向 stderr 打印一条 `audit_event` ID 并以退出码 `1` 退出；若存在单个缺失事件，则会报告缺失的事件 ID。请将报告的 ID 与结构化审计日志及备份进行比对。能够同时篡改日志表与已保存链头的攻击者可以替换整条哈希链，因此务必另行留存外部日志与备份。
 
-[//]: # (dopusk-en-source: 04f20f5947c6d8ca52bd563f596942ca5400471746fd8ad28404f2745a047bc3)
+[//]: # (dopusk-en-source: 89f73952d6317e6f0bd6e57a295da4524b885d2a4c88a00fffed4d404fcab6e8)
