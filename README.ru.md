@@ -1,5 +1,3 @@
-[English](README.md) | Русский | [简体中文](README.zh.md) | [日本語](README.ja.md)
-
 <div align="center">
 
 <img alt="dopusk" src="docs/design/logo/wordmark.svg#gh-light-mode-only" width="190">
@@ -8,32 +6,32 @@
 **Доступы, которые запрашивают, согласуют, выдают и отзывают вовремя.**
 
 Self-hosted управление жизненным циклом доступов для инженерных команд:
-заявка → согласование → автоматическая выдача → истечение срока или продление → отзыв → оффбординг.
+заявка → согласование → автоматическая выдача → истечение срока или продление → отзыв → оффбординг, с журналом аудита только на добавление.
 
 <img alt="Жизненный цикл доступа dopusk в виде циферблата: заявка, согласование, выдача, срок, который заканчивается вовремя, сверка" src="docs/screens/readme/dial-ru-light.svg#gh-light-mode-only" width="560">
 <img alt="Жизненный цикл доступа dopusk в виде циферблата: заявка, согласование, выдача, срок, который заканчивается вовремя, сверка" src="docs/screens/readme/dial-ru-dark.svg#gh-dark-mode-only" width="560">
 
+[English](README.md) · Русский · [简体中文](README.zh.md) · [日本語](README.ja.md)
+
 [![CI](https://github.com/nottoad/dopusk/actions/workflows/ci.yml/badge.svg)](https://github.com/nottoad/dopusk/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/nottoad/dopusk/badge)](https://scorecard.dev/viewer/?uri=github.com/nottoad/dopusk)
+[![Релиз](https://img.shields.io/github/v/release/nottoad/dopusk)](https://github.com/nottoad/dopusk/releases)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Релиз](https://img.shields.io/github/v/release/Nottoad/dopusk)](https://github.com/nottoad/dopusk/releases)
 [![DCO](https://img.shields.io/badge/DCO-required-brightgreen.svg)](https://developercertificate.org/)
 [![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-fe5196.svg?logo=conventionalcommits&logoColor=white)](https://www.conventionalcommits.org/)
 <br>
-[![Bun](https://img.shields.io/badge/Bun-1.4-000000.svg?logo=bun&logoColor=white)](https://bun.sh/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-7-3178c6.svg?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-4169e1.svg?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
-[![React](https://img.shields.io/badge/React-19-61dafb.svg?logo=react&logoColor=black)](https://react.dev/)
+[![Bun](https://img.shields.io/badge/Bun-000000.svg?logo=bun&logoColor=white)](https://bun.sh/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-3178c6.svg?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169e1.svg?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
+[![React](https://img.shields.io/badge/React-61dafb.svg?logo=react&logoColor=black)](https://react.dev/)
 
 [Возможности](#возможности) · [Коннекторы](#коннекторы) · [Архитектура](#архитектура) · [Быстрый старт](#быстрый-старт) · [Документация](#документация) · [Участие](#участие)
 
 [![Попробовать живое демо](https://img.shields.io/badge/Try_the_live_demo-dopusk.dev%2Fdemo-0969da?style=for-the-badge)](https://dopusk.dev/demo/)
-[![Открыть в GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Nottoad/dopusk?quickstart=1)
+[![Открыть в GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/nottoad/dopusk?quickstart=1)
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screens/readme/hero-ru-dark.png">
-  <img alt="Веб-панель dopusk: заявка на доступ, ожидающая согласования, каталог доступов и отчёт сверки" src="docs/screens/readme/hero-ru-light.png" width="100%">
-</picture>
+<img alt="Веб-панель dopusk: заявка на доступ, ожидающая согласования, каталог доступов и отчёт сверки" src="docs/screens/readme/hero-ru-light.png#gh-light-mode-only" width="100%">
+<img alt="Веб-панель dopusk: заявка на доступ, ожидающая согласования, каталог доступов и отчёт сверки" src="docs/screens/readme/hero-ru-dark.png#gh-dark-mode-only" width="100%">
 
 <sub>Скриншоты на русском в <a href="docs/screens/ru/light/">светлой</a> и <a href="docs/screens/ru/dark/">тёмной</a> темах и на английском в <a href="docs/screens/en/light/">светлой</a> и <a href="docs/screens/en/dark/">тёмной</a> темах. Картинку панели пересобирает <code>bun run screens:readme</code>, циферблат — <code>bun run --cwd apps/site readme-dial</code>.</sub>
 
@@ -124,9 +122,9 @@ dopusk рассчитан на небольшие и средние инжене
 |---|---|
 | Runtime | Bun, TypeScript, Bun workspaces |
 | API | Elysia + Eden Treaty, zod |
-| Данные | PostgreSQL 18, Kysely, pg-boss |
+| Данные | PostgreSQL, Kysely, pg-boss |
 | Аутентификация | better-auth (OIDC и OAuth GitHub, плагин admin) |
-| Веб | React 19, Vite, TanStack Router / Query / Form / Table, Base UI, Tailwind CSS 4 |
+| Веб | React, Vite, TanStack Router / Query / Form / Table, Base UI, Tailwind CSS |
 | Наблюдаемость | LogTape, OpenTelemetry, метрики Prometheus |
 | Доставка | образ контейнера на GHCR, Helm chart, Docker Compose |
 
@@ -142,13 +140,13 @@ dopusk готов к работе в проде у небольших и сре�
 
 ## Быстрый старт
 
-Сначала можно попробовать [живое демо](https://dopusk.dev/demo/) прямо в браузере: панель на вымышленных данных, ничего не нужно устанавливать, и ничего не сохраняется. [Откройте в Codespaces](https://codespaces.new/Nottoad/dopusk?quickstart=1), чтобы запустить последний релиз с демонстрационными данными. Когда откроется панель, пройдите шаги входа и подачи заявки ниже по [перенаправленным адресам](docs/ru/INSTALL.md#попробовать-в-github-codespaces).
+Сначала можно попробовать [живое демо](https://dopusk.dev/demo/) прямо в браузере: панель на вымышленных данных, ничего не нужно устанавливать, и ничего не сохраняется. [Откройте в Codespaces](https://codespaces.new/nottoad/dopusk?quickstart=1), чтобы запустить последний релиз с демонстрационными данными. Когда откроется панель, пройдите шаги входа и подачи заявки ниже по [перенаправленным адресам](docs/ru/INSTALL.md#попробовать-в-github-codespaces).
 
 Локальный стенд поднимает PostgreSQL, тестовый realm Keycloak, Mailpit, стаб GitLab, `api` и `worker` в Docker Compose. Шаги ниже проведут от клона репозитория до доступа, который dopusk запросил, согласовал и выдал.
 
 **Перед началом**
 
-- Bun 1.4 и Docker с Compose v2 (`docker compose version`); демон Docker запущен.
+- Bun и Docker с Compose (`docker compose version`); демон Docker запущен.
 - Свободные порты на `127.0.0.1` (стенд не публикуется на другие машины): `3000` панель, `8080` Keycloak, `8025` Mailpit, `1025` SMTP, `5432` PostgreSQL, `8089` стаб GitLab, `9464` метрики. Если порт занят, задайте его переменную `DOPUSK_STAND_*_PORT` ([список](deploy/compose/README.md#urls)).
 - Браузер, в котором открываются приватные окна.
 
@@ -226,4 +224,4 @@ sign-off DCO (`git commit -s`, без CLA). Чтобы поднять рабоч
 
 [Apache License 2.0](LICENSE).
 
-[//]: # (dopusk-en-source: 33ae0c70a2ab50eafa9498d7ba656250535dad4ba2616c32f019dfd6dd9342d6)
+[//]: # (dopusk-en-source: 8528d76d9665be1219a2126abc17a9fab727061818b1d2862b387a065f53636e)

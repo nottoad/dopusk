@@ -15,7 +15,7 @@ English · [Русский](README.ru.md) · [简体中文](README.zh.md) · [�
 
 [![CI](https://github.com/nottoad/dopusk/actions/workflows/ci.yml/badge.svg)](https://github.com/nottoad/dopusk/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/nottoad/dopusk/badge)](https://scorecard.dev/viewer/?uri=github.com/nottoad/dopusk)
-[![Release](https://img.shields.io/github/v/release/Nottoad/dopusk)](https://github.com/nottoad/dopusk/releases)
+[![Release](https://img.shields.io/github/v/release/nottoad/dopusk)](https://github.com/nottoad/dopusk/releases)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![DCO](https://img.shields.io/badge/DCO-required-brightgreen.svg)](https://developercertificate.org/)
 [![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-fe5196.svg?logo=conventionalcommits&logoColor=white)](https://www.conventionalcommits.org/)
@@ -28,7 +28,7 @@ English · [Русский](README.ru.md) · [简体中文](README.zh.md) · [�
 [Features](#features) · [Connectors](#connectors) · [Architecture](#architecture) · [Quick start](#quick-start) · [Documentation](#documentation) · [Contributing](#contributing)
 
 [![Try the live demo](https://img.shields.io/badge/Try_the_live_demo-dopusk.dev%2Fdemo-0969da?style=for-the-badge)](https://dopusk.dev/demo/)
-[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Nottoad/dopusk?quickstart=1)
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/nottoad/dopusk?quickstart=1)
 
 <img alt="dopusk web panel: an access request awaiting approval, the access catalog and the reconciliation report" src="docs/screens/readme/hero-light.png#gh-light-mode-only" width="100%">
 <img alt="dopusk web panel: an access request awaiting approval, the access catalog and the reconciliation report" src="docs/screens/readme/hero-dark.png#gh-dark-mode-only" width="100%">
@@ -140,7 +140,7 @@ dopusk is ready for production use by small and mid-size engineering teams; one 
 
 ## Quick start
 
-Try the [live demo](https://dopusk.dev/demo/) in your browser first: the web panel on fictional data, with nothing to install and nothing saved. [Open in Codespaces](https://codespaces.new/Nottoad/dopusk?quickstart=1) to run the latest release with sample data. Once the panel opens, follow the sign-in and request steps below using the [forwarded addresses](docs/INSTALL.md#try-it-in-github-codespaces).
+Try the [live demo](https://dopusk.dev/demo/) in your browser first: the web panel on fictional data, with nothing to install and nothing saved. [Open in Codespaces](https://codespaces.new/nottoad/dopusk?quickstart=1) to run the latest release with sample data. Once the panel opens, follow the sign-in and request steps below using the [forwarded addresses](docs/INSTALL.md#try-it-in-github-codespaces).
 
 The local stand runs PostgreSQL, a Keycloak fixture realm, Mailpit, a GitLab stub, `api` and `worker` in Docker Compose. The steps below take you from a clone to an access that dopusk requested, approved and granted.
 
