@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 import { ja } from "../src/catalog/ja";
 import {
   type CatalogTier,
@@ -65,5 +65,53 @@ describe("@dopusk/i18n/client", () => {
 
     await store.load("en");
     expect(store.catalog("en")).toEqual({ "nav.home": "Home" });
+  });
+
+  describe("prototype pollution", () => {
+    const KEY = "nav.home";
+    const polluted: LocaleMessages = { [KEY]: "polluted" };
+    const importPolluted = async (): Promise<LocaleMessages> => polluted;
+
+    afterEach(() => {
+      Reflect.deleteProperty(Object.prototype, KEY);
+      Reflect.deleteProperty(Object, KEY);
+    });
+
+    it("never writes into Object.prototype through a locale name, and refuses it", async () => {
+      const store = createCatalogStore(importPolluted);
+      const names = ["__proto__", "constructor", "prototype"];
+
+      const results = await Promise.allSettled(
+        names.flatMap((name) => {
+          const locale = name as Locale;
+          return [
+            Promise.resolve().then(() => store.register(locale, "core", polluted)),
+            store.load(locale, "all"),
+          ];
+        }),
+      );
+
+      expect(Object.hasOwn(Object.prototype, KEY)).toBe(false);
+      expect(Object.hasOwn(Object, KEY)).toBe(false);
+      expect(({} as Record<string, unknown>)[KEY]).toBeUndefined();
+      expect(results.map((result) => result.status)).toEqual(results.map(() => "rejected"));
+      for (const name of names) {
+        expect(store.isLoaded(name as Locale, "core")).toBe(false);
+      }
+    });
+
+    it("drops prototype keys from the messages instead of copying them", () => {
+      const store = createCatalogStore(importPolluted);
+      const messages: LocaleMessages = JSON.parse(
+        `{"__proto__":{"${KEY}":"polluted"},"constructor":"x","prototype":"y","audit.title":"Audit"}`,
+      );
+
+      store.register("en", "core", messages);
+
+      expect(Object.getPrototypeOf(store.catalog("en"))).toBeNull();
+      expect(Object.keys(store.catalog("en"))).toEqual(["audit.title"]);
+      expect(({} as Record<string, unknown>)[KEY]).toBeUndefined();
+      expect(store.catalog("en")[KEY]).toBeUndefined();
+    });
   });
 });
