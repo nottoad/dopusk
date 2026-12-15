@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { loadConfig } from "@dopusk/config";
 import type { Actor } from "@dopusk/core";
 import { createKysely, createServicePool, type DopuskDatabase } from "@dopusk/db";
+import { ManualClock } from "@dopusk/testing";
 import {
   initObservability,
   type ObservabilityRuntime,
@@ -340,13 +341,15 @@ describe("API observability integration", () => {
     });
     const db = createKysely(pool);
 
+    const clock = new ManualClock("2026-01-01T00:00:00.000Z");
     const app = createTestApp({
       boss: createIdleBoss(),
+      clock,
       config,
       db,
       observability: activeRuntime,
       staticDir: join(tmpdir(), "dopusk-nonexistent-static"),
-      adminCountCacheTtlMs: 50,
+      adminCountCacheTtlMs: 5_000,
     });
 
     try {
@@ -360,13 +363,19 @@ describe("API observability integration", () => {
       expect(await res1.text()).toContain("dopusk_admin_count 2");
       expect(queryCount).toBe(queriesAfterStart);
 
-      // Out-of-band role change (e.g. another replica or CLI): after TTL, scrape recomputes from DB.
-      adminRows = [{ id: "u-1", banned: false, ban_expires: null, person_status: "active" }];
-      await Bun.sleep(70);
-
+      clock.advanceBy(4_999);
       const res2 = await fetch(`http://127.0.0.1:${activeRuntime.metricsPort}/metrics`);
       expect(res2.status).toBe(200);
-      expect(await res2.text()).toContain("dopusk_admin_count 1");
+      expect(await res2.text()).toContain("dopusk_admin_count 2");
+      expect(queryCount).toBe(queriesAfterStart);
+
+      // Out-of-band role change (e.g. another replica or CLI): after TTL, scrape recomputes from DB.
+      adminRows = [{ id: "u-1", banned: false, ban_expires: null, person_status: "active" }];
+      clock.advanceBy(1);
+
+      const res3 = await fetch(`http://127.0.0.1:${activeRuntime.metricsPort}/metrics`);
+      expect(res3.status).toBe(200);
+      expect(await res3.text()).toContain("dopusk_admin_count 1");
       expect(queryCount).toBe(queriesAfterStart + 1);
     } finally {
       await app.stop();
