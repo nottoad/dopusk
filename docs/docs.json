@@ -78,6 +78,7 @@
               "INSTALL",
               "ADMIN",
               "ADOPTION",
+              "KEYCLOAK-TEMPORARY-MEMBERSHIP",
               "SECURITY-HARDENING",
               "MCP",
               "TELEMETRY"

@@ -11,6 +11,8 @@ Open issues for new connectors:
 - Slack ([#99](https://github.com/nottoad/dopusk/issues/99))
 - Mattermost ([#100](https://github.com/nottoad/dopusk/issues/100))
 - Cloudflare Zero Trust Access ([#224](https://github.com/nottoad/dopusk/issues/224))
+- NetBird ([#597](https://github.com/nottoad/dopusk/issues/597))
+- Defguard ([#598](https://github.com/nottoad/dopusk/issues/598))
 
 Candidates without an issue yet: AWS IAM, Okta and Microsoft Entra ID. If you need one of them, open a feature request and describe your setup.
 
