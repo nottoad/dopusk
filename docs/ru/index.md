@@ -20,12 +20,12 @@ description: "Карта документов по аудиториям: пол�
 | Документ | Содержание |
 |---|---|
 | [ADMIN.md](./ADMIN.md) | Роли и управление доступом, мастер первой настройки, режимы регистрации, настройки администратора, ведение каталога, импорт, онбординг, оффбординг, сверка и drift, ротация секретов коннекторов, резервные копии |
-| [ADOPTION.md](../ADOPTION.md) (англ.) | Граница с infrastructure-as-code (блоки `removed` Terraform) и постепенный переход `import` → `observe` → `enforce` |
+| [ADOPTION.md](./ADOPTION.md) | Граница с infrastructure-as-code (блоки `removed` Terraform) и постепенный переход `import` → `observe` → `enforce` |
 | [INSTALL.md](./INSTALL.md) | Установка через Helm и Compose, настройка коннекторов, секреты, уведомления, статистика использования, проверка коннекторов и аварийный CLI |
 | [SECURITY-HARDENING.md](./SECURITY-HARDENING.md) | Гибридный TLS 1.3 для PostgreSQL, прокси, Keycloak и SMTP-релея; проверка каждой точки подключения; зависимости от поставщиков |
 | [MCP.md](../MCP.md) (англ.) | Транспорты MCP, делегированные учётные данные, инструменты и аудит действий агента |
 | [TELEMETRY.md](../TELEMETRY.md) (англ.) | Анонимная статистика использования, согласие администратора, поля отчёта, предпросмотр и отключение |
-| [Runbooks](../runbooks/index.md) (англ.) | Инциденты, восстановление базы и работы сервиса. [Компрометация учётных данных и центра сертификации SSH](./runbooks/credential-compromise.md) описана по-русски |
+| [Runbooks](../runbooks/index.md) (англ.) | Инциденты, восстановление базы и работы сервиса. [Компрометация учётных данных и центра сертификации SSH](./runbooks/credential-compromise.md) и [ошибочное отключение сотрудника](./runbooks/mistaken-offboarding.md) описаны по-русски |
 | `deploy/compose/README.md` (англ.) | Стенд в Docker Compose для локального тестирования, тестовые учётные записи, Mailpit и сдвиг часов; `deploy/compose/minimal/README.md` на один хост и `deploy/compose/full/README.md` |
 
 ---
@@ -45,7 +45,7 @@ description: "Карта документов по аудиториям: пол�
 | [WRITING.md](../WRITING.md) (англ.) | Принципы текстов интерфейса, шаблоны, системный каталог причин и таблица терминов RU → EN |
 | [design/logo/](../design/logo/index.md) (англ.) | Словесный знак, SVG-логотипы, иконки приложения и PNG-экспорты |
 | `docs/screens/` | Эталонные скриншоты веб-панели, используемые в документации |
-| [RELEASING.md](../RELEASING.md) (англ.) | Версии CalVer, workflow **Release**, заметки к выпуску, исправление прошлой серии, публикация сайта, настройка Mintlify (`docs.dopusk.dev`) и проверка выпущенных образа и чарта. [Заметки к выпуску, Cloudflare и Mintlify](./RELEASING.md) описаны по-русски |
+| [RELEASING.md](./RELEASING.md) | Версии CalVer, workflow **Release**, заметки к выпуску, исправление прошлой серии, публикация сайта, настройка Mintlify (`docs.dopusk.dev`) и проверка выпущенных образа и чарта. |
 
 Сайт документации `https://docs.dopusk.dev` описан в `docs/docs.json` (корневой каталог Mintlify — `/docs`, публикация с ветки `main` без копирования Markdown для версий; подключение Mintlify GitHub App и DNS-запись `docs` выполняются мейнтейнером, см. [ru/RELEASING.md](./RELEASING.md#сайт-документации-docs-dopusk-dev)). Рабочий процесс контрибьютора и правила для агентов — в корне репозитория: `CONTRIBUTING.md` и `AGENTS.md` (англ.).
 
