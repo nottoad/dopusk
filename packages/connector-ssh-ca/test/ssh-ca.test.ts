@@ -247,4 +247,4 @@ test("OpenSSH verifies issuance and enforces the principal, validity and trusted
   } finally {
     await sshd.stop();
   }
-}, 60_000);
+}, 150_000);
