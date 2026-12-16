@@ -205,7 +205,7 @@ describe("settings model: moving a draft onto newer settings", () => {
     justification: "always",
     terms: {
       standard: { perpetualDefault: false, defaultDays: 45, maxDays: 60, reminderDays: [10] },
-      privileged: { perpetualDefault: false, defaultDays: 25, maxDays: 100, reminderDays: [3] },
+      privileged: { perpetualDefault: true, defaultDays: 25, maxDays: 100, reminderDays: [3] },
     },
     requestForOthers: "admins",
     leadsManagementEnabled: true,
