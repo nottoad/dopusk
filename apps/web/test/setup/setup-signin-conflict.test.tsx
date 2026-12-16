@@ -115,7 +115,7 @@ describe("initial setup: sign-in settings revision conflict", () => {
   it("loads the other admin's registration mode and retries with only the edited language", async () => {
     const { router, sent, saveElsewhere } = openSignIn();
     fireEvent.click(await screen.findByRole("button", { name: RUSSIAN }));
-    saveElsewhere({ registration: { mode: "open", allowedDomains: ["example.com"] } });
+    saveElsewhere({ registration: { mode: "open", allowedDomains: ["example.org"] } });
 
     await saveIntoConflictAndReload();
     expect.soft(screen.getByRole("combobox", { name: REGISTRATION }).textContent).toBe(OPEN);
