@@ -654,6 +654,8 @@ systems:
         clusterId: c9q1234567890abcdef0
         # 每名新用户预留的连接数（默认 10）：
         # connLimit: 25
+        # 通过 Odyssey 授予访问权限的数据库（新用户默认为 urlEnv 中的数据库）：
+        # databases: [app, reporting]
         # 可选自定义 HTTPS API 端点（默认：iam/mdb/operation.api.cloud.yandex.net）：
         # iamEndpoint: https://iam.api.cloud.yandex.net
         # mdbEndpoint: https://mdb.api.cloud.yandex.net
@@ -667,6 +669,12 @@ systems:
 `worker` 会使用 `yandexSaKeyJsonEnv` 在本地签发 PS256 JWT，兑换并缓存 IAM 令牌，通过 Managed PostgreSQL v1 API 与 Operations API 创建采用 IAM 认证的集群用户（`AUTH_METHOD_IAM`）并管理其 `grants` 与 `login` 状态，同时使用 SQL 连接执行目录校验、按账号粒度的咨询锁（advisory lock）及会话终止。若通过连接池端口 `:6432`（Odyssey/PgBouncer）连接，请将 `dopusk_conn` 保持在 `SESSION` 连接池模式，以确保按账号调用的 `pg_advisory_lock` 保持会话级作用域。当 `urlEnv` 未包含密码时，`worker` 会使用同一份缓存的 Yandex IAM 令牌向 PostgreSQL 进行身份认证。请在部署环境的 NetworkPolicy 中同时放行 `worker` 到 PostgreSQL 集群与 Yandex Cloud API 端点的出站流量，并通过 **Test connection** 验证实际集群连通性。
 
 `connection.auth.connLimit` 指定集群为 dopusk 在 `personal` 或 `jit` 模式下创建的每名用户预留的连接数。它是至少为 1 的整数，默认 `10`，对整个系统生效。若未传入限制，提供方会为每名用户预留 50 个连接。dopusk 仅在创建用户时传入该值。已有用户的限制保持原值，重复创建、授权、撤销、离职回收和重新启用均不会修改它。在会话池模式下，提供方规定的最小值为 10，限制按集群中的每台主机计算。使用 1 至 9 前，请在采用目标池模式的集群中验证。每台主机所有用户的连接数上限之和不得超过 `max_connections` 减去 15 个服务连接。超出时，创建用户会返回 `yandex_mdb_connection_budget_exceeded`。释放已预留的连接或降低 `connLimit` 后重试。
+
+请将 `connection.auth.databases` 设为 dopusk 管理的用户应能连接的数据库。在包含多个数据库的集群中，即使用户的群组角色拥有 SQL `CONNECT` 和 `SELECT` 权限，对于未列入该用户 Managed PostgreSQL 权限的数据库，Odyssey 仍可能返回 `FATAL: odyssey: user blocked`。请填写非空且不重复的数据库名称列表。每个名称最多 63 个字符，可包含拉丁字母、数字、下划线和连字符。`postgres`、`template0` 和 `template1` 为保留名称。[Yandex Cloud 数据库命名规则](https://yandex.cloud/en/docs/managed-postgresql/operations/databases)
+
+省略 `databases` 时，新用户获得 `secrets.urlEnv` 中数据库的访问权限，已有用户保留当前的数据库权限。设置该列表后，新用户只获得列表中的数据库。如果用户需要访问 URL 中的数据库，请将其一并写入列表。
+
+下次授权或延期时，dopusk 会把配置列表中缺失的数据库添加到已有用户的权限中。手动授予的、通过另一个 dopusk 系统授予的或先前列入列表的数据库，用户仍保留访问权限。多个系统共用同一集群时，各系统授予的访问权限会叠加。用户在每个数据库中能执行哪些操作，仍由群组的 SQL 权限决定。
 
 ### 用户的 Yandex IAM 主体 ID
 
@@ -716,15 +724,18 @@ dopusk 通过从 Keycloak 登录系统（`auth.identitySystem`）到组织的 SA
      --subject system:group:federation:<federation-id>:users
    ```
 
-3. 除集群上的 `managed-postgresql.editor` 外，还要向 `worker` 的服务账号授予组织级角色：
+3. 除集群上的 `managed-postgresql.editor` 外，还要向 `worker` 的服务账号授予两个组织级的身份联合角色：
 
    ```sh
    yc organization-manager organization add-access-binding <organization-id> \
      --role organization-manager.federations.userAdmin \
      --subject serviceAccount:<service-account-id>
+   yc organization-manager organization add-access-binding <organization-id> \
+     --role organization-manager.federations.viewer \
+     --subject serviceAccount:<service-account-id>
    ```
 
-   Yandex Cloud 无法将此角色限定在单个联合。它对整个组织生效，并允许凭据持有者删除联合用户、删除联合用户和本地用户的 MFA 因素以及结束其会话。在 `organization-manager.federations.userAdmin` 权限下实际执行 `suspendUserAccounts` 与 `reactivateUserAccounts` 尚未在真实 Yandex Cloud 环境中验证；由于每次联合模式授权都会调用恢复激活，在生产环境启用联合前请先验证测试授权、IAM 登录与暂停功能。
+   `userAdmin` 涵盖添加和删除联合用户，`viewer` 涵盖读取组织及其联合和用户（[Yandex Identity Hub 角色](https://yandex.cloud/en/docs/organization/security/)）。请同时授予这两个角色：在一套实际运行的部署上，仅有 `userAdmin` 时查询联合用户（`listUserAccounts`）返回 HTTP 403，两个角色都授予后，添加和恢复联合用户均正常。Yandex Cloud 无法将这些角色限定在单个联合。它们对整个组织生效，且 `userAdmin` 还允许凭据持有者删除联合用户和本地用户的 MFA 因素以及结束其会话。暂停功能（`suspendUserAccounts`）尚未在真实 Yandex Cloud 环境中验证，因此在生产环境启用联合前，请先验证测试授权、IAM 登录与暂停功能。
 
 **Keycloak**
 
@@ -768,6 +779,16 @@ systems:
 ```sh
 yc init --federation-id=<federation-id>
 ```
+
+要连接数据库，用户需先安装 `psql` 客户端，然后执行：
+
+```sh
+yc managed-postgresql connect --id <cluster-id> --db <database>
+```
+
+CLI 将登录时获得的 IAM 令牌保存[不超过 12 小时](https://yandex.cloud/en/docs/cli/operations/authentication/federated-user)，并打开到集群的本地代理（[命令参考](https://yandex.cloud/en/docs/managed-postgresql/cli-ref/connect)），因此无需 SSL 证书和主机名，主机也无需开放公网访问（[使用 IAM 认证连接](https://yandex.cloud/en/docs/managed-postgresql/operations/connect/clients#iam)）。Yandex Cloud 未说明如何直接用 `psql` 连接并以 IAM 令牌作为密码。
+
+如果命令失败并提示 `could not list master hosts: rpc error: code = PermissionDenied desc = Permission denied`，请检查该用户是否有权查看集群的主机，例如在集群上拥有 `managed-postgresql.auditor` 角色。该消息表示列出集群主机的请求被拒绝，而该角色[包含查看主机的权限](https://yandex.cloud/en/docs/managed-postgresql/security/)。
 
 ## 接入 Kubernetes 集群
 
@@ -1457,4 +1478,4 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-lo
 - **备份：** 必须保持每日数据库备份并完成恢复演练；详见[运维手册要求](../runbooks/index.md#requirements)。
 - **从备份恢复：** 按照 [database-restore.md](../runbooks/database-restore.md) 执行恢复流程。
 
-[//]: # (dopusk-en-source: b187a539352ff9cb1f1d6d3f2fff46af6d6fac897a3ca1d778e3b1d769aeaff8)
+[//]: # (dopusk-en-source: 1b802189dd0e7442325bbd35b26ad1a8ecf3d7a49a82df7d37bad5a659882948)
