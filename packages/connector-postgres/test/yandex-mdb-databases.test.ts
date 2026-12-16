@@ -97,10 +97,16 @@ describe("Yandex Managed PostgreSQL database permissions", () => {
 
   function fixture(
     databases?: readonly string[],
-    options: { user?: YandexMdbUser; patchStatus?: number; accounts?: "jit" } = {},
+    options: {
+      user?: YandexMdbUser;
+      patchStatus?: number;
+      accounts?: "jit";
+      federationId?: string;
+    } = {},
   ) {
     const creates: unknown[] = [];
     const patches: unknown[] = [];
+    const reactivations: unknown[] = [];
     let user = options.user;
     const connect = (configuredDatabases?: readonly string[]) =>
       createPostgresConnector(
@@ -111,6 +117,7 @@ describe("Yandex Managed PostgreSQL database permissions", () => {
             auth: {
               provider: "yandex_mdb",
               clusterId,
+              ...(options.federationId && { federationId: options.federationId }),
               ...(configuredDatabases && { databases: configuredDatabases }),
             },
           },
@@ -124,6 +131,18 @@ describe("Yandex Managed PostgreSQL database permissions", () => {
               return Response.json({
                 iamToken: "t1.stub-yandex-iam-token",
                 expiresAt: new Date(clock.now().getTime() + 3600_000).toISOString(),
+              });
+            }
+            if (
+              path ===
+                `/organization-manager/v1/saml/federations/${options.federationId}:reactivateUserAccounts` &&
+              init?.method === "POST"
+            ) {
+              reactivations.push(JSON.parse(String(init.body)));
+              return Response.json({
+                id: "reactivate-user",
+                done: true,
+                response: { subjectIds: [account.externalId] },
               });
             }
             if (path === usersPath && init?.method === "POST") {
@@ -165,6 +184,7 @@ describe("Yandex Managed PostgreSQL database permissions", () => {
       connect,
       creates,
       patches,
+      reactivations,
       get user() {
         return user;
       },
@@ -254,6 +274,16 @@ describe("Yandex Managed PostgreSQL database permissions", () => {
     const { connector, patches } = fixture(["a", "b"], { user: existingUser(["b", "a", "x"]) });
     expect(await connector.grant(account, group)).toEqual({ result: "already" });
     expect(patches).toEqual([]);
+  });
+
+  test("grant updates only database permissions without reactivating a federated user", async () => {
+    const { connector, patches, reactivations } = fixture(["a", "b"], {
+      user: existingUser(["a"]),
+      federationId: "federation-test",
+    });
+    expect(await connector.grant(account, group)).toEqual({ result: "changed" });
+    expect(patches).toEqual([{ updateMask: "permissions", permissions: permissions(["a", "b"]) }]);
+    expect(reactivations).toEqual([]);
   });
 
   test("grants from two systems on one cluster accumulate database permissions", async () => {
