@@ -56,7 +56,7 @@ import {
   adminSettingsToFormValues,
   buildUpdateSettingsBody,
   DEFAULT_ADMIN_SETTINGS,
-  getModifiedFieldSet,
+  getPatchedSettingsFields,
   getTighteningWarnings,
   parseNonNegativeInt,
   parsePositiveInt,
@@ -109,7 +109,6 @@ export function SettingsView() {
 
   const serverData = settingsQuery.data;
   const serverSettings = serverData?.settings ?? DEFAULT_ADMIN_SETTINGS;
-  const serverRevision = serverData?.revision ?? 1;
 
   const form = useForm({
     defaultValues: adminSettingsToFormValues(serverSettings),
@@ -131,10 +130,11 @@ export function SettingsView() {
     }
   }, [form, serverData]);
 
-  const modifiedFields = useMemo(
-    () => (serverData ? getModifiedFieldSet(serverSettings, values) : new Set<SettingsFieldId>()),
-    [serverData, serverSettings, values],
+  const body = useMemo(
+    () => serverData && buildUpdateSettingsBody(serverData.settings, values, serverData.revision),
+    [serverData, values],
   );
+  const modifiedFields = useMemo(() => getPatchedSettingsFields(body?.settings ?? {}), [body]);
 
   const validationErrors: SettingsValidationErrors = useMemo(
     () => validateSettingsForm(values),
@@ -584,7 +584,7 @@ export function SettingsView() {
       }
       return;
     }
-    setConfirmOpen(true);
+    if (dirtyCount > 0) setConfirmOpen(true);
   };
 
   const handleReset = () => {
@@ -617,9 +617,8 @@ export function SettingsView() {
   };
 
   const handleConfirmSave = () => {
-    if (!serverData) return;
+    if (!body || dirtyCount === 0) return;
     setDialogError(undefined);
-    const body = buildUpdateSettingsBody(serverSettings, values, serverRevision);
     const savedCount = diffEntries.length;
 
     updateMutation.mutate(body, {

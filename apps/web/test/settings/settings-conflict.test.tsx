@@ -1,4 +1,9 @@
-import type { AdminSettings, UpdateAdminSettingsBody } from "@dopusk/contract";
+import type {
+  AdminSettings,
+  ClassTermPatch,
+  ClassTermSetting,
+  UpdateAdminSettingsBody,
+} from "@dopusk/contract";
 import {
   createAdminSettingsResponse,
   createErrorEnvelope,
@@ -19,6 +24,8 @@ const AGENTS = "Allow agents to act through MCP";
 const IDENTITIES = "Allow creating service identities";
 const OFFBOARDING = "Require a second admin to approve offboarding";
 const RECERTIFICATION = "Enable recertification";
+const PERPETUAL = "No expiry by default";
+const DURATION = "Default duration, days";
 
 beforeAll(() => {
   mockServer.listen({ onUnhandledFrame: "error" });
@@ -34,9 +41,17 @@ afterAll(() => {
   mockServer.close();
 });
 
-type FlatSettings = Partial<Omit<AdminSettings, "approvals" | "terms" | "registration">>;
+type FlatSettings = Partial<Omit<AdminSettings, "approvals" | "registration" | "terms">>;
 
-function openSettings(initial: FlatSettings) {
+function mergeTerm(term: ClassTermSetting, patch?: ClassTermPatch): ClassTermSetting {
+  return {
+    ...term,
+    ...patch,
+    maxDays: patch?.maxDays === null ? undefined : (patch?.maxDays ?? term.maxDays),
+  };
+}
+
+function openSettings(initial: Partial<AdminSettings>) {
   const server = {
     settings: { ...createAdminSettingsResponse().settings, ...initial },
     revision: 7,
@@ -55,7 +70,15 @@ function openSettings(initial: FlatSettings) {
           status: 409,
         });
       }
-      server.settings = { ...server.settings, ...(body.settings as FlatSettings) };
+      const { terms, ...flatPatch } = body.settings;
+      server.settings = {
+        ...server.settings,
+        ...(flatPatch as FlatSettings),
+        terms: {
+          standard: mergeTerm(server.settings.terms.standard, terms?.standard),
+          privileged: mergeTerm(server.settings.terms.privileged, terms?.privileged),
+        },
+      };
       server.revision += 1;
       return HttpResponse.json({
         settings: server.settings,
@@ -81,19 +104,19 @@ function openSettings(initial: FlatSettings) {
 
   return {
     sent,
-    saveElsewhere(change: FlatSettings) {
+    saveElsewhere(change: Partial<AdminSettings>) {
       server.settings = { ...server.settings, ...change };
       server.revision += 1;
     },
   };
 }
 
-function isChecked(name: string): boolean {
-  return screen.getByRole("checkbox", { name }).getAttribute("aria-checked") === "true";
+function isChecked(name: string, scope: ReturnType<typeof within> = screen): boolean {
+  return scope.getByRole("checkbox", { name }).getAttribute("aria-checked") === "true";
 }
 
-function toggle(name: string) {
-  const control = screen.getByRole("checkbox", { name });
+function toggle(name: string, scope: ReturnType<typeof within> = screen) {
+  const control = scope.getByRole("checkbox", { name });
   const native = control.parentElement?.querySelector<HTMLInputElement>("input[type=checkbox]");
   if (!native) throw new Error("Missing native checkbox");
   fireEvent.click(native);
@@ -223,6 +246,121 @@ describe("Settings: saving again after a revision conflict", () => {
     expect(sent[1]).toEqual({
       revision: 8,
       settings: { serviceIdentitiesEnabled: true, recertificationDueDays: 7 },
+    });
+  });
+});
+
+describe.each([
+  { accessClass: "standard", title: "Standard" },
+  { accessClass: "privileged", title: "Privileged" },
+] as const)("Settings: $accessClass duration", ({ accessClass, title }) => {
+  function termGroup() {
+    const group = screen.getByText(title, { selector: ".setting-option-label .b" }).closest(".li");
+    if (!(group instanceof HTMLElement)) throw new Error("Missing duration group");
+    return within(group);
+  }
+
+  function duration() {
+    return termGroup().getByRole<HTMLInputElement>("textbox", { name: DURATION });
+  }
+
+  function terms(perpetualDefault: boolean, defaultDays?: number): AdminSettings["terms"] {
+    const base = createAdminSettingsResponse().settings.terms;
+    return {
+      ...base,
+      [accessClass]: { ...base[accessClass], perpetualDefault, defaultDays },
+    };
+  }
+
+  async function enableFiniteTerm(defaultDays?: number) {
+    await screen.findByText(title, { selector: ".setting-option-label .b" });
+    await waitFor(() => {
+      expect(isChecked(PERPETUAL, termGroup())).toBe(true);
+      expect(duration().value).toBe(String(defaultDays ?? 30));
+    });
+    toggle(PERPETUAL, termGroup());
+  }
+
+  it("takes the fresh duration and saves only the locally changed expiry mode", async () => {
+    const { sent, saveElsewhere } = openSettings({ terms: terms(true, 90) });
+    await enableFiniteTerm(90);
+    saveElsewhere({ terms: terms(true, 45) });
+
+    await saveIntoConflictAndReload();
+
+    expect(isChecked(PERPETUAL, termGroup())).toBe(false);
+    expect(duration().value).toBe("45");
+    expect(await save()).toEqual([`${title} · Default duration`]);
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toEqual({
+      revision: 8,
+      settings: { terms: { [accessClass]: { perpetualDefault: false } } },
+    });
+  });
+
+  it("takes the fresh duration and offers no save when the expiry mode already matches", async () => {
+    const { sent, saveElsewhere } = openSettings({ terms: terms(true, 90) });
+    await enableFiniteTerm(90);
+    saveElsewhere({ terms: terms(false, 45) });
+
+    await saveIntoConflictAndReload();
+
+    expect(isChecked(PERPETUAL, termGroup())).toBe(false);
+    expect(duration().value).toBe("45");
+    expect(screen.queryByText(/Unsaved changes/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    const form = duration().form;
+    if (!form) throw new Error("Missing settings form");
+    fireEvent.submit(form);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(sent).toHaveLength(1);
+  });
+
+  it("keeps and saves the explicitly edited duration after a conflict", async () => {
+    const { sent, saveElsewhere } = openSettings({ terms: terms(true, 90) });
+    await enableFiniteTerm(90);
+    fireEvent.change(duration(), { target: { value: "60" } });
+    saveElsewhere({ terms: terms(true, 45) });
+
+    await saveIntoConflictAndReload();
+
+    expect(duration().value).toBe("60");
+    expect(await save()).toEqual([`${title} · Default duration`]);
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toEqual({
+      revision: 8,
+      settings: { terms: { [accessClass]: { perpetualDefault: false, defaultDays: 60 } } },
+    });
+  });
+
+  it("saves the form's suggested duration after Reload when the server has no duration", async () => {
+    const { sent, saveElsewhere } = openSettings({ terms: terms(true) });
+    await enableFiniteTerm();
+    saveElsewhere({ offboardingRequiresApproval: true });
+
+    await saveIntoConflictAndReload();
+
+    expect(isChecked(PERPETUAL, termGroup())).toBe(false);
+    expect(duration().value).toBe("30");
+    expect(isChecked(OFFBOARDING)).toBe(true);
+    expect(await save()).toEqual([`${title} · Default duration`]);
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toEqual({
+      revision: 8,
+      settings: { terms: { [accessClass]: { perpetualDefault: false, defaultDays: 30 } } },
+    });
+  });
+
+  it("saves an entered duration on the first attempt when the server has no duration", async () => {
+    const { sent } = openSettings({ terms: terms(true) });
+    await enableFiniteTerm();
+    fireEvent.change(duration(), { target: { value: "14" } });
+
+    expect(await save()).toEqual([`${title} · Default duration`]);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({
+      revision: 7,
+      settings: { terms: { [accessClass]: { perpetualDefault: false, defaultDays: 14 } } },
     });
   });
 });

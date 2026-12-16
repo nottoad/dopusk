@@ -361,7 +361,7 @@ export function getModifiedFieldSet(
     }
     if (!formTerm.perpetualDefault) {
       const nextDefault = parsePositiveInt(formTerm.defaultDays);
-      if (baseTerm.perpetualDefault || nextDefault !== (baseTerm.defaultDays ?? null)) {
+      if (nextDefault !== (baseTerm.defaultDays ?? null)) {
         modified.add(`${prefix}.defaultDays`);
       }
     }
@@ -632,30 +632,86 @@ export function buildUpdateSettingsBody(
   };
 }
 
-// After a revision conflict the form moves onto newer settings: a field the person edited keeps
-// the draft, every other field takes what the server holds now.
+export function getPatchedSettingsFields({
+  approvals,
+  registration,
+  terms,
+  telemetry,
+  ...flat
+}: UpdateAdminSettingsBody["settings"]): Set<SettingsFieldId> {
+  const fields = new Set<SettingsFieldId>(Object.keys(flat) as (keyof typeof flat)[]);
+  if (approvals?.standardMode !== undefined) fields.add("standardMode");
+  if (approvals?.privilegedRequired !== undefined) fields.add("privilegedRequired");
+  if (approvals?.autoApproveOwnerRequests !== undefined) fields.add("autoApproveOwnerRequests");
+  if (registration?.mode !== undefined) fields.add("registrationMode");
+  if (registration?.allowedDomains !== undefined) fields.add("allowedDomains");
+  if (telemetry?.enabled !== undefined) fields.add("telemetryEnabled");
+  for (const key of Object.keys(terms?.standard ?? {}) as (keyof ClassTermPatch)[]) {
+    fields.add(`standardTerm.${key}`);
+  }
+  for (const key of Object.keys(terms?.privileged ?? {}) as (keyof ClassTermPatch)[]) {
+    fields.add(`privilegedTerm.${key}`);
+  }
+  return fields;
+}
+
+type FieldEquality<T> = { [K in keyof T]?: (before: T[K], draft: T[K]) => boolean };
+
+// After a conflict, compare the draft with the previous form, one field at a time.
 export function rebaseFormValues(
   previous: AdminSettings,
   next: AdminSettings,
   values: SettingsFormValues,
 ): SettingsFormValues {
-  const edited: Set<string> = getModifiedFieldSet(previous, values);
-  // An unreadable maximum compares as "no maximum", yet it is still the person's draft.
-  for (const prefix of ["standardTerm", "privilegedTerm"] as const) {
-    const maxDays = values[prefix].maxDays.trim();
-    if (maxDays.length > 0 && parsePositiveInt(maxDays) === null) edited.add(`${prefix}.maxDays`);
-  }
-  const merge = <T extends object>(draft: T, incoming: T, path: string): T => {
+  const merge = <T extends object>(
+    baseline: T,
+    draft: T,
+    incoming: T,
+    equal: FieldEquality<T>,
+  ): T => {
     const merged = { ...incoming };
-    for (const key of Object.keys(merged) as (keyof T & string)[]) {
-      if (edited.has(`${path}${key}`)) merged[key] = draft[key];
+    for (const key of Object.keys(merged) as (keyof T)[]) {
+      const compare = equal[key];
+      const unchanged = compare ? compare(baseline[key], draft[key]) : baseline[key] === draft[key];
+      if (!unchanged) merged[key] = draft[key];
     }
     return merged;
   };
-  const incoming = adminSettingsToFormValues(next);
+
+  const samePositiveInt = (before: string, draft: string) =>
+    parsePositiveInt(before) === parsePositiveInt(draft);
+  // Keep the text of an unreadable maximum so it differs from an empty field.
+  const normalizeMaximum = (raw: string) => parsePositiveInt(raw) ?? raw.trim();
+  const termEquality: FieldEquality<ClassTermFormValues> = {
+    defaultDays: samePositiveInt,
+    maxDays: (before, draft) => normalizeMaximum(before) === normalizeMaximum(draft),
+    reminderDays: (before, draft) => {
+      const beforeDays = parseReminderDays(before);
+      const draftDays = parseReminderDays(draft);
+      return beforeDays !== null && draftDays !== null && arraysEqual(beforeDays, draftDays);
+    },
+  };
+  const {
+    standardTerm: beforeStandard,
+    privilegedTerm: beforePrivileged,
+    ...baseline
+  } = adminSettingsToFormValues(previous);
+  const { standardTerm: draftStandard, privilegedTerm: draftPrivileged, ...draft } = values;
+  const {
+    standardTerm: nextStandard,
+    privilegedTerm: nextPrivileged,
+    ...incoming
+  } = adminSettingsToFormValues(next);
+
   return {
-    ...merge(values, incoming, ""),
-    standardTerm: merge(values.standardTerm, incoming.standardTerm, "standardTerm."),
-    privilegedTerm: merge(values.privilegedTerm, incoming.privilegedTerm, "privilegedTerm."),
+    ...merge(baseline, draft, incoming, {
+      autoCancelDays: (before, draft) => parseNonNegativeInt(before) === parseNonNegativeInt(draft),
+      allowedDomains: sameDomains,
+      extensionWindowDays: samePositiveInt,
+      recertificationPeriodDays: samePositiveInt,
+      recertificationDueDays: samePositiveInt,
+    }),
+    standardTerm: merge(beforeStandard, draftStandard, nextStandard, termEquality),
+    privilegedTerm: merge(beforePrivileged, draftPrivileged, nextPrivileged, termEquality),
   };
 }

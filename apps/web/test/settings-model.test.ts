@@ -242,4 +242,51 @@ describe("settings model: moving a draft onto newer settings", () => {
         .maxDays,
     ).toBe("soon");
   });
+
+  it("compares normalized fields independently of the expiry modes", () => {
+    const previous = createAdminSettings({
+      terms: {
+        standard: { perpetualDefault: true, reminderDays: [7, 14] },
+        privileged: { perpetualDefault: false, defaultDays: 20, reminderDays: [7] },
+      },
+    });
+    const latest = createAdminSettings({
+      terms: {
+        standard: { perpetualDefault: true, defaultDays: 45, maxDays: 90, reminderDays: [3] },
+        privileged: { perpetualDefault: true, defaultDays: 25, maxDays: 90, reminderDays: [3] },
+      },
+      autoCancelDays: 21,
+    });
+    const values = adminSettingsToFormValues(previous);
+    const rebased = rebaseFormValues(previous, latest, {
+      ...values,
+      standardTerm: {
+        ...values.standardTerm,
+        perpetualDefault: false,
+        defaultDays: " 30 ",
+        maxDays: " ",
+        reminderDays: "14, 7, 14",
+      },
+      privilegedTerm: { ...values.privilegedTerm, defaultDays: "60", maxDays: "soon" },
+      autoCancelDays: "014",
+    });
+
+    expect(rebased.standardTerm).toEqual({
+      perpetualDefault: false,
+      defaultDays: "45",
+      maxDays: "90",
+      reminderDays: "3",
+    });
+    expect(rebased.privilegedTerm).toEqual({
+      perpetualDefault: true,
+      defaultDays: "60",
+      maxDays: "soon",
+      reminderDays: "3",
+    });
+    expect(rebased.autoCancelDays).toBe("21");
+    expect(buildUpdateSettingsBody(latest, rebased, 8)).toEqual({
+      revision: 8,
+      settings: { terms: { standard: { perpetualDefault: false } } },
+    });
+  });
 });
