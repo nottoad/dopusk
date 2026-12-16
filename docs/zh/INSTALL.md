@@ -707,7 +707,7 @@ dopusk 通过从 Keycloak 登录系统（`auth.identitySystem`）到组织的 SA
 
 请先创建联合，再配置 Keycloak 的 SAML 客户端。联合的 ACS URL 用作该客户端的 **Client ID**。
 
-1. 按 [Yandex Cloud 的 Keycloak 指南](https://yandex.cloud/en/docs/tutorials/security/integration-keycloak)在组织中为 Realm 创建 SAML 联合，关闭自动创建用户（使用 `yc` 时省略 `--auto-create-account-on-login`），并添加 Realm 的签名证书。如果已有联合中的用户使用其他 NameID，请另建联合。更换 NameID 会使用户无法访问原有账号。ACS URL 的格式为 `https://console.yandex.cloud/federations/<federation-id>`。
+1. 按 [Yandex Cloud 的 Keycloak 指南](https://yandex.cloud/en/docs/tutorials/security/integration-keycloak)在组织中为 Realm 创建 SAML 联合，关闭自动创建用户（使用 `yc` 时省略 `--auto-create-account-on-login`），并添加 Realm 的签名证书。如果已有联合中的用户使用其他 NameID，请另建联合。更换 NameID 会使用户无法访问原有账号。然后复制联合信息页面上 **ACS URL** 字段的值：它是 Keycloak SAML 客户端的 Client ID，Yandex Cloud 也将其作为 SAML `Issuer` 发送。目前它的格式为 `https://auth.yandex.cloud/federations/<federation-id>`。
 2. 将连接角色授予联合的系统群组一次，群组成员即可使用：
 
    ```sh
