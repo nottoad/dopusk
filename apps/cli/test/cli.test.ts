@@ -42,7 +42,7 @@ describe("dopusk CLI top-level dispatch", () => {
       for (const args of [[], ["--help"], ["-h"]] as const) {
         const proc = Bun.spawnSync([process.execPath, mainPath, ...args], {
           cwd: dir,
-          env: { ...process.env, DOPUSK_ENV: "test" },
+          env: { DOPUSK_ENV: "test" },
           stdout: "pipe",
           stderr: "pipe",
         });
