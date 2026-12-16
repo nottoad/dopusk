@@ -36,6 +36,7 @@ import {
   DEFAULT_ADMIN_SETTINGS,
   getModifiedFieldSet,
   getTighteningWarnings,
+  rebaseFormValues,
   type SettingsFormValues,
   validateSettingsForm,
 } from "../settings/settingsModel";
@@ -197,11 +198,12 @@ export function SetupSignInStep({ onNext, onConfirm, open = false }: SetupSignIn
     preserveEditsOnReloadRef.current = true;
     const result = await settingsQuery.refetch();
     if (result.isSuccess && result.data) {
-      if (
-        form.state.values.telemetryEnabled === null &&
-        result.data.settings.telemetry.enabled !== null
-      ) {
-        form.setFieldValue("telemetryEnabled", result.data.settings.telemetry.enabled);
+      const rebased = rebaseFormValues(serverSettings, result.data.settings, {
+        ...adminSettingsToFormValues(serverSettings),
+        ...form.state.values,
+      });
+      for (const key of Object.keys(form.state.values) as (keyof SignInStepValues)[]) {
+        form.setFieldValue(key, rebased[key]);
       }
       setConflict(null);
       return;
