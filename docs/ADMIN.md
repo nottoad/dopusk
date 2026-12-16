@@ -147,6 +147,7 @@ Open **Settings** (`/admin/settings`) to manage working rules stored in PostgreS
 | **Requests and auto-cancel** | Auto-cancel undecided requests | `14` days | Number of days without a decision before pending items cancel automatically (`0` disables) |
 | **Catalog** | Access managed by leads | `Off` | Lets administrators select **Leads manage** for catalog items. Keep it off to manage all access through dopusk. |
 | **Service identities** | Allow service identities (`serviceIdentitiesEnabled`) | `Off` | Lets active employees and guests with a sign-in create service identities via `POST /api/me/service-identities`; listing, retiring, and admin ownership changes remain available while off |
+| **Agent access** | Allow agents (`agentsEnabled`) | `Off` | Lets MCP agents act for people with the credentials they issue for themselves (see [Agent access](#agent-access)) |
 | **Recertification** | Periodic recertification | `Off` | Optional. Turns on scheduled all-access campaigns and lets administrators create campaigns (`recertificationEnabled`, `recertificationPeriodDays` default `90`, `recertificationDueDays` default `14`); turning it off stops only new periodic and manual campaigns while open campaigns stay open until completed or cancelled manually. |
 | **Sign-in** | Who can sign in for the first time | `Invite only` | `Invite only`, `Invited people and email domains` or `Everyone the sign-in service lets in` (see [Registration modes](#registration-modes)) |
 | **Sign-in** | Email domains | none | Up to 50 domains; used by the mode `Invited people and email domains` |
@@ -169,7 +170,7 @@ The **From configuration** section at the bottom of **Settings** displays instal
 
 ## Agent access
 
-Agents connect to `https://<panel>/mcp` with a credential that a person issues for themselves ([MCP.md](MCP.md)). The setting **Allow agents** (`agentsEnabled`) is `Off` on every installation until an administrator turns it on. The Settings screen does not show it yet: read and change it with `GET` and `PUT /api/admin/settings` (`{ "settings": { "agentsEnabled": true }, "revision": <current revision> }`), as in [Admin settings](#admin-settings).
+Agents connect to `https://<panel>/mcp` with a credential that a person issues for themselves ([MCP.md](MCP.md)). The setting **Allow agents** (`agentsEnabled`) is `Off` on every installation until an administrator turns it on in **Settings → Agent access** (`/admin/settings`), with the **Allow agents** row, or via `PUT /api/admin/settings` (`{ "settings": { "agentsEnabled": true }, "revision": <current revision> }`), as in [Admin settings](#admin-settings).
 
 While it is off, `/mcp` answers `404` to every request, issuing a credential is refused (`agents_disabled`) and credentials that already exist do not work. Listing and revoking credentials keep working. Turning it on again restores the credentials that are neither revoked nor expired, so revoke the ones you do not want back before switching it on.
 
