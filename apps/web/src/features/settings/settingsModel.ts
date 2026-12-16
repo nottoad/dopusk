@@ -631,3 +631,31 @@ export function buildUpdateSettingsBody(
     revision,
   };
 }
+
+// After a revision conflict the form moves onto newer settings: a field the person edited keeps
+// the draft, every other field takes what the server holds now.
+export function rebaseFormValues(
+  previous: AdminSettings,
+  next: AdminSettings,
+  values: SettingsFormValues,
+): SettingsFormValues {
+  const edited: Set<string> = getModifiedFieldSet(previous, values);
+  // An unreadable maximum compares as "no maximum", yet it is still the person's draft.
+  for (const prefix of ["standardTerm", "privilegedTerm"] as const) {
+    const maxDays = values[prefix].maxDays.trim();
+    if (maxDays.length > 0 && parsePositiveInt(maxDays) === null) edited.add(`${prefix}.maxDays`);
+  }
+  const merge = <T extends object>(draft: T, incoming: T, path: string): T => {
+    const merged = { ...incoming };
+    for (const key of Object.keys(merged) as (keyof T & string)[]) {
+      if (edited.has(`${path}${key}`)) merged[key] = draft[key];
+    }
+    return merged;
+  };
+  const incoming = adminSettingsToFormValues(next);
+  return {
+    ...merge(values, incoming, ""),
+    standardTerm: merge(values.standardTerm, incoming.standardTerm, "standardTerm."),
+    privilegedTerm: merge(values.privilegedTerm, incoming.privilegedTerm, "privilegedTerm."),
+  };
+}

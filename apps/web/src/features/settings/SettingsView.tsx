@@ -61,6 +61,7 @@ import {
   parseNonNegativeInt,
   parsePositiveInt,
   parseReminderDays,
+  rebaseFormValues,
   type SettingsDiffEntry,
   type SettingsFieldId,
   type SettingsFormValues,
@@ -602,11 +603,10 @@ export function SettingsView() {
     preserveEditsOnReloadRef.current = true;
     const result = await settingsQuery.refetch();
     if (result.isSuccess && result.data) {
-      if (
-        form.state.values.telemetryEnabled === null &&
-        result.data.settings.telemetry.enabled !== null
-      ) {
-        form.setFieldValue("telemetryEnabled", result.data.settings.telemetry.enabled);
+      const rebased = rebaseFormValues(prevSnapshot, result.data.settings, form.state.values);
+      // Not form.reset: an untouched form would be overwritten by defaultValues on the next render.
+      for (const key of Object.keys(rebased) as (keyof SettingsFormValues)[]) {
+        form.setFieldValue(key, rebased[key]);
       }
       setPreviousServerSettings(prevSnapshot);
       setConflictState(null);

@@ -6,6 +6,7 @@ import {
   getModifiedFieldSet,
   getTighteningWarnings,
   parseDomainDraft,
+  rebaseFormValues,
   validateSettingsForm,
 } from "../src/features/settings/settingsModel";
 
@@ -181,5 +182,64 @@ describe("settings model: sign-in, extension window and language", () => {
       new Set(["telemetryEnabled"]),
     );
     expect(getModifiedFieldSet(on, { ...unansweredValues, telemetryEnabled: true }).size).toBe(0);
+  });
+});
+
+describe("settings model: moving a draft onto newer settings", () => {
+  // Two settings that disagree in every field of the form.
+  const before = createAdminSettings({
+    telemetry: { enabled: false },
+    terms: {
+      standard: { perpetualDefault: true, reminderDays: [14] },
+      privileged: { perpetualDefault: false, defaultDays: 20, maxDays: 90, reminderDays: [7] },
+    },
+  });
+  const after = createAdminSettings({
+    accessVisibility: "admins",
+    requestVisibility: "participants",
+    approvals: {
+      standardMode: "owner_only",
+      privilegedRequired: 2,
+      autoApproveOwnerRequests: true,
+    },
+    justification: "always",
+    terms: {
+      standard: { perpetualDefault: false, defaultDays: 45, maxDays: 60, reminderDays: [10] },
+      privileged: { perpetualDefault: false, defaultDays: 25, maxDays: 100, reminderDays: [3] },
+    },
+    requestForOthers: "admins",
+    leadsManagementEnabled: true,
+    agentsEnabled: true,
+    serviceIdentitiesEnabled: true,
+    autoCancelDays: 21,
+    registration: { mode: "open", allowedDomains: ["example.org"] },
+    extensionWindowDays: 30,
+    defaultLanguage: "ru",
+    telemetry: { enabled: true },
+    recertificationEnabled: true,
+    recertificationPeriodDays: 30,
+    recertificationDueDays: 7,
+    offboardingRequiresApproval: true,
+    reconcileModeRequiresApproval: true,
+    memberImportApproval: "all",
+    peopleImportAuto: true,
+  });
+
+  it("takes the newer value of every field the person did not edit", () => {
+    expect(rebaseFormValues(before, after, adminSettingsToFormValues(before))).toEqual(
+      adminSettingsToFormValues(after),
+    );
+  });
+
+  it("keeps every field the person edited, an unreadable maximum included", () => {
+    const draft = adminSettingsToFormValues(after);
+    expect(rebaseFormValues(before, before, draft)).toEqual(draft);
+
+    const untouched = adminSettingsToFormValues(before);
+    const unreadable = { ...untouched.standardTerm, maxDays: "soon" };
+    expect(
+      rebaseFormValues(before, after, { ...untouched, standardTerm: unreadable }).standardTerm
+        .maxDays,
+    ).toBe("soon");
   });
 });
