@@ -185,7 +185,7 @@ export const settings = {
   "settings.section.agents": "Agent access",
   "settings.agents.label": "Allow agents",
   "settings.agents.desc":
-    "When on, people can issue agent keys for MCP agents that act on their behalf. When off, keys stop working and cannot be issued but can still be revoked; turning it on again restores unexpired keys that were not revoked. Default: off.",
+    "When on, people can issue agent keys for MCP agents that act on their behalf. When off, keys stop working and cannot be issued but can still be revoked; turning it on again restores only the keys that are still valid. Default: off.",
   "settings.agents.enable": "Allow agents to act through MCP",
   "settings.agents.on": "On",
   "settings.agents.off": "Off",
