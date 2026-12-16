@@ -141,6 +141,7 @@
           {
             "group": "Release Notes",
             "pages": [
+              "releases/2026.12.13",
               "releases/2026.12.12",
               "releases/2026.12.11",
               "releases/2026.12.10",

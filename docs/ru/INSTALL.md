@@ -655,6 +655,8 @@ systems:
         clusterId: c9q1234567890abcdef0
         # Подключений на каждого нового пользователя (по умолчанию 10):
         # connLimit: 25
+        # Базы, доступ к которым выдаётся через Odyssey (новые пользователи по умолчанию получают базу из urlEnv):
+        # databases: [app, reporting]
         # Необязательные HTTPS-адреса API (по умолчанию iam/mdb/operation.api.cloud.yandex.net):
         # iamEndpoint: https://iam.api.cloud.yandex.net
         # mdbEndpoint: https://mdb.api.cloud.yandex.net
@@ -668,6 +670,12 @@ systems:
 `worker` локально подписывает PS256 JWT ключом из `yandexSaKeyJsonEnv`, обменивает его на кэшируемый IAM-токен, создаёт пользователей кластера с `AUTH_METHOD_IAM`, управляет их `grants` и флагом `login` через Managed PostgreSQL v1 API и Operations API, а SQL-подключение использует для проверки каталога, advisory-блокировок и завершения сессий. При подключении через порт пулера `:6432` (Odyssey/PgBouncer) сохраняйте для `dopusk_conn` режим пула `SESSION`, чтобы сессионные блокировки `pg_advisory_lock` работали корректно. Если в `urlEnv` не указан пароль, `worker` подключается к PostgreSQL по тому же кэшируемому IAM-токену. Разрешите исходящий трафик `worker` до кластера PostgreSQL и эндпоинтов API Yandex Cloud в NetworkPolicy инсталляции и проверьте подключение к реальному кластеру через **«Проверить связь»**.
 
 `connection.auth.connLimit` задаёт число подключений, которые кластер резервирует для каждого пользователя, созданного dopusk в режиме `personal` или `jit`. Это целое число от 1, по умолчанию `10`, одно на всю систему. Без лимита провайдер резервирует 50 подключений на пользователя. Лимит передаётся только при создании пользователя. Повторное создание, выдача, отзыв, оффбординг и возврат сотрудника действующий лимит не меняют. Для сессионного режима пула, где лимит применяется к каждому хосту кластера, провайдер указывает минимум 10. Значения от 1 до 9 сначала проверьте на кластере с его режимом пула. Сумма лимитов всех пользователей не должна превышать `max_connections` за вычетом 15 служебных подключений на хост. При превышении создание пользователя завершается с `yandex_mdb_connection_budget_exceeded`. Освободите зарезервированные подключения или уменьшите `connLimit`, затем повторите попытку.
+
+Укажите в `connection.auth.databases` базы, к которым должны подключаться пользователи под управлением dopusk. В кластере с несколькими базами Odyssey может вернуть `FATAL: odyssey: user blocked` для базы, которой нет в разрешениях пользователя в Managed PostgreSQL, даже если у групповой роли пользователя есть SQL-права `CONNECT` и `SELECT`. Задайте непустой список уникальных имён баз. Каждое имя может содержать до 63 латинских букв, цифр, подчёркиваний и дефисов. Имена `postgres`, `template0` и `template1` зарезервированы. [Правила именования баз в Yandex Cloud](https://yandex.cloud/en/docs/managed-postgresql/operations/databases)
+
+Если `databases` не задан, новые пользователи получают доступ к базе из `secrets.urlEnv`, а у существующих сохраняются текущие разрешения на базы. Если список задан, новые пользователи получают ровно эти базы. Если пользователям нужен доступ к базе из URL, включите её в список.
+
+При следующей выдаче или продлении dopusk добавляет в разрешения существующего пользователя недостающие базы из настроенного списка. Пользователи сохраняют доступ к базам, выданным вручную, через другую систему dopusk или входившим в список раньше. Если несколько систем используют один кластер, выданные ими доступы суммируются. Что пользователь может делать в каждой базе, по-прежнему определяют SQL-права группы.
 
 ### IAM subject ID пользователя Yandex
 
@@ -717,15 +725,18 @@ dopusk управляет учёткой человека в Yandex Cloud чер
      --subject system:group:federation:<federation-id>:users
    ```
 
-3. В дополнение к `managed-postgresql.editor` на кластере выдайте сервисному аккаунту `worker` роль управления федерацией на уровне организации:
+3. В дополнение к `managed-postgresql.editor` на кластере выдайте сервисному аккаунту `worker` две роли для работы с федерациями на уровне организации:
 
    ```sh
    yc organization-manager organization add-access-binding <organization-id> \
      --role organization-manager.federations.userAdmin \
      --subject serviceAccount:<service-account-id>
+   yc organization-manager organization add-access-binding <organization-id> \
+     --role organization-manager.federations.viewer \
+     --subject serviceAccount:<service-account-id>
    ```
 
-   Yandex Cloud не позволяет ограничить эту роль одной федерацией. Она действует на всю организацию и также позволяет удалять федеративных пользователей, сбрасывать факторы MFA локальных и федеративных пользователей и завершать их сессии. Работа `suspendUserAccounts` и `reactivateUserAccounts` под ролью `organization-manager.federations.userAdmin` ещё не проверялась на живом Yandex Cloud; так как в режиме федерации возобновление вызывается при каждой выдаче, проверьте тестовую выдачу, вход по IAM и приостановку до включения федерации в продакшене.
+   `userAdmin` позволяет добавлять и удалять федеративных пользователей, а `viewer` — читать организацию, её федерации и пользователей ([роли Yandex Identity Hub](https://yandex.cloud/en/docs/organization/security/)). Выдайте обе: на живой инсталляции поиск федеративных пользователей (`listUserAccounts`) под одной `userAdmin` завершался с HTTP 403, а с обеими ролями добавление и возобновление федеративных пользователей работали. Yandex Cloud не позволяет ограничить эти роли одной федерацией. Они действуют на всю организацию, а `userAdmin` также позволяет владельцу ключа сбрасывать факторы MFA федеративных и локальных пользователей и завершать их сессии. Приостановка (`suspendUserAccounts`) на живом Yandex Cloud ещё не проверялась, поэтому до включения федерации в продакшене проверьте тестовую выдачу, вход по IAM и приостановку.
 
 **Keycloak**
 
@@ -769,6 +780,16 @@ systems:
 ```sh
 yc init --federation-id=<federation-id>
 ```
+
+Чтобы подключиться к базе, пользователь с установленным клиентом `psql` выполняет:
+
+```sh
+yc managed-postgresql connect --id <cluster-id> --db <database>
+```
+
+CLI хранит IAM-токен, полученный при входе, [не дольше 12 часов](https://yandex.cloud/en/docs/cli/operations/authentication/federated-user) и открывает локальный прокси к кластеру ([справочник команды](https://yandex.cloud/en/docs/managed-postgresql/cli-ref/connect)), поэтому не нужны ни SSL-сертификат, ни имя хоста, ни публичный доступ к хостам ([подключение с IAM-аутентификацией](https://yandex.cloud/en/docs/managed-postgresql/operations/connect/clients#iam)). Yandex Cloud не описывает прямое подключение через `psql` с IAM-токеном вместо пароля.
+
+Если команда завершается ошибкой `could not list master hosts: rpc error: code = PermissionDenied desc = Permission denied`, проверьте, что пользователь может просматривать хосты кластера, например что у него есть роль `managed-postgresql.auditor` на кластере. Это сообщение означает, что в получении списка хостов кластера отказано, а эта роль [включает просмотр хостов](https://yandex.cloud/en/docs/managed-postgresql/security/).
 
 ## Подключение кластера Kubernetes
 
@@ -1508,4 +1529,4 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-lo
 - **Резервные копии**: обязательны ежедневные копии базы и проверенное восстановление; см. [runbooks](../runbooks/index.md#requirements).
 - **Восстановление из копии**: следуйте [database-restore.md](../runbooks/database-restore.md).
 
-[//]: # (dopusk-en-source: b187a539352ff9cb1f1d6d3f2fff46af6d6fac897a3ca1d778e3b1d769aeaff8)
+[//]: # (dopusk-en-source: 1b802189dd0e7442325bbd35b26ad1a8ecf3d7a49a82df7d37bad5a659882948)
