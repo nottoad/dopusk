@@ -806,6 +806,16 @@ After their first access is granted, each person signs in to Yandex Cloud with o
 yc init --federation-id=<federation-id>
 ```
 
+To connect to a database, they need the `psql` client installed and run:
+
+```sh
+yc managed-postgresql connect --id <cluster-id> --db <database>
+```
+
+The CLI keeps the IAM token from the sign-in for [no more than 12 hours](https://yandex.cloud/en/docs/cli/operations/authentication/federated-user) and opens a local proxy to the cluster ([command reference](https://yandex.cloud/en/docs/managed-postgresql/cli-ref/connect)), so they need no SSL certificate, host name or public access to the hosts ([connecting with IAM authentication](https://yandex.cloud/en/docs/managed-postgresql/operations/connect/clients#iam)). Yandex Cloud does not describe connecting with `psql` directly and an IAM token as the password.
+
+If the command fails with `could not list master hosts: rpc error: code = PermissionDenied desc = Permission denied`, check that the person may view the hosts of the cluster, for example with `managed-postgresql.auditor` on the cluster. The command looks up the master host before it connects, and that role [includes viewing hosts](https://yandex.cloud/en/docs/managed-postgresql/security/).
+
 ## Connecting a Kubernetes cluster
 
 Configure this connector in the application's `config.yaml` on a deployment
