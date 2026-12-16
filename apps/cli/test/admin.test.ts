@@ -310,8 +310,8 @@ describe("dopusk admin CLI and migrate bootstrap", () => {
     expect(unknownCmd.stderr).toContain("Usage: dopusk");
 
     const emptyCmd = runCli(testDb.appUrl, []);
-    expect(emptyCmd.exitCode).toBe(2);
-    expect(emptyCmd.stderr).toContain("Usage: dopusk");
+    expect(emptyCmd.exitCode).toBe(0);
+    expect(emptyCmd.stdout).toContain("Usage: dopusk");
 
     const audits = await db
       .selectFrom("audit_event")
