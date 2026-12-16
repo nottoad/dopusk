@@ -750,15 +750,18 @@ Create the federation before the Keycloak SAML client: the client is registered 
      --subject system:group:federation:<federation-id>:users
    ```
 
-3. Give the service account of `worker` the federation role on the organization, besides `managed-postgresql.editor` on the cluster:
+3. Give the service account of `worker` two federation roles on the organization, besides `managed-postgresql.editor` on the cluster:
 
    ```sh
    yc organization-manager organization add-access-binding <organization-id> \
      --role organization-manager.federations.userAdmin \
      --subject serviceAccount:<service-account-id>
+   yc organization-manager organization add-access-binding <organization-id> \
+     --role organization-manager.federations.viewer \
+     --subject serviceAccount:<service-account-id>
    ```
 
-   Yandex Cloud does not offer this role on a single federation. It applies to the whole organization and also lets the holder of the key remove federated users, delete the MFA factors of federated and local users, and end their sessions. Live execution of `suspendUserAccounts` and `reactivateUserAccounts` under `organization-manager.federations.userAdmin` has not yet been verified against Yandex Cloud; because every federation-mode grant calls reactivation, verify a test grant, IAM sign-in, and suspension before enabling federation in production.
+   `userAdmin` covers adding and removing federated users, and `viewer` covers reading the organization, its federations and its users ([Yandex Identity Hub roles](https://yandex.cloud/en/docs/organization/security/)). Grant both: on a live installation, the lookup of federated users (`listUserAccounts`) failed with HTTP 403 under `userAdmin` alone, and with both roles adding and reactivating federated users worked. Yandex Cloud does not offer these roles on a single federation. They apply to the whole organization, and `userAdmin` also lets the holder of the key delete the MFA factors of federated and local users and end their sessions. Suspension (`suspendUserAccounts`) has not yet been verified against Yandex Cloud, so verify a test grant, IAM sign-in, and suspension before enabling federation in production.
 
 **Keycloak**
 
