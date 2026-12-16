@@ -18,12 +18,20 @@ export interface CliApp {
   run: (argv: readonly string[]) => Promise<number>;
 }
 
-const CLI_USAGE =
+export const CLI_USAGE =
   "Usage: dopusk <config print | migrate | api | admin | audit verify | worker | keycloak-setup | vpn-ca init>";
+
+export function isUsageRequest(argv: readonly string[]): boolean {
+  return argv.length === 0 || argv[0] === "--help" || argv[0] === "-h";
+}
 
 export function createCli(deps: CliDeps): CliApp {
   return {
     run: async (argv) => {
+      if (isUsageRequest(argv)) {
+        console.log(CLI_USAGE);
+        return 0;
+      }
       if (argv[0] === "config" && argv[1] === "print") {
         validateConfiguredConnections(deps.config);
         console.log(formatConfigForPrint(deps.config));
