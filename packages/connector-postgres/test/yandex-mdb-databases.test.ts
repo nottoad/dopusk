@@ -96,67 +96,73 @@ describe("Yandex Managed PostgreSQL database permissions", () => {
   });
 
   function fixture(
-    databases?: string[],
+    databases?: readonly string[],
     options: { user?: YandexMdbUser; patchStatus?: number; accounts?: "jit" } = {},
   ) {
     const creates: unknown[] = [];
     const patches: unknown[] = [];
     let user = options.user;
-    const connector = createPostgresConnector(
-      {
-        connection: {
-          accounts: options.accounts ?? "personal",
-          roles: [group.object],
-          auth: { provider: "yandex_mdb", clusterId, ...(databases && { databases }) },
+    const connect = (configuredDatabases?: readonly string[]) =>
+      createPostgresConnector(
+        {
+          connection: {
+            accounts: options.accounts ?? "personal",
+            roles: [group.object],
+            auth: {
+              provider: "yandex_mdb",
+              clusterId,
+              ...(configuredDatabases && { databases: configuredDatabases }),
+            },
+          },
+          secrets: { urlEnv, yandexSaKeyJsonEnv: saKeyJson },
         },
-        secrets: { urlEnv, yandexSaKeyJsonEnv: saKeyJson },
-      },
-      {
-        clock,
-        fetch: async (url, init) => {
-          const path = new URL(url).pathname;
-          if (path === "/iam/v1/tokens" && init?.method === "POST") {
-            return Response.json({
-              iamToken: "t1.stub-yandex-iam-token",
-              expiresAt: new Date(clock.now().getTime() + 3600_000).toISOString(),
-            });
-          }
-          if (path === usersPath && init?.method === "POST") {
-            creates.push(JSON.parse(String(init.body)));
-            return Response.json({ id: "create-user", done: true });
-          }
-          if (path === `${usersPath}/${account.externalId}`) {
-            if (!user) return Response.json({ message: "not found" }, { status: 404 });
-            if (init?.method === "GET") return Response.json(user);
-            if (init?.method === "PATCH") {
-              const patch = JSON.parse(String(init.body)) as YandexMdbUpdateUserPatch & {
-                updateMask: string;
-              };
-              patches.push(patch);
-              if (options.patchStatus) {
-                return Response.json(
-                  { message: "update rejected" },
-                  { status: options.patchStatus },
-                );
-              }
-              const fields = patch.updateMask.split(",");
-              user = {
-                ...user,
-                login: fields.includes("login") ? (patch.login ?? true) : user.login,
-                grants: fields.includes("grants") ? (patch.grants ?? []) : user.grants,
-                permissions: fields.includes("permissions")
-                  ? (patch.permissions ?? [])
-                  : user.permissions,
-              };
-              return Response.json({ id: "update-user", done: true });
+        {
+          clock,
+          fetch: async (url, init) => {
+            const path = new URL(url).pathname;
+            if (path === "/iam/v1/tokens" && init?.method === "POST") {
+              return Response.json({
+                iamToken: "t1.stub-yandex-iam-token",
+                expiresAt: new Date(clock.now().getTime() + 3600_000).toISOString(),
+              });
             }
-          }
-          throw new Error(`Unexpected request: ${init?.method} ${path}`);
+            if (path === usersPath && init?.method === "POST") {
+              creates.push(JSON.parse(String(init.body)));
+              return Response.json({ id: "create-user", done: true });
+            }
+            if (path === `${usersPath}/${account.externalId}`) {
+              if (!user) return Response.json({ message: "not found" }, { status: 404 });
+              if (init?.method === "GET") return Response.json(user);
+              if (init?.method === "PATCH") {
+                const patch = JSON.parse(String(init.body)) as YandexMdbUpdateUserPatch & {
+                  updateMask: string;
+                };
+                patches.push(patch);
+                if (options.patchStatus) {
+                  return Response.json(
+                    { message: "update rejected" },
+                    { status: options.patchStatus },
+                  );
+                }
+                const fields = patch.updateMask.split(",");
+                user = {
+                  ...user,
+                  login: fields.includes("login") ? (patch.login ?? true) : user.login,
+                  grants: fields.includes("grants") ? (patch.grants ?? []) : user.grants,
+                  permissions: fields.includes("permissions")
+                    ? (patch.permissions ?? [])
+                    : user.permissions,
+                };
+                return Response.json({ id: "update-user", done: true });
+              }
+            }
+            throw new Error(`Unexpected request: ${init?.method} ${path}`);
+          },
         },
-      },
-    );
+      );
     return {
-      connector,
+      connector: connect(databases),
+      connect,
       creates,
       patches,
       get user() {
@@ -190,36 +196,13 @@ describe("Yandex Managed PostgreSQL database permissions", () => {
   };
 
   for (const [name, run] of Object.entries(operations)) {
-    test(`${name} adds missing databases once across retries`, async () => {
-      const { connector, patches } = fixture(["a", "b"], { user: existingUser(["a"]) });
-      expect(await run(connector)).toMatchObject({ result: "changed" });
-      expect(await run(connector)).toMatchObject({ result: "already" });
-      expect(patches).toEqual([
-        { updateMask: "permissions", permissions: permissions(["a", "b"]) },
-      ]);
-    });
-
-    test(`${name} ignores the order of the database permissions`, async () => {
-      const { connector, patches } = fixture(["a", "b"], { user: existingUser(["b", "a"]) });
+    test(`${name} preserves database permissions when databases is omitted`, async () => {
+      const database = decodeURIComponent(new URL(urlEnv).pathname.slice(1));
+      const { connector, patches } = fixture(undefined, {
+        user: existingUser([database, "added_by_admin"]),
+      });
       expect(await run(connector)).toMatchObject({ result: "already" });
       expect(patches).toEqual([]);
-    });
-
-    test(`${name} removes database permissions outside the configuration`, async () => {
-      const { connector, patches } = fixture(["a"], { user: existingUser(["a", "x"]) });
-      expect(await run(connector)).toMatchObject({ result: "changed" });
-      expect(patches).toEqual([{ updateMask: "permissions", permissions: permissions(["a"]) }]);
-    });
-
-    test.each([
-      [503, "retryable", "system_unavailable"],
-      [400, "permanent", "system_denied"],
-    ])(`${name} reports HTTP %i from a permissions update`, async (patchStatus, kind, reason) => {
-      const user = existingUser(["a"]);
-      const stub = fixture(["a", "b"], { user, patchStatus });
-      await expect(run(stub.connector)).rejects.toMatchObject({ kind, reason });
-      expect(stub.patches).toHaveLength(1);
-      expect(stub.user).toEqual(user);
     });
 
     test(`${name} leaves privileged and password accounts untouched`, async () => {
@@ -239,6 +222,62 @@ describe("Yandex Managed PostgreSQL database permissions", () => {
       expect(password.patches).toEqual([]);
     });
   }
+
+  test("ensureAccount returns already for an existing user missing a configured database", async () => {
+    const { connector, patches } = fixture(["a", "b"], { user: existingUser(["a"]) });
+    expect(await connector.ensureAccount(person)).toMatchObject({ result: "already", account });
+    expect(patches).toEqual([]);
+  });
+
+  test.each([
+    ["omitted", undefined],
+    ["already permitted", ["a"]],
+  ] as const)("grant only patches grants when databases are %s", async (_name, databases) => {
+    const { connector, patches } = fixture(databases, {
+      user: { ...existingUser(["a", "added_by_admin"]), grants: [] },
+    });
+    expect(await connector.grant(account, group)).toEqual({ result: "changed" });
+    expect(patches).toEqual([{ updateMask: "grants", grants: [group.object] }]);
+  });
+
+  test("grant adds missing databases and preserves other permissions across retries", async () => {
+    const stub = fixture(["a", "b"], { user: existingUser(["a", "x"]) });
+    expect(await stub.connector.grant(account, group)).toEqual({ result: "changed" });
+    expect(await stub.connector.grant(account, group)).toEqual({ result: "already" });
+    expect(stub.patches).toEqual([{ updateMask: "permissions", permissions: expect.any(Array) }]);
+    expect(new Set(stub.user?.permissions.map(({ databaseName }) => databaseName))).toEqual(
+      new Set(["a", "b", "x"]),
+    );
+  });
+
+  test("grant returns already when the user has all configured databases in any order", async () => {
+    const { connector, patches } = fixture(["a", "b"], { user: existingUser(["b", "a", "x"]) });
+    expect(await connector.grant(account, group)).toEqual({ result: "already" });
+    expect(patches).toEqual([]);
+  });
+
+  test("grants from two systems on one cluster accumulate database permissions", async () => {
+    const stub = fixture(["app"], { user: existingUser([]) });
+    const biConnector = stub.connect(["bi"]);
+    expect(await stub.connector.grant(account, group)).toEqual({ result: "changed" });
+    expect(await biConnector.grant(account, group)).toEqual({ result: "changed" });
+    expect(new Set(stub.user?.permissions.map(({ databaseName }) => databaseName))).toEqual(
+      new Set(["app", "bi"]),
+    );
+    expect(await stub.connector.grant(account, group)).toEqual({ result: "already" });
+    expect(stub.patches).toHaveLength(2);
+  });
+
+  test.each([
+    [503, "retryable", "system_unavailable"],
+    [400, "permanent", "system_denied"],
+  ])("grant reports HTTP %i from a permissions update", async (patchStatus, kind, reason) => {
+    const user = existingUser(["a"]);
+    const stub = fixture(["a", "b"], { user, patchStatus });
+    await expect(stub.connector.grant(account, group)).rejects.toMatchObject({ kind, reason });
+    expect(stub.patches).toHaveLength(1);
+    expect(stub.user).toEqual(user);
+  });
 
   test("grants JIT access and updates database permissions in a single request", async () => {
     const { connector, patches } = fixture(["a", "b"], {

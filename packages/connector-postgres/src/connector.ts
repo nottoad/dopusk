@@ -911,15 +911,12 @@ class PostgresConnector implements Connector {
     return sqlRole?.managed === true || mdbUser.authMethod === "AUTH_METHOD_IAM";
   }
 
-  private changedMdbPermissions(user: YandexMdbUser): YandexMdbUser["permissions"] | undefined {
-    const current = new Set(user.permissions.map(({ databaseName }) => databaseName));
-    if (
-      current.size === this.mdbPermissions.length &&
-      this.mdbPermissions.every(({ databaseName }) => current.has(databaseName))
-    ) {
+  private mergedMdbPermissions(user: YandexMdbUser): YandexMdbUser["permissions"] | undefined {
+    if (this.config.auth?.provider !== "yandex_mdb" || !this.config.auth.databases)
       return undefined;
-    }
-    return this.mdbPermissions;
+    const current = new Set(user.permissions.map(({ databaseName }) => databaseName));
+    const missing = this.mdbPermissions.filter(({ databaseName }) => !current.has(databaseName));
+    return missing.length > 0 ? [...user.permissions, ...missing] : undefined;
   }
 
   private iamSubjectName(person: ConnectorPerson): string {
@@ -1008,10 +1005,7 @@ class PostgresConnector implements Connector {
 
           if (mdbUser) {
             requireIamUser(mdbUser);
-            const permissions = this.changedMdbPermissions(mdbUser);
-            if (!permissions) return { result: "already", account };
-            await yandexMdb.updateUser(name, { permissions });
-            return { result: "changed", account };
+            return { result: "already", account };
           }
 
           if (sqlRole) {
@@ -1197,7 +1191,7 @@ class PostgresConnector implements Connector {
         }
         const needsGrant = !mdbUser.grants.includes(group);
         const needsLogin = jit && !mdbUser.login;
-        const permissions = this.changedMdbPermissions(mdbUser);
+        const permissions = this.mergedMdbPermissions(mdbUser);
         if (!needsGrant && !needsLogin && !permissions) {
           return { result: "already" };
         }
