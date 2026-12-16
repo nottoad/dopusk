@@ -741,7 +741,7 @@ dopusk manages the person's account in Yandex Cloud through a SAML federation fr
 
 Create the federation before the Keycloak SAML client: the client is registered under the federation's ACS URL, so the federation has to exist first.
 
-1. In the organization, create a SAML federation for the realm as in the [Yandex Cloud guide for Keycloak](https://yandex.cloud/en/docs/tutorials/security/integration-keycloak), but with automatic user creation turned off (with `yc`, leave out `--auto-create-account-on-login`), and add the signing certificate of the realm to it. Do not reuse a federation where people already sign in with another NameID: changing the NameID cuts them off from their existing accounts. Its ACS URL, of the form `https://console.yandex.cloud/federations/<federation-id>`, is the Client ID of the Keycloak SAML client.
+1. In the organization, create a SAML federation for the realm as in the [Yandex Cloud guide for Keycloak](https://yandex.cloud/en/docs/tutorials/security/integration-keycloak), but with automatic user creation turned off (with `yc`, leave out `--auto-create-account-on-login`), and add the signing certificate of the realm to it. Do not reuse a federation where people already sign in with another NameID: changing the NameID cuts them off from their existing accounts. Then copy the value of the **ACS URL** field from the federation info page: it is the Client ID of the Keycloak SAML client, and Yandex Cloud sends it as the SAML `Issuer` of its requests. It currently has the form `https://auth.yandex.cloud/federations/<federation-id>`.
 2. Bind the connection role once to the system group of the federation, instead of to each person:
 
    ```sh
