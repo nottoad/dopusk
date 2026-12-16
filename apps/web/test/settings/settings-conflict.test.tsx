@@ -111,11 +111,11 @@ function openSettings(initial: Partial<AdminSettings>) {
   };
 }
 
-function isChecked(name: string, scope: ReturnType<typeof within> = screen): boolean {
+function isChecked(name: string, scope: Pick<typeof screen, "getByRole"> = screen): boolean {
   return scope.getByRole("checkbox", { name }).getAttribute("aria-checked") === "true";
 }
 
-function toggle(name: string, scope: ReturnType<typeof within> = screen) {
+function toggle(name: string, scope: Pick<typeof screen, "getByRole"> = screen) {
   const control = scope.getByRole("checkbox", { name });
   const native = control.parentElement?.querySelector<HTMLInputElement>("input[type=checkbox]");
   if (!native) throw new Error("Missing native checkbox");
