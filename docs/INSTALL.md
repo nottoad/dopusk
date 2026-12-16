@@ -680,7 +680,7 @@ systems:
         clusterId: c9q1234567890abcdef0
         # Connections reserved for each new user (default: 10):
         # connLimit: 25
-        # Databases available through Odyssey (default: the database in urlEnv):
+        # Databases to grant through Odyssey (new users default to the database in urlEnv):
         # databases: [app, reporting]
         # Optional custom HTTPS API origins (defaults: iam/mdb/operation.api.cloud.yandex.net):
         # iamEndpoint: https://iam.api.cloud.yandex.net
@@ -698,7 +698,9 @@ The worker signs PS256 JWTs locally from `yandexSaKeyJsonEnv`, exchanges them fo
 
 Set `connection.auth.databases` to the databases dopusk-managed users should be able to connect to. In a cluster with multiple databases, Odyssey can return `FATAL: odyssey: user blocked` for a database missing from the user's Managed PostgreSQL permissions, even when the user's group role has SQL `CONNECT` and `SELECT` privileges. Enter a nonempty list of unique database names. Each name may contain up to 63 Latin letters, digits, underscores, and hyphens. The names `postgres`, `template0`, and `template1` are reserved. [Yandex Cloud database naming rules](https://yandex.cloud/en/docs/managed-postgresql/operations/databases)
 
-If you omit `databases`, dopusk uses the database in `secrets.urlEnv`. If you set the list, include the URL database explicitly if users need access to it. When dopusk ensures an account or grants access, it updates the Managed PostgreSQL permissions of existing managed users to match the configured list, adding missing databases and removing extra ones. The group's SQL privileges still determine what users can do in each database.
+If you omit `databases`, new users receive access to the database in `secrets.urlEnv`, and existing users keep their current database permissions. If you set the list, new users receive exactly those databases. Include the URL database in the list if users need access to it.
+
+On the next grant or extension, dopusk adds any missing databases from the configured list to the existing user's permissions. Users keep access to databases granted manually, through another dopusk system, or previously included in the list. When several systems share a cluster, their grants add up. The group's SQL privileges still determine what users can do in each database.
 
 ### Yandex IAM subject ID of a person
 
