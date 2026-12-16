@@ -2,13 +2,13 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.nottoad/dopusk",
   "title": "dopusk",
-  "description": "Request access, read grants and resolve drift in a self-hosted dopusk instance.",
+  "description": "Request access, read grants, resolve drift and offboard with a preview in self-hosted dopusk.",
   "repository": {
     "url": "https://github.com/nottoad/dopusk",
     "source": "github"
   },
   "websiteUrl": "https://dopusk.dev",
-  "version": "2026.12.11",
+  "version": "2026.12.12",
   "remotes": [
     {
       "type": "streamable-http",

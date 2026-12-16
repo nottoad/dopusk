@@ -977,6 +977,17 @@ Follow the service client setup in [ADR-0002](adr/0002-keycloak-service-client.m
 
 For suspected compromise, remove trust immediately using the [credential compromise runbook](runbooks/credential-compromise.md#compromised-ssh-certificate-authority).
 
+### Sentry internal integration token
+
+Internal integration tokens do not expire by themselves. Rotate the token on the schedule recorded in `systems[].secretExpiresAt`.
+
+1. In Sentry, open the organization's **Settings → Developer Settings → Custom Integrations** and create a new **Custom Internal Integration** with the permissions listed in [Installing dopusk, Connecting Sentry](INSTALL.md#connecting-sentry).
+2. Store the new token in your secret store under the key mapped to `DOPUSK_SENTRY_TOKEN` (or `systems[].secrets.tokenEnv`).
+3. Restart `worker` so pods pick up the updated Secret.
+4. Update `systems[].secretExpiresAt` in your installation values and apply.
+5. In dopusk **Systems** (`/admin/systems`), click **Test connection** on Sentry and confirm it reports **Connected**.
+6. Revoke the previous token in Sentry.
+
 ## Metrics report and editing people
 
 ### Metrics report

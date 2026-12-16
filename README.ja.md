@@ -15,7 +15,8 @@
 
 [![CI](https://github.com/nottoad/dopusk/actions/workflows/ci.yml/badge.svg)](https://github.com/nottoad/dopusk/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/nottoad/dopusk/badge)](https://scorecard.dev/viewer/?uri=github.com/nottoad/dopusk)
-[![Release](https://img.shields.io/github/v/release/Nottoad/dopusk)](https://github.com/nottoad/dopusk/releases)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18195/badge)](https://www.bestpractices.dev/projects/18195)
+[![Release](https://img.shields.io/github/v/release/nottoad/dopusk)](https://github.com/nottoad/dopusk/releases)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![DCO](https://img.shields.io/badge/DCO-required-brightgreen.svg)](https://developercertificate.org/)
 [![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-fe5196.svg?logo=conventionalcommits&logoColor=white)](https://www.conventionalcommits.org/)
@@ -28,7 +29,7 @@
 [機能](#機能) · [コネクタ](#コネクタ) · [アーキテクチャ](#アーキテクチャ) · [クイックスタート](#クイックスタート) · [ドキュメント](#ドキュメント) · [コントリビュート](#コントリビュート)
 
 [![ライブデモを試す](https://img.shields.io/badge/Try_the_live_demo-dopusk.dev%2Fdemo-0969da?style=for-the-badge)](https://dopusk.dev/demo/)
-[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Nottoad/dopusk?quickstart=1)
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/nottoad/dopusk?quickstart=1)
 
 <img alt="dopuskのWebパネル：承認待ちのアクセス申請、アクセスカタログ、リコンサイルのレポート" src="docs/screens/readme/hero-light.png#gh-light-mode-only" width="100%">
 <img alt="dopuskのWebパネル：承認待ちのアクセス申請、アクセスカタログ、リコンサイルのレポート" src="docs/screens/readme/hero-dark.png#gh-dark-mode-only" width="100%">
@@ -56,7 +57,7 @@ dopuskがツールのサインイン経路に介在することはありませ�
 - **カタログとメンバーのインポート** — スナップショットから既存のグループ、チーム、ロールをカタログの下書きとしてインポートし、稼働中のアクセスを止めることなく、現在のメンバーを有効な付与として記録します。その後、`observe`から`enforce`へ移行できます。
 - **ハッシュチェーン監査ログ** — 各申請、決定、付与、取り上げは、状態変更と同じトランザクションで監査レコードを書き込みます。データベースロールとトリガーが追記専用のストレージを強制し、`dopusk audit verify`がハッシュチェーンの完全性を検証します。
 - **サービスIDとエージェントキー** — パイプラインやボット向けにオーナー付きの非人間IDを作成し、通常の承認、有効期限、廃止、監査を適用できます。また、プロフィールからエージェント向けに使い切りのスコープを限定したMCPキーを発行できます。
-- **MCPエンドポイント** — パネルのアドレスで`POST /mcp`を受け付けます。スコープを限定した認証情報を使い、エージェントが同じルールと監査のもとで付与の読み取り、申請の送信、標準項目の承認、ドリフトの解消を行えます（[MCPエンドポイント](docs/MCP.md)）。
+- **MCPエンドポイント** — パネルのアドレスで`POST /mcp`を受け付けます。スコープを限定した認証情報を使い、エージェントが同じルールと監査のもとで付与の読み取り、メンバーの検索、申請の送信、標準項目の承認、ドリフトの解消に加え、管理者の代理としてプレビュー後のオフボーディングを行えます（[MCPエンドポイント](docs/MCP.md)）。
 - **SSOの経路から独立** — dopuskが止まっても、付与済みのアクセスはそのまま使えます。コネクタのシークレットは`worker`に隔離され、データベースには入りません。
 
 ## コネクタ
@@ -140,7 +141,7 @@ dopuskは中小規模のエンジニアリングチームでの本番利用に�
 
 ## クイックスタート
 
-まずはブラウザで[ライブデモ](https://dopusk.dev/demo/)を試せます。架空のデータを使ったパネルで、インストールは不要、何も保存されません。[Open in Codespaces](https://codespaces.new/Nottoad/dopusk?quickstart=1)から、サンプルデータ入りの最新リリースを実行できます。パネルが開いたら、[転送アドレスの説明](docs/INSTALL.md#try-it-in-github-codespaces)に従って、下記のサインインと申請の手順を試してください。
+まずはブラウザで[ライブデモ](https://dopusk.dev/demo/)を試せます。架空のデータを使ったパネルで、インストールは不要、何も保存されません。[Open in Codespaces](https://codespaces.new/nottoad/dopusk?quickstart=1)から、サンプルデータ入りの最新リリースを実行できます。パネルが開いたら、[転送アドレスの説明](docs/INSTALL.md#try-it-in-github-codespaces)に従って、下記のサインインと申請の手順を試してください。
 
 ローカル環境は、PostgreSQL、Keycloakのテスト用realm、Mailpit、GitLabのスタブ、`api`、`worker`をDocker Composeで起動します。以下の手順で、クローンから、dopuskによる申請・承認・付与までを一通り体験できます。
 
@@ -222,4 +223,4 @@ Issueとプルリクエストを歓迎します。メンテナーがすべての
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: 390d077ad4741cf3298ef429744420c3a8e52b034b027f28ba1170113a5b32f7)
+[//]: # (dopusk-en-source: 83a9673e1333a5e7d7b76fe611222ed2c9dcdb0ff4b16527d0b3885c2a4d48ae)

@@ -1099,6 +1099,8 @@ networkPolicy:
               kubernetes.io/metadata.name: envoy-gateway-system
 ```
 
+`api` 会根据 `Accept-Encoding` 压缩 Web 面板的文本类静态资源（`br` 与 `gzip`）。位于 `api` 之前的反向代理、Ingress 或 Gateway 无需配置静态资源压缩。
+
 ## 通知渠道
 
 通知渠道通过 values 配置（`notify.channels`、`notify.routes`）：chart 会将其渲染至配置文件的 `notify` 节，并且仅针对配置了 `webhookUrlEnv` 的渠道向 `worker` 注入对应环境变量。默认不配置任何渠道：不发送渠道通知，且 `worker` 的 Secret 中无需包含 Webhook。
@@ -1455,4 +1457,4 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-lo
 - **备份：** 必须保持每日数据库备份并完成恢复演练；详见[运维手册要求](../runbooks/index.md#requirements)。
 - **从备份恢复：** 按照 [database-restore.md](../runbooks/database-restore.md) 执行恢复流程。
 
-[//]: # (dopusk-en-source: 49eae6b747ee15ade466f8b6f9657e650ea14a275c23999290607c9552df56c1)
+[//]: # (dopusk-en-source: b187a539352ff9cb1f1d6d3f2fff46af6d6fac897a3ca1d778e3b1d769aeaff8)

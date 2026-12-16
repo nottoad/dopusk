@@ -15,7 +15,8 @@ English · [Русский](README.ru.md) · [简体中文](README.zh.md) · [�
 
 [![CI](https://github.com/nottoad/dopusk/actions/workflows/ci.yml/badge.svg)](https://github.com/nottoad/dopusk/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/nottoad/dopusk/badge)](https://scorecard.dev/viewer/?uri=github.com/nottoad/dopusk)
-[![Release](https://img.shields.io/github/v/release/Nottoad/dopusk)](https://github.com/nottoad/dopusk/releases)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18195/badge)](https://www.bestpractices.dev/projects/18195)
+[![Release](https://img.shields.io/github/v/release/nottoad/dopusk)](https://github.com/nottoad/dopusk/releases)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![DCO](https://img.shields.io/badge/DCO-required-brightgreen.svg)](https://developercertificate.org/)
 [![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-fe5196.svg?logo=conventionalcommits&logoColor=white)](https://www.conventionalcommits.org/)
@@ -28,7 +29,7 @@ English · [Русский](README.ru.md) · [简体中文](README.zh.md) · [�
 [Features](#features) · [Connectors](#connectors) · [Architecture](#architecture) · [Quick start](#quick-start) · [Documentation](#documentation) · [Contributing](#contributing)
 
 [![Try the live demo](https://img.shields.io/badge/Try_the_live_demo-dopusk.dev%2Fdemo-0969da?style=for-the-badge)](https://dopusk.dev/demo/)
-[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Nottoad/dopusk?quickstart=1)
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/nottoad/dopusk?quickstart=1)
 
 <img alt="dopusk web panel: an access request awaiting approval, the access catalog and the reconciliation report" src="docs/screens/readme/hero-light.png#gh-light-mode-only" width="100%">
 <img alt="dopusk web panel: an access request awaiting approval, the access catalog and the reconciliation report" src="docs/screens/readme/hero-dark.png#gh-dark-mode-only" width="100%">
@@ -56,7 +57,7 @@ dopusk is never in the sign-in path of your tools: if it is down, granted access
 - **Catalog & member import** — import existing groups, teams and roles from snapshots as catalog drafts, and record current members as active grants without disrupting live access, then roll out from `observe` to `enforce`.
 - **Hash-chained audit log** — each request, decision, grant or revocation writes its audit record in the same transaction as the state change; database roles and a trigger enforce append-only storage, and `dopusk audit verify` checks hash-chain integrity.
 - **Service identities & agent keys** — create owned non-human identities for pipelines and bots with normal approval, expiry, retirement and audit, and issue one-time scoped MCP keys for agents from your profile.
-- **MCP endpoint** — `POST /mcp` on the panel address, with scoped credentials for agents to read grants, submit requests, decide standard items and resolve drift under the same rules and audit ([MCP endpoint](docs/MCP.md)).
+- **MCP endpoint** — `POST /mcp` on the panel address, with scoped credentials for agents to read grants, find people, submit requests, decide standard items, resolve drift and, on behalf of an administrator, offboard a person after a preview, under the same rules and audit ([MCP endpoint](docs/MCP.md)).
 - **Out of the SSO path** — if dopusk is down, granted access keeps working; connector secrets stay isolated in `worker` and never enter the database.
 
 ## Connectors
@@ -140,7 +141,7 @@ dopusk is ready for production use by small and mid-size engineering teams; one 
 
 ## Quick start
 
-Try the [live demo](https://dopusk.dev/demo/) in your browser first: the web panel on fictional data, with nothing to install and nothing saved. [Open in Codespaces](https://codespaces.new/Nottoad/dopusk?quickstart=1) to run the latest release with sample data. Once the panel opens, follow the sign-in and request steps below using the [forwarded addresses](docs/INSTALL.md#try-it-in-github-codespaces).
+Try the [live demo](https://dopusk.dev/demo/) in your browser first: the web panel on fictional data, with nothing to install and nothing saved. [Open in Codespaces](https://codespaces.new/nottoad/dopusk?quickstart=1) to run the latest release with sample data. Once the panel opens, follow the sign-in and request steps below using the [forwarded addresses](docs/INSTALL.md#try-it-in-github-codespaces).
 
 The local stand runs PostgreSQL, a Keycloak fixture realm, Mailpit, a GitLab stub, `api` and `worker` in Docker Compose. The steps below take you from a clone to an access that dopusk requested, approved and granted.
 
