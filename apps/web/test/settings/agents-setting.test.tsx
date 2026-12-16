@@ -7,12 +7,13 @@ import { translate } from "@dopusk/i18n";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { HttpResponse, http } from "msw";
+import { getResponse, HttpResponse, http } from "msw";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { formatAuditRowBriefDetails } from "../../src/features/audit/auditFormat";
 import { I18nProvider } from "../../src/lib/i18n";
 import { createQueryClient } from "../../src/lib/query";
 import { resetMockState } from "../../src/mocks/controller";
+import { browserMockHandlers } from "../../src/mocks/registry";
 import { mockServer } from "../../src/mocks/server";
 import { routeTree } from "../../src/routeTree.gen";
 
@@ -125,6 +126,39 @@ describe("Settings: allow agents", () => {
     expect(screen.queryByText(/Current value/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     expect(control.getAttribute("aria-checked")).toBe("true");
+  });
+});
+
+async function callDevMock(method: "GET" | "PUT", path: string, body?: unknown) {
+  const response = await getResponse(
+    browserMockHandlers,
+    new Request(`http://localhost${path}`, {
+      method,
+      ...(body === undefined
+        ? {}
+        : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+    }),
+  );
+  if (!response?.ok) throw new Error(`Mock refused: ${method} ${path}`);
+  return response.json();
+}
+
+describe("Dev mocks: allow agents", () => {
+  it("serve one value to the settings screen and the agent keys panel", async () => {
+    const readBoth = async () => ({
+      screen: (await callDevMock("GET", "/api/admin/settings")).settings.agentsEnabled,
+      panel: (await callDevMock("GET", "/api/settings/effective")).agentsEnabled,
+    });
+    const start = await readBoth();
+    expect(start.panel).toBe(start.screen);
+
+    const { revision } = await callDevMock("GET", "/api/admin/settings");
+    await callDevMock("PUT", "/api/admin/settings", {
+      revision,
+      settings: { agentsEnabled: !start.screen },
+    });
+
+    expect(await readBoth()).toEqual({ screen: !start.screen, panel: !start.screen });
   });
 });
 

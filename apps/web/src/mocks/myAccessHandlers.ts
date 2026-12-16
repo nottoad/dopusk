@@ -15,6 +15,7 @@ import {
   MOCK_NOW,
 } from "@dopusk/contract/testing";
 import { HttpResponse, http } from "msw";
+import { getDevAdminSettings } from "./adminHandlers";
 import { getMockScenario } from "./controller";
 import { githubMockEntitlement, githubMockSystem } from "./githubHandlers";
 import { getMockAccessLevels, submitMockGrantLevel } from "./grantLevels";
@@ -655,7 +656,7 @@ export function createMyAccessMock(
         accessVisibility: "all",
         requestVisibility: "all",
         serviceIdentitiesEnabled: true,
-        agentsEnabled: true,
+        agentsEnabled: getDevAdminSettings().settings.agentsEnabled,
       });
     }),
   ];

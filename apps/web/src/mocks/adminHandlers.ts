@@ -10,6 +10,7 @@ import type {
 } from "@dopusk/contract";
 import {
   createAdminCatalogItem,
+  createAdminSettings,
   createAdminSettingsResponse,
   createAdminSystemSummary,
   createErrorEnvelope,
@@ -56,7 +57,9 @@ const MOCK_PEOPLE: readonly PersonDirectoryItem[] = [
   }),
 ];
 
-let devSettingsState = createAdminSettingsResponse();
+let devSettingsState = createAdminSettingsResponse({
+  settings: createAdminSettings({ agentsEnabled: true }),
+});
 
 export function getDevAdminSettings() {
   return devSettingsState;
