@@ -741,7 +741,7 @@ dopusk manages the person's account in Yandex Cloud through a SAML federation fr
 
 Create the federation before the Keycloak SAML client: the client is registered under the federation's ACS URL, so the federation has to exist first.
 
-1. In the organization, create a SAML federation for the realm as in the [Yandex Cloud guide for Keycloak](https://yandex.cloud/en/docs/tutorials/security/integration-keycloak), but with automatic user creation turned off (with `yc`, leave out `--auto-create-account-on-login`), and add the signing certificate of the realm to it. Do not reuse a federation where people already sign in with another NameID: changing the NameID cuts them off from their existing accounts. Its ACS URL, of the form `https://console.yandex.cloud/federations/<federation-id>`, is the Client ID of the Keycloak SAML client.
+1. In the organization, create a SAML federation for the realm as in the [Yandex Cloud guide for Keycloak](https://yandex.cloud/en/docs/tutorials/security/integration-keycloak), but with automatic user creation turned off (with `yc`, leave out `--auto-create-account-on-login`), and add the signing certificate of the realm to it. Do not reuse a federation where people already sign in with another NameID: changing the NameID cuts them off from their existing accounts. Then copy the value of the **ACS URL** field from the federation info page: it is the Client ID of the Keycloak SAML client, and Yandex Cloud sends it as the SAML `Issuer` of its requests. It currently has the form `https://auth.yandex.cloud/federations/<federation-id>`.
 2. Bind the connection role once to the system group of the federation, instead of to each person:
 
    ```sh
@@ -750,15 +750,18 @@ Create the federation before the Keycloak SAML client: the client is registered 
      --subject system:group:federation:<federation-id>:users
    ```
 
-3. Give the service account of `worker` the federation role on the organization, besides `managed-postgresql.editor` on the cluster:
+3. Give the service account of `worker` two federation roles on the organization, besides `managed-postgresql.editor` on the cluster:
 
    ```sh
    yc organization-manager organization add-access-binding <organization-id> \
      --role organization-manager.federations.userAdmin \
      --subject serviceAccount:<service-account-id>
+   yc organization-manager organization add-access-binding <organization-id> \
+     --role organization-manager.federations.viewer \
+     --subject serviceAccount:<service-account-id>
    ```
 
-   Yandex Cloud does not offer this role on a single federation. It applies to the whole organization and also lets the holder of the key remove federated users, delete the MFA factors of federated and local users, and end their sessions. Live execution of `suspendUserAccounts` and `reactivateUserAccounts` under `organization-manager.federations.userAdmin` has not yet been verified against Yandex Cloud; because every federation-mode grant calls reactivation, verify a test grant, IAM sign-in, and suspension before enabling federation in production.
+   `userAdmin` covers adding and removing federated users, and `viewer` covers reading the organization, its federations and its users ([Yandex Identity Hub roles](https://yandex.cloud/en/docs/organization/security/)). Grant both: on a live installation, the lookup of federated users (`listUserAccounts`) failed with HTTP 403 under `userAdmin` alone, and with both roles adding and reactivating federated users worked. Yandex Cloud does not offer these roles on a single federation. They apply to the whole organization, and `userAdmin` also lets the holder of the key delete the MFA factors of federated and local users and end their sessions. Suspension (`suspendUserAccounts`) has not yet been verified against Yandex Cloud, so verify a test grant, IAM sign-in, and suspension before enabling federation in production.
 
 **Keycloak**
 
@@ -802,6 +805,16 @@ After their first access is granted, each person signs in to Yandex Cloud with o
 ```sh
 yc init --federation-id=<federation-id>
 ```
+
+To connect to a database, they need the `psql` client installed and run:
+
+```sh
+yc managed-postgresql connect --id <cluster-id> --db <database>
+```
+
+The CLI keeps the IAM token from the sign-in for [no more than 12 hours](https://yandex.cloud/en/docs/cli/operations/authentication/federated-user) and opens a local proxy to the cluster ([command reference](https://yandex.cloud/en/docs/managed-postgresql/cli-ref/connect)), so they need no SSL certificate, host name or public access to the hosts ([connecting with IAM authentication](https://yandex.cloud/en/docs/managed-postgresql/operations/connect/clients#iam)). Yandex Cloud does not describe connecting with `psql` directly and an IAM token as the password.
+
+If the command fails with `could not list master hosts: rpc error: code = PermissionDenied desc = Permission denied`, check that the person may view the hosts of the cluster, for example with `managed-postgresql.auditor` on the cluster. The message reports that listing the hosts of the cluster was denied, and that role [includes viewing hosts](https://yandex.cloud/en/docs/managed-postgresql/security/).
 
 ## Connecting a Kubernetes cluster
 
