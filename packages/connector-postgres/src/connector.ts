@@ -556,7 +556,7 @@ class PostgresConnector implements Connector {
   private readonly yandexMdbClient?: YandexMdbClient;
   private readonly yandexFederationClient?: YandexFederationClient;
   private readonly usesYandexIamSqlPassword: boolean;
-  private readonly databaseName: string;
+  private readonly mdbPermissions: YandexMdbUser["permissions"];
   private readonly staticSecrets: readonly string[];
   private readonly groups: ReadonlySet<string>;
   private readonly accountRoles: readonly string[];
@@ -585,7 +585,10 @@ class PostgresConnector implements Connector {
     this.yandexMdbClient = yandexMdbClient;
     this.yandexFederationClient = yandexFederationClient;
     this.usesYandexIamSqlPassword = usesYandexIamSqlPassword;
-    this.databaseName = databaseName;
+    this.mdbPermissions =
+      config.auth?.provider === "yandex_mdb"
+        ? (config.auth.databases ?? [databaseName]).map((name) => ({ databaseName: name }))
+        : [];
     this.staticSecrets = staticSecrets;
     this.groups = new Set(config.roles);
     this.accountRoles = [...new Set(config.accountRoles)];
@@ -908,6 +911,14 @@ class PostgresConnector implements Connector {
     return sqlRole?.managed === true || mdbUser.authMethod === "AUTH_METHOD_IAM";
   }
 
+  private mergedMdbPermissions(user: YandexMdbUser): YandexMdbUser["permissions"] | undefined {
+    if (this.config.auth?.provider !== "yandex_mdb" || !this.config.auth.databases)
+      return undefined;
+    const current = new Set(user.permissions.map(({ databaseName }) => databaseName));
+    const missing = this.mdbPermissions.filter(({ databaseName }) => !current.has(databaseName));
+    return missing.length > 0 ? [...user.permissions, ...missing] : undefined;
+  }
+
   private iamSubjectName(person: ConnectorPerson): string {
     const name = yandexUserName.safeParse(person.iamSubjectId);
     if (!name.success) {
@@ -1014,7 +1025,7 @@ class PostgresConnector implements Connector {
             login: this.config.accounts !== "jit",
             authMethod: "AUTH_METHOD_IAM",
             grants: this.accountRoles,
-            ...(this.databaseName ? { permissions: [{ databaseName: this.databaseName }] } : {}),
+            permissions: this.mdbPermissions,
           });
           return { result: "changed", account };
         });
@@ -1180,13 +1191,17 @@ class PostgresConnector implements Connector {
         }
         const needsGrant = !mdbUser.grants.includes(group);
         const needsLogin = jit && !mdbUser.login;
-        if (!needsGrant && !needsLogin) {
+        const permissions = this.mergedMdbPermissions(mdbUser);
+        if (!needsGrant && !needsLogin && !permissions) {
           return { result: "already" };
         }
-        if (this.yandexFederationClient) await this.reactivateFederatedUser(name);
+        if (this.yandexFederationClient && (needsGrant || needsLogin)) {
+          await this.reactivateFederatedUser(name);
+        }
         await yandexMdb.updateUser(name, {
           ...(needsGrant ? { grants: [...mdbUser.grants, group] } : {}),
           ...(needsLogin ? { login: true } : {}),
+          ...(permissions ? { permissions } : {}),
         });
         return { result: "changed" };
       });

@@ -234,6 +234,13 @@ const yandexEndpointSchema = z
       "Expected a safe HTTPS Yandex Cloud API origin without credentials, path, or loopback/metadata host",
   });
 
+const yandexDatabaseNameSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]{1,63}$/, "Expected 1 to 63 Latin letters, digits, underscores, or hyphens")
+  .refine((name) => !["postgres", "template0", "template1"].includes(name), {
+    message: "Database name is reserved by Yandex Managed PostgreSQL",
+  });
+
 export const yandexMdbAuthSchema = z.strictObject({
   provider: z.literal("yandex_mdb"),
   clusterId: z
@@ -246,6 +253,13 @@ export const yandexMdbAuthSchema = z.strictObject({
     .regex(YANDEX_CLUSTER_ID_RE, "Expected a Yandex Cloud federation ID")
     .optional(),
   connLimit: z.number().int().positive().default(10),
+  databases: z
+    .array(yandexDatabaseNameSchema)
+    .min(1, "Expected at least one database name")
+    .refine((names) => new Set(names).size === names.length, {
+      message: "Database names must be unique",
+    })
+    .optional(),
   iamEndpoint: yandexEndpointSchema.optional(),
   mdbEndpoint: yandexEndpointSchema.optional(),
   organizationEndpoint: yandexEndpointSchema.optional(),
