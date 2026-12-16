@@ -150,6 +150,7 @@ GitHub 提供方（`type: github`）仅按数字形式的 GitHub 用户 ID 匹�
 | **Requests and auto-cancel** | 未决定申请自动撤回 | `14` 天 | 无人作出决定的待审批项在多少天后自动撤回（设为 `0` 禁用） |
 | **Catalog** | 由团队负责人管理的权限 | `Off` | 允许管理员在目录项上选择 **Leads manage**。若希望所有权限均通过 `dopusk` 管理，请保持关闭 |
 | **Service identities** | 允许创建服务身份（`serviceIdentitiesEnabled`） | `Off` | 有登录用户且处于启用状态的员工和访客可通过 `POST /api/me/service-identities` 创建服务身份 |
+| **Agent access** | 允许使用智能体（`agentsEnabled`） | `Off` | 允许 MCP 智能体使用人员为自己签发的凭据代表其操作（见[智能体访问](#智能体访问)） |
 | **Recertification** | 定期复核权限 | `Off` | 启用定期和手动复核（`recertificationEnabled`、`recertificationPeriodDays` 默认 90 天、`recertificationDueDays` 默认 14 天）；关闭后仅停止创建新的定期和手动复核活动，已打开的活动保持开放直至手动完成或取消 |
 | **Sign-in** | 允许首次登录的人员 | `Invite only` | `Invite only`、`Invited people and email domains` 或 `Everyone the sign-in service lets in`（见[注册模式](#注册模式)） |
 | **Sign-in** | 邮箱域名列表 | 无 | 最多 50 个域名；配合 `Invited people and email domains` 模式使用 |
@@ -172,9 +173,9 @@ GitHub 提供方（`type: github`）仅按数字形式的 GitHub 用户 ID 匹�
 
 ## 智能体访问
 
-智能体通过 `https://<panel>/mcp` 连接，使用的是人员为自己签发的凭据（[MCP.md](../MCP.md)，英文）。设置项 **Allow agents**（`agentsEnabled`）在每套部署中均为 `Off`，直到管理员将其开启。**Settings** 页面暂未显示该项：请按[管理员设置](#管理员设置)的说明，通过 `GET` 和 `PUT /api/admin/settings`（`{ "settings": { "agentsEnabled": true }, "revision": <current revision> }`）读取并修改。
+智能体通过 `https://<panel>/mcp` 连接，使用的是人员为自己签发的凭据（[MCP.md](../MCP.md)，英文）。设置项 **Allow agents**（`agentsEnabled`）在每套部署中均为 `Off`，直到管理员在 **Settings → Agent access**（`/admin/settings`）的 **Allow agents** 行中将其开启，或按[管理员设置](#管理员设置)的说明通过 `PUT /api/admin/settings`（`{ "settings": { "agentsEnabled": true }, "revision": <current revision> }`）开启。
 
-该项关闭时，`/mcp` 对所有请求返回 `404`，签发凭据会被拒绝（`agents_disabled`），已存在的凭据也无法使用。查看和吊销凭据的功能仍然可用。重新开启后，既未吊销也未过期的凭据会恢复有效，因此请在开启前先吊销不希望恢复的凭据。
+该项关闭时，`/mcp` 拒绝所有请求，签发凭据会被拒绝（`agents_disabled`），已存在的凭据也无法使用。查看和吊销凭据的功能仍然可用。重新开启后，只有仍能通过每次调用时其他各项检查（吊销、有效期、人员的启用状态和登录封禁，且权限范围以其当前角色为限）的凭据才会恢复有效，因此请在开启前先吊销不希望恢复的凭据。
 
 管理员可通过 `GET /api/admin/agent-credentials` 查看每位人员的凭据，并通过 `DELETE /api/admin/agent-credentials/:id` 吊销其中任意一个。用户可在页眉账号菜单的 **Agent keys** 面板（`?panel=agent-credentials`）管理自己的密钥。每个密钥可以有 1 至 64 个字符的标签。目前不记录最近使用时间。审计日志记录每次签发（`agent_credential.issued`）和吊销（`agent_credential.revoked`），但从不记录令牌本身。封禁登录或禁用人员会永久吊销该人员的凭据。
 
@@ -949,4 +950,4 @@ dopusk audit verify
 
 校验会读取审计日志及已保存链头的一致性快照。哈希链完整时退出码为 `0`；若链条断裂，会向 stderr 打印一条 `audit_event` ID 并以退出码 `1` 退出；若存在单个缺失事件，则会报告缺失的事件 ID。请将报告的 ID 与结构化审计日志及备份进行比对。能够同时篡改日志表与已保存链头的攻击者可以替换整条哈希链，因此务必另行留存外部日志与备份。
 
-[//]: # (dopusk-en-source: 89f73952d6317e6f0bd6e57a295da4524b885d2a4c88a00fffed4d404fcab6e8)
+[//]: # (dopusk-en-source: cd62d5996e7f52c61f4bbe8bce1f328c2f0e8814cee0200a6c0f560f611198d5)
