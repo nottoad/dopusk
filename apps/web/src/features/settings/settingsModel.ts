@@ -366,8 +366,8 @@ export function getModifiedFieldSet(
       }
     }
     const nextMax =
-      formTerm.maxDays.trim().length === 0 ? null : parsePositiveInt(formTerm.maxDays);
-    if (nextMax !== (baseTerm.maxDays ?? null)) {
+      formTerm.maxDays.trim().length === 0 ? undefined : parsePositiveInt(formTerm.maxDays);
+    if (nextMax !== baseTerm.maxDays) {
       modified.add(`${prefix}.maxDays`);
     }
     const nextReminders = parseReminderDays(formTerm.reminderDays);
@@ -630,29 +630,6 @@ export function buildUpdateSettingsBody(
     settings,
     revision,
   };
-}
-
-export function getPatchedSettingsFields({
-  approvals,
-  registration,
-  terms,
-  telemetry,
-  ...flat
-}: UpdateAdminSettingsBody["settings"]): Set<SettingsFieldId> {
-  const fields = new Set<SettingsFieldId>(Object.keys(flat) as (keyof typeof flat)[]);
-  if (approvals?.standardMode !== undefined) fields.add("standardMode");
-  if (approvals?.privilegedRequired !== undefined) fields.add("privilegedRequired");
-  if (approvals?.autoApproveOwnerRequests !== undefined) fields.add("autoApproveOwnerRequests");
-  if (registration?.mode !== undefined) fields.add("registrationMode");
-  if (registration?.allowedDomains !== undefined) fields.add("allowedDomains");
-  if (telemetry?.enabled !== undefined) fields.add("telemetryEnabled");
-  for (const key of Object.keys(terms?.standard ?? {}) as (keyof ClassTermPatch)[]) {
-    fields.add(`standardTerm.${key}`);
-  }
-  for (const key of Object.keys(terms?.privileged ?? {}) as (keyof ClassTermPatch)[]) {
-    fields.add(`privilegedTerm.${key}`);
-  }
-  return fields;
 }
 
 type FieldEquality<T> = { [K in keyof T]?: (before: T[K], draft: T[K]) => boolean };

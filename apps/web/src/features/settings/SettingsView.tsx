@@ -56,7 +56,7 @@ import {
   adminSettingsToFormValues,
   buildUpdateSettingsBody,
   DEFAULT_ADMIN_SETTINGS,
-  getPatchedSettingsFields,
+  getModifiedFieldSet,
   getTighteningWarnings,
   parseNonNegativeInt,
   parsePositiveInt,
@@ -134,7 +134,11 @@ export function SettingsView() {
     () => serverData && buildUpdateSettingsBody(serverData.settings, values, serverData.revision),
     [serverData, values],
   );
-  const modifiedFields = useMemo(() => getPatchedSettingsFields(body?.settings ?? {}), [body]);
+  const modifiedFields = useMemo(
+    () =>
+      serverData ? getModifiedFieldSet(serverData.settings, values) : new Set<SettingsFieldId>(),
+    [serverData, values],
+  );
 
   const validationErrors: SettingsValidationErrors = useMemo(
     () => validateSettingsForm(values),
