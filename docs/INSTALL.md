@@ -680,6 +680,8 @@ systems:
         clusterId: c9q1234567890abcdef0
         # Connections reserved for each new user (default: 10):
         # connLimit: 25
+        # Databases to grant through Odyssey (new users default to the database in urlEnv):
+        # databases: [app, reporting]
         # Optional custom HTTPS API origins (defaults: iam/mdb/operation.api.cloud.yandex.net):
         # iamEndpoint: https://iam.api.cloud.yandex.net
         # mdbEndpoint: https://mdb.api.cloud.yandex.net
@@ -693,6 +695,12 @@ systems:
 The worker signs PS256 JWTs locally from `yandexSaKeyJsonEnv`, exchanges them for cached IAM tokens, creates IAM-authenticated cluster users (`AUTH_METHOD_IAM`), manages `grants` and `login` via the Managed PostgreSQL v1 API and Operations API, and uses the SQL connection for catalog verification, per-account advisory locks, and session termination. When connecting through the pooler port `:6432` (Odyssey/PgBouncer), keep `dopusk_conn` in `SESSION` pool mode so per-account `pg_advisory_lock` calls remain session-scoped. When `urlEnv` omits a password, the worker authenticates to PostgreSQL using the same cached Yandex IAM token. Allow worker egress to both the PostgreSQL cluster and Yandex Cloud API endpoints in the installation's NetworkPolicy, and verify live cluster connectivity with **Test connection**.
 
 `connection.auth.connLimit` is the number of connections the cluster reserves for each user that dopusk creates, in `personal` and `jit` modes: an integer of 1 or more, `10` by default, one value for the whole system. Without a limit the provider reserves 50 connections per user. The limit is sent only when a user is created: an existing user keeps its limit, and a repeated creation, a grant, a revocation, offboarding, and reactivation never change it. The provider documents 10 as the minimum in session pooling, where the limit applies to every host of the cluster; check values 1–9 on the cluster in its pooling mode before you use them. The sum of the limits of all users must stay within `max_connections` minus 15 service connections per host. When it is exceeded, creating a user fails with `yandex_mdb_connection_budget_exceeded`: free reserved connections or lower `connLimit`, then retry.
+
+Set `connection.auth.databases` to the databases dopusk-managed users should be able to connect to. In a cluster with multiple databases, Odyssey can return `FATAL: odyssey: user blocked` for a database missing from the user's Managed PostgreSQL permissions, even when the user's group role has SQL `CONNECT` and `SELECT` privileges. Enter a nonempty list of unique database names. Each name may contain up to 63 Latin letters, digits, underscores, and hyphens. The names `postgres`, `template0`, and `template1` are reserved. [Yandex Cloud database naming rules](https://yandex.cloud/en/docs/managed-postgresql/operations/databases)
+
+If you omit `databases`, new users receive access to the database in `secrets.urlEnv`, and existing users keep their current database permissions. If you set the list, new users receive exactly those databases. Include the URL database in the list if users need access to it.
+
+On the next grant or extension, dopusk adds any missing databases from the configured list to the existing user's permissions. Users keep access to databases granted manually, through another dopusk system, or previously included in the list. When several systems share a cluster, their grants add up. The group's SQL privileges still determine what users can do in each database.
 
 ### Yandex IAM subject ID of a person
 
@@ -733,7 +741,7 @@ dopusk manages the person's account in Yandex Cloud through a SAML federation fr
 
 Create the federation before the Keycloak SAML client: the client is registered under the federation's ACS URL, so the federation has to exist first.
 
-1. In the organization, create a SAML federation for the realm as in the [Yandex Cloud guide for Keycloak](https://yandex.cloud/en/docs/tutorials/security/integration-keycloak), but with automatic user creation turned off (with `yc`, leave out `--auto-create-account-on-login`), and add the signing certificate of the realm to it. Do not reuse a federation where people already sign in with another NameID: changing the NameID cuts them off from their existing accounts. Its ACS URL, of the form `https://console.yandex.cloud/federations/<federation-id>`, is the Client ID of the Keycloak SAML client.
+1. In the organization, create a SAML federation for the realm as in the [Yandex Cloud guide for Keycloak](https://yandex.cloud/en/docs/tutorials/security/integration-keycloak), but with automatic user creation turned off (with `yc`, leave out `--auto-create-account-on-login`), and add the signing certificate of the realm to it. Do not reuse a federation where people already sign in with another NameID: changing the NameID cuts them off from their existing accounts. Then copy the value of the **ACS URL** field from the federation info page: it is the Client ID of the Keycloak SAML client, and Yandex Cloud sends it as the SAML `Issuer` of its requests. It currently has the form `https://auth.yandex.cloud/federations/<federation-id>`.
 2. Bind the connection role once to the system group of the federation, instead of to each person:
 
    ```sh
@@ -742,15 +750,18 @@ Create the federation before the Keycloak SAML client: the client is registered 
      --subject system:group:federation:<federation-id>:users
    ```
 
-3. Give the service account of `worker` the federation role on the organization, besides `managed-postgresql.editor` on the cluster:
+3. Give the service account of `worker` two federation roles on the organization, besides `managed-postgresql.editor` on the cluster:
 
    ```sh
    yc organization-manager organization add-access-binding <organization-id> \
      --role organization-manager.federations.userAdmin \
      --subject serviceAccount:<service-account-id>
+   yc organization-manager organization add-access-binding <organization-id> \
+     --role organization-manager.federations.viewer \
+     --subject serviceAccount:<service-account-id>
    ```
 
-   Yandex Cloud does not offer this role on a single federation. It applies to the whole organization and also lets the holder of the key remove federated users, delete the MFA factors of federated and local users, and end their sessions. Live execution of `suspendUserAccounts` and `reactivateUserAccounts` under `organization-manager.federations.userAdmin` has not yet been verified against Yandex Cloud; because every federation-mode grant calls reactivation, verify a test grant, IAM sign-in, and suspension before enabling federation in production.
+   `userAdmin` covers adding and removing federated users, and `viewer` covers reading the organization, its federations and its users ([Yandex Identity Hub roles](https://yandex.cloud/en/docs/organization/security/)). Grant both: on a live installation, the lookup of federated users (`listUserAccounts`) failed with HTTP 403 under `userAdmin` alone, and with both roles adding and reactivating federated users worked. Yandex Cloud does not offer these roles on a single federation. They apply to the whole organization, and `userAdmin` also lets the holder of the key delete the MFA factors of federated and local users and end their sessions. Suspension (`suspendUserAccounts`) has not yet been verified against Yandex Cloud, so verify a test grant, IAM sign-in, and suspension before enabling federation in production.
 
 **Keycloak**
 
@@ -794,6 +805,16 @@ After their first access is granted, each person signs in to Yandex Cloud with o
 ```sh
 yc init --federation-id=<federation-id>
 ```
+
+To connect to a database, they need the `psql` client installed and run:
+
+```sh
+yc managed-postgresql connect --id <cluster-id> --db <database>
+```
+
+The CLI keeps the IAM token from the sign-in for [no more than 12 hours](https://yandex.cloud/en/docs/cli/operations/authentication/federated-user) and opens a local proxy to the cluster ([command reference](https://yandex.cloud/en/docs/managed-postgresql/cli-ref/connect)), so they need no SSL certificate, host name or public access to the hosts ([connecting with IAM authentication](https://yandex.cloud/en/docs/managed-postgresql/operations/connect/clients#iam)). Yandex Cloud does not describe connecting with `psql` directly and an IAM token as the password.
+
+If the command fails with `could not list master hosts: rpc error: code = PermissionDenied desc = Permission denied`, check that the person may view the hosts of the cluster, for example with `managed-postgresql.auditor` on the cluster. The message reports that listing the hosts of the cluster was denied, and that role [includes viewing hosts](https://yandex.cloud/en/docs/managed-postgresql/security/).
 
 ## Connecting a Kubernetes cluster
 

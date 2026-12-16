@@ -708,7 +708,7 @@ dopusk управляет учёткой человека в Yandex Cloud чер
 
 Сначала создайте федерацию. Её ACS URL нужен как **Client ID** SAML-клиента Keycloak.
 
-1. Создайте SAML-федерацию для realm в организации по [руководству Yandex Cloud для Keycloak](https://yandex.cloud/en/docs/tutorials/security/integration-keycloak), отключив автоматическое создание пользователей (в `yc` опустите `--auto-create-account-on-login`). Добавьте сертификат подписи realm. Выберите отдельную федерацию, если в имеющуюся люди уже входят с другим NameID: смена NameID лишит их доступа к существующим учёткам. ACS URL имеет вид `https://console.yandex.cloud/federations/<federation-id>`.
+1. Создайте SAML-федерацию для realm в организации по [руководству Yandex Cloud для Keycloak](https://yandex.cloud/en/docs/tutorials/security/integration-keycloak), отключив автоматическое создание пользователей (в `yc` опустите `--auto-create-account-on-login`). Добавьте сертификат подписи realm. Выберите отдельную федерацию, если в имеющуюся люди уже входят с другим NameID: смена NameID лишит их доступа к существующим учёткам. Затем скопируйте значение поля **ACS URL** на странице федерации: это Client ID клиента Keycloak, и его же Yandex Cloud передаёт как SAML `Issuer`. Сейчас оно имеет вид `https://auth.yandex.cloud/federations/<federation-id>`.
 2. Назначьте роль подключения системной группе федерации один раз за всех пользователей:
 
    ```sh

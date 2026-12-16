@@ -177,8 +177,10 @@
           {
             "group": "Инциденты (Runbooks)",
             "pages": [
+              "ru/runbooks/admin-role-change",
               "ru/runbooks/credential-compromise",
-              "ru/runbooks/mistaken-offboarding"
+              "ru/runbooks/mistaken-offboarding",
+              "ru/runbooks/no-admins-left"
             ]
           },
           {

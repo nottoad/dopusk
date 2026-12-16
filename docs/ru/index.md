@@ -25,7 +25,7 @@ description: "Карта документов по аудиториям: пол�
 | [SECURITY-HARDENING.md](./SECURITY-HARDENING.md) | Гибридный TLS 1.3 для PostgreSQL, прокси, Keycloak и SMTP-релея; проверка каждой точки подключения; зависимости от поставщиков |
 | [MCP.md](../MCP.md) (англ.) | Транспорты MCP, делегированные учётные данные, инструменты и аудит действий агента |
 | [TELEMETRY.md](../TELEMETRY.md) (англ.) | Анонимная статистика использования, согласие администратора, поля отчёта, предпросмотр и отключение |
-| [Runbooks](../runbooks/index.md) (англ.) | Инциденты, восстановление базы и работы сервиса. [Компрометация учётных данных и центра сертификации SSH](./runbooks/credential-compromise.md) и [ошибочное отключение сотрудника](./runbooks/mistaken-offboarding.md) описаны по-русски |
+| [Runbooks](../runbooks/index.md) (англ.) | Инциденты, восстановление базы и работы сервиса. [Компрометация учётных данных и центра сертификации SSH](./runbooks/credential-compromise.md), [ошибочное отключение сотрудника](./runbooks/mistaken-offboarding.md), [ситуация без администраторов](./runbooks/no-admins-left.md) и [смена администратора](./runbooks/admin-role-change.md) описаны по-русски |
 | `deploy/compose/README.md` (англ.) | Стенд в Docker Compose для локального тестирования, тестовые учётные записи, Mailpit и сдвиг часов; `deploy/compose/minimal/README.md` на один хост и `deploy/compose/full/README.md` |
 
 ---
