@@ -3,6 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { ManualClock, startPostgres } from "@dopusk/testing";
 import { Client } from "pg";
 import { createPostgresConnector } from "../src/index";
+import { postgresConnectionSchema } from "../src/schema";
 import type { YandexMdbUpdateUserPatch, YandexMdbUser } from "../src/yandex-mdb";
 
 const clusterId = "c9qtestcluster123456";
@@ -24,6 +25,38 @@ function existingUser(databases: string[]): YandexMdbUser {
     authMethod: "AUTH_METHOD_IAM",
   };
 }
+
+describe("Yandex Managed PostgreSQL database configuration", () => {
+  test.each([
+    ["empty list", [], ["auth", "databases"], "Expected at least one database name"],
+    ["duplicate name", ["a", "a"], ["auth", "databases"], "Database names must be unique"],
+    ...["", "a.b", "a\n", "a".repeat(64)].map(
+      (name) =>
+        [
+          `invalid name ${JSON.stringify(name)}`,
+          [name],
+          ["auth", "databases", 0],
+          "Expected 1 to 63 Latin letters, digits, underscores, or hyphens",
+        ] as const,
+    ),
+    ...["postgres", "template0", "template1"].map(
+      (name) =>
+        [
+          `reserved name ${name}`,
+          [name],
+          ["auth", "databases", 0],
+          "Database name is reserved by Yandex Managed PostgreSQL",
+        ] as const,
+    ),
+  ])("rejects %s during configuration parsing", (_name, databases, path, message) => {
+    const parsed = postgresConnectionSchema.safeParse({
+      roles: [group.object],
+      auth: { provider: "yandex_mdb", clusterId, databases },
+    });
+    expect(parsed.success).toBe(false);
+    expect(parsed.error?.issues).toEqual([expect.objectContaining({ path, message })]);
+  });
+});
 
 describe("Yandex Managed PostgreSQL database permissions", () => {
   let target: Awaited<ReturnType<typeof startPostgres>>;
