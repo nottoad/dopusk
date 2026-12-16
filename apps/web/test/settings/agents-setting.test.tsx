@@ -1,0 +1,123 @@
+import { createAdminSettingsResponse, createMeResponse } from "@dopusk/contract/testing";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { I18nProvider } from "../../src/lib/i18n";
+import { createQueryClient } from "../../src/lib/query";
+import { resetMockState } from "../../src/mocks/controller";
+import { mockServer } from "../../src/mocks/server";
+import { routeTree } from "../../src/routeTree.gen";
+
+const CHECKBOX = { name: "Allow agents to act through MCP" };
+
+beforeAll(() => {
+  mockServer.listen({ onUnhandledFrame: "error" });
+});
+
+afterEach(() => {
+  cleanup();
+  mockServer.resetHandlers();
+  resetMockState();
+});
+
+afterAll(() => {
+  mockServer.close();
+});
+
+function openSettings(agentsEnabled: boolean) {
+  const response = createAdminSettingsResponse({
+    revision: 7,
+    settings: { ...createAdminSettingsResponse().settings, agentsEnabled },
+  });
+  const sent: unknown[] = [];
+  mockServer.use(
+    http.get("*/api/me", () => HttpResponse.json(createMeResponse({ role: "admin" }))),
+    http.get("*/api/admin/settings", () => HttpResponse.json(response)),
+    http.put("*/api/admin/settings", async ({ request }) => {
+      sent.push(await request.json());
+      return HttpResponse.json({
+        settings: { ...response.settings, agentsEnabled: !agentsEnabled },
+        revision: 8,
+        updatedAt: "2026-01-02T00:00:00.000Z",
+        updatedBy: { id: 1, login: "admin", fullName: "Admin Person" },
+      });
+    }),
+  );
+  const router = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: ["/admin/settings"] }),
+    context: { productName: "dopusk" },
+  });
+  render(
+    <QueryClientProvider client={createQueryClient({ retry: false })}>
+      <I18nProvider initialLocale="en">
+        <RouterProvider router={router} />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+  return sent;
+}
+
+function toggle(control: HTMLElement) {
+  const native = control.parentElement?.querySelector<HTMLInputElement>("input[type=checkbox]");
+  if (!native) throw new Error("Missing native checkbox");
+  fireEvent.click(native);
+}
+
+// The row appears with default values first, so wait until the server value is applied.
+async function findSwitch(checked: boolean) {
+  await screen.findByText("Allow agents");
+  const control = screen.getByRole("checkbox", CHECKBOX);
+  await waitFor(() => expect(control.getAttribute("aria-checked")).toBe(String(checked)));
+  return control;
+}
+
+describe("Settings: allow agents", () => {
+  it.each([false, true])("shows the server value %s without marking it changed", async (value) => {
+    openSettings(value);
+
+    await findSwitch(value);
+
+    expect(screen.queryByText(/Unsaved changes/)).toBeNull();
+    expect(screen.queryByText(/Current value/)).toBeNull();
+  });
+
+  it("confirms the change and saves only agentsEnabled with the current revision", async () => {
+    const sent = openSettings(false);
+    const control = await findSwitch(false);
+
+    toggle(control);
+    await screen.findByText("Unsaved changes: 1");
+    expect(screen.getByText("Not saved. Current value: Off")).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("alertdialog");
+    const row = within(dialog).getByRole("row", { name: /Allow agents/ });
+    expect(
+      within(row)
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent),
+    ).toEqual(["Allow agents", "Off", "On"]);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(screen.queryByText("Unsaved changes: 1")).toBeNull());
+    expect(sent).toEqual([{ revision: 7, settings: { agentsEnabled: true } }]);
+    expect(screen.getByRole("checkbox", CHECKBOX).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("drops the change when the box is switched back before saving", async () => {
+    openSettings(true);
+    const control = await findSwitch(true);
+
+    toggle(control);
+    await screen.findByText("Unsaved changes: 1");
+    toggle(control);
+
+    await waitFor(() => expect(screen.queryByText(/Unsaved changes/)).toBeNull());
+    expect(screen.queryByText(/Current value/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(control.getAttribute("aria-checked")).toBe("true");
+  });
+});

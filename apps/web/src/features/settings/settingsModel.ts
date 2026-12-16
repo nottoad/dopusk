@@ -38,6 +38,7 @@ export interface SettingsFormValues {
   privilegedTerm: ClassTermFormValues;
   requestForOthers: RequestForOthersPolicy;
   leadsManagementEnabled: boolean;
+  agentsEnabled: boolean;
   serviceIdentitiesEnabled: boolean;
   offboardingRequiresApproval: boolean;
   reconcileModeRequiresApproval: boolean;
@@ -234,6 +235,7 @@ export function adminSettingsToFormValues(settings: AdminSettings): SettingsForm
     privilegedTerm: classTermToFormValues(settings.terms.privileged),
     requestForOthers: settings.requestForOthers,
     leadsManagementEnabled: settings.leadsManagementEnabled,
+    agentsEnabled: settings.agentsEnabled,
     serviceIdentitiesEnabled: settings.serviceIdentitiesEnabled,
     offboardingRequiresApproval: settings.offboardingRequiresApproval,
     reconcileModeRequiresApproval: settings.reconcileModeRequiresApproval,
@@ -268,6 +270,7 @@ export type SettingsFieldId =
   | "privilegedTerm.reminderDays"
   | "requestForOthers"
   | "leadsManagementEnabled"
+  | "agentsEnabled"
   | "serviceIdentitiesEnabled"
   | "offboardingRequiresApproval"
   | "reconcileModeRequiresApproval"
@@ -384,6 +387,9 @@ export function getModifiedFieldSet(
   }
   if (values.leadsManagementEnabled !== baseline.leadsManagementEnabled) {
     modified.add("leadsManagementEnabled");
+  }
+  if (values.agentsEnabled !== baseline.agentsEnabled) {
+    modified.add("agentsEnabled");
   }
   if (values.serviceIdentitiesEnabled !== baseline.serviceIdentitiesEnabled) {
     modified.add("serviceIdentitiesEnabled");
@@ -556,6 +562,9 @@ export function buildUpdateSettingsBody(
   }
   if (modified.has("leadsManagementEnabled")) {
     settings.leadsManagementEnabled = values.leadsManagementEnabled;
+  }
+  if (modified.has("agentsEnabled")) {
+    settings.agentsEnabled = values.agentsEnabled;
   }
   if (modified.has("serviceIdentitiesEnabled")) {
     settings.serviceIdentitiesEnabled = values.serviceIdentitiesEnabled;

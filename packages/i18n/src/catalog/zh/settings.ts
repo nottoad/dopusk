@@ -173,6 +173,13 @@ export const settings = {
   "settings.serviceIdentities.enable": "允许创建服务身份",
   "settings.serviceIdentities.on": "开",
   "settings.serviceIdentities.off": "关",
+  "settings.section.agents": "智能体访问",
+  "settings.agents.label": "允许使用智能体",
+  "settings.agents.desc":
+    "开启后，用户可以签发智能体密钥，供 MCP 智能体代表其操作。关闭后，密钥无法使用，也无法签发新密钥，但仍可撤销；重新开启后，未撤销且未过期的密钥恢复可用。默认：关闭。",
+  "settings.agents.enable": "允许 MCP 智能体代表用户操作",
+  "settings.agents.on": "开",
+  "settings.agents.off": "关",
   "settings.section.recertification": "权限复核",
   "settings.recertification.label": "定期权限复核",
   "settings.recertification.desc":
