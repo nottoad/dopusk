@@ -556,7 +556,7 @@ class PostgresConnector implements Connector {
   private readonly yandexMdbClient?: YandexMdbClient;
   private readonly yandexFederationClient?: YandexFederationClient;
   private readonly usesYandexIamSqlPassword: boolean;
-  private readonly mdbPermissions: readonly { readonly databaseName: string }[];
+  private readonly mdbPermissions: YandexMdbUser["permissions"];
   private readonly staticSecrets: readonly string[];
   private readonly groups: ReadonlySet<string>;
   private readonly accountRoles: readonly string[];
@@ -911,6 +911,17 @@ class PostgresConnector implements Connector {
     return sqlRole?.managed === true || mdbUser.authMethod === "AUTH_METHOD_IAM";
   }
 
+  private changedMdbPermissions(user: YandexMdbUser): YandexMdbUser["permissions"] | undefined {
+    const current = new Set(user.permissions.map(({ databaseName }) => databaseName));
+    if (
+      current.size === this.mdbPermissions.length &&
+      this.mdbPermissions.every(({ databaseName }) => current.has(databaseName))
+    ) {
+      return undefined;
+    }
+    return this.mdbPermissions;
+  }
+
   private iamSubjectName(person: ConnectorPerson): string {
     const name = yandexUserName.safeParse(person.iamSubjectId);
     if (!name.success) {
@@ -997,7 +1008,10 @@ class PostgresConnector implements Connector {
 
           if (mdbUser) {
             requireIamUser(mdbUser);
-            return { result: "already", account };
+            const permissions = this.changedMdbPermissions(mdbUser);
+            if (!permissions) return { result: "already", account };
+            await yandexMdb.updateUser(name, { permissions });
+            return { result: "changed", account };
           }
 
           if (sqlRole) {
@@ -1183,13 +1197,17 @@ class PostgresConnector implements Connector {
         }
         const needsGrant = !mdbUser.grants.includes(group);
         const needsLogin = jit && !mdbUser.login;
-        if (!needsGrant && !needsLogin) {
+        const permissions = this.changedMdbPermissions(mdbUser);
+        if (!needsGrant && !needsLogin && !permissions) {
           return { result: "already" };
         }
-        if (this.yandexFederationClient) await this.reactivateFederatedUser(name);
+        if (this.yandexFederationClient && (needsGrant || needsLogin)) {
+          await this.reactivateFederatedUser(name);
+        }
         await yandexMdb.updateUser(name, {
           ...(needsGrant ? { grants: [...mdbUser.grants, group] } : {}),
           ...(needsLogin ? { login: true } : {}),
+          ...(permissions ? { permissions } : {}),
         });
         return { result: "changed" };
       });

@@ -3,15 +3,27 @@ import { generateKeyPairSync } from "node:crypto";
 import { ManualClock, startPostgres } from "@dopusk/testing";
 import { Client } from "pg";
 import { createPostgresConnector } from "../src/index";
+import type { YandexMdbUpdateUserPatch, YandexMdbUser } from "../src/yandex-mdb";
 
 const clusterId = "c9qtestcluster123456";
 const usersPath = `/managed-postgresql/v1/clusters/${clusterId}/users`;
 const group = { object: "app_ro" };
 const person = { login: "example.user", fullName: "Example User", iamSubjectId: "AjeExampleUser" };
+const account = { externalId: person.iamSubjectId };
 const clock = new ManualClock(new Date("2026-12-08T10:00:00.000Z"));
 
 const permissions = (databases: readonly string[]) =>
   databases.map((databaseName) => ({ databaseName }));
+
+function existingUser(databases: string[]): YandexMdbUser {
+  return {
+    name: account.externalId,
+    login: true,
+    grants: [group.object],
+    permissions: permissions(databases),
+    authMethod: "AUTH_METHOD_IAM",
+  };
+}
 
 describe("Yandex Managed PostgreSQL database permissions", () => {
   let target: Awaited<ReturnType<typeof startPostgres>>;
@@ -26,6 +38,7 @@ describe("Yandex Managed PostgreSQL database permissions", () => {
       await admin.query(`
         CREATE ROLE app_ro NOLOGIN;
         CREATE ROLE dopusk_conn LOGIN PASSWORD 'connector-fixture';
+        GRANT pg_signal_backend TO dopusk_conn;
       `);
     } finally {
       await admin.end();
@@ -49,11 +62,17 @@ describe("Yandex Managed PostgreSQL database permissions", () => {
     await target?.stop();
   });
 
-  function fixture(databases?: string[]) {
+  function fixture(
+    databases?: string[],
+    options: { user?: YandexMdbUser; patchStatus?: number; accounts?: "jit" } = {},
+  ) {
     const creates: unknown[] = [];
+    const patches: unknown[] = [];
+    let user = options.user;
     const connector = createPostgresConnector(
       {
         connection: {
+          accounts: options.accounts ?? "personal",
           roles: [group.object],
           auth: { provider: "yandex_mdb", clusterId, ...(databases && { databases }) },
         },
@@ -69,18 +88,48 @@ describe("Yandex Managed PostgreSQL database permissions", () => {
               expiresAt: new Date(clock.now().getTime() + 3600_000).toISOString(),
             });
           }
-          if (path === `${usersPath}/${person.iamSubjectId}` && init?.method === "GET") {
-            return Response.json({ message: "not found" }, { status: 404 });
-          }
           if (path === usersPath && init?.method === "POST") {
             creates.push(JSON.parse(String(init.body)));
             return Response.json({ id: "create-user", done: true });
+          }
+          if (path === `${usersPath}/${account.externalId}`) {
+            if (!user) return Response.json({ message: "not found" }, { status: 404 });
+            if (init?.method === "GET") return Response.json(user);
+            if (init?.method === "PATCH") {
+              const patch = JSON.parse(String(init.body)) as YandexMdbUpdateUserPatch & {
+                updateMask: string;
+              };
+              patches.push(patch);
+              if (options.patchStatus) {
+                return Response.json(
+                  { message: "update rejected" },
+                  { status: options.patchStatus },
+                );
+              }
+              const fields = patch.updateMask.split(",");
+              user = {
+                ...user,
+                login: fields.includes("login") ? (patch.login ?? true) : user.login,
+                grants: fields.includes("grants") ? (patch.grants ?? []) : user.grants,
+                permissions: fields.includes("permissions")
+                  ? (patch.permissions ?? [])
+                  : user.permissions,
+              };
+              return Response.json({ id: "update-user", done: true });
+            }
           }
           throw new Error(`Unexpected request: ${init?.method} ${path}`);
         },
       },
     );
-    return { connector, creates };
+    return {
+      connector,
+      creates,
+      patches,
+      get user() {
+        return user;
+      },
+    };
   }
 
   test("creates an IAM user with exactly the configured databases", async () => {
@@ -97,6 +146,81 @@ describe("Yandex Managed PostgreSQL database permissions", () => {
     expect(await connector.ensureAccount(person)).toMatchObject({ result: "changed" });
     expect(creates).toEqual([
       { userSpec: expect.objectContaining({ permissions: permissions([database]) }) },
+    ]);
+  });
+
+  const operations = {
+    ensureAccount: (connector: ReturnType<typeof createPostgresConnector>) =>
+      connector.ensureAccount(person),
+    grant: (connector: ReturnType<typeof createPostgresConnector>) =>
+      connector.grant(account, group),
+  };
+
+  for (const [name, run] of Object.entries(operations)) {
+    test(`${name} adds missing databases once across retries`, async () => {
+      const { connector, patches } = fixture(["a", "b"], { user: existingUser(["a"]) });
+      expect(await run(connector)).toMatchObject({ result: "changed" });
+      expect(await run(connector)).toMatchObject({ result: "already" });
+      expect(patches).toEqual([
+        { updateMask: "permissions", permissions: permissions(["a", "b"]) },
+      ]);
+    });
+
+    test(`${name} ignores the order of the database permissions`, async () => {
+      const { connector, patches } = fixture(["a", "b"], { user: existingUser(["b", "a"]) });
+      expect(await run(connector)).toMatchObject({ result: "already" });
+      expect(patches).toEqual([]);
+    });
+
+    test(`${name} removes database permissions outside the configuration`, async () => {
+      const { connector, patches } = fixture(["a"], { user: existingUser(["a", "x"]) });
+      expect(await run(connector)).toMatchObject({ result: "changed" });
+      expect(patches).toEqual([{ updateMask: "permissions", permissions: permissions(["a"]) }]);
+    });
+
+    test.each([
+      [503, "retryable", "system_unavailable"],
+      [400, "permanent", "system_denied"],
+    ])(`${name} reports HTTP %i from a permissions update`, async (patchStatus, kind, reason) => {
+      const user = existingUser(["a"]);
+      const stub = fixture(["a", "b"], { user, patchStatus });
+      await expect(run(stub.connector)).rejects.toMatchObject({ kind, reason });
+      expect(stub.patches).toHaveLength(1);
+      expect(stub.user).toEqual(user);
+    });
+
+    test(`${name} leaves privileged and password accounts untouched`, async () => {
+      const privileged = fixture(["a", "b"], {
+        user: { ...existingUser(["a"]), grants: ["mdb_admin"] },
+      });
+      const password = fixture(["a", "b"], {
+        user: { ...existingUser(["a"]), authMethod: "AUTH_METHOD_PASSWORD" },
+      });
+      await expect(run(privileged.connector)).rejects.toMatchObject({
+        reason: "protected_account",
+      });
+      await expect(run(password.connector)).rejects.toMatchObject({
+        reason: "yandex_mdb_iam_subject_conflict",
+      });
+      expect(privileged.patches).toEqual([]);
+      expect(password.patches).toEqual([]);
+    });
+  }
+
+  test("grants JIT access and updates database permissions in a single request", async () => {
+    const { connector, patches } = fixture(["a", "b"], {
+      accounts: "jit",
+      user: { ...existingUser(["a"]), login: false, grants: [] },
+    });
+    expect(await connector.grant(account, group)).toEqual({ result: "changed" });
+    expect(await connector.grant(account, group)).toEqual({ result: "already" });
+    expect(patches).toEqual([
+      {
+        updateMask: "login,grants,permissions",
+        login: true,
+        grants: [group.object],
+        permissions: permissions(["a", "b"]),
+      },
     ]);
   });
 });
