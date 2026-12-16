@@ -1,9 +1,15 @@
-import { createAdminSettingsResponse, createMeResponse } from "@dopusk/contract/testing";
+import {
+  createAdminSettingsResponse,
+  createAuditEvent,
+  createMeResponse,
+} from "@dopusk/contract/testing";
+import { translate } from "@dopusk/i18n";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { formatAuditRowBriefDetails } from "../../src/features/audit/auditFormat";
 import { I18nProvider } from "../../src/lib/i18n";
 import { createQueryClient } from "../../src/lib/query";
 import { resetMockState } from "../../src/mocks/controller";
@@ -119,5 +125,22 @@ describe("Settings: allow agents", () => {
     expect(screen.queryByText(/Current value/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     expect(control.getAttribute("aria-checked")).toBe("true");
+  });
+});
+
+describe("Audit: allow agents", () => {
+  it("names the changed field instead of showing its key", () => {
+    const event = createAuditEvent({
+      action: "settings.changed",
+      objectType: "setting",
+      details: { before: { agentsEnabled: false }, after: { agentsEnabled: true } },
+    });
+
+    const result = formatAuditRowBriefDetails(event, "en", (key, params) =>
+      translate("en", key, params),
+    );
+
+    expect(result).toContain("Allow agents: No → Yes");
+    expect(result).not.toContain("agentsEnabled");
   });
 });
