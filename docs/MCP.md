@@ -28,7 +28,7 @@ Each limit below applies to one `api` replica and resets when the replica restar
 
 ## Issue and revoke credentials
 
-Agent access is off by default. An administrator turns it on with the setting `agentsEnabled` (`PUT /api/admin/settings`, see [Admin settings](ADMIN.md#admin-settings)). While it is off, `/mcp` answers `404` to every request, issuing is refused with `403` and the reason `agents_disabled`, and existing credentials do not work. Listing and revoking stay available, and turning the setting back on restores the credentials that are neither revoked nor expired.
+Agent access is off by default. An administrator turns it on in **Settings → Agent access** (`/admin/settings`), with the **Allow agents** row, or via the setting `agentsEnabled` in `PUT /api/admin/settings` (see [Admin settings](ADMIN.md#admin-settings)). While it is off, `/mcp` refuses every request, issuing is refused with `403` and the reason `agents_disabled`, and existing credentials do not work. Listing and revoking stay available, and turning the setting back on restores only the credentials that still pass the other checks made on every call: revocation, expiry, the person's active status and sign-in ban, with scopes limited to their current role.
 
 A signed-in person issues and revokes agent credentials for themselves in the **Agent keys** panel of the header account menu, or directly through the routes below with a signed-in client (the sign-in session cookie, with the usual same-origin rules of the panel):
 

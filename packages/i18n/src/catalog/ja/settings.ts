@@ -183,6 +183,13 @@ export const settings = {
   "settings.serviceIdentities.enable": "サービスIDの作成を許可する",
   "settings.serviceIdentities.on": "オン",
   "settings.serviceIdentities.off": "オフ",
+  "settings.section.agents": "エージェントアクセス",
+  "settings.agents.label": "エージェントを許可",
+  "settings.agents.desc":
+    "オンにすると、ユーザーはMCPエージェントが代理で操作するためのエージェントキーを発行できます。オフの間、キーは動作せず、新しいキーも発行できませんが、失効させることはできます。再びオンにすると、有効なままのキーだけが再び動作します。既定値：オフ。",
+  "settings.agents.enable": "MCPエージェントがユーザーの代理で操作することを許可する",
+  "settings.agents.on": "オン",
+  "settings.agents.off": "オフ",
   "settings.section.recertification": "再認定",
   "settings.recertification.label": "定期再認定",
   "settings.recertification.desc":

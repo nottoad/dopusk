@@ -6,6 +6,7 @@ import {
   getModifiedFieldSet,
   getTighteningWarnings,
   parseDomainDraft,
+  rebaseFormValues,
   validateSettingsForm,
 } from "../src/features/settings/settingsModel";
 
@@ -181,5 +182,111 @@ describe("settings model: sign-in, extension window and language", () => {
       new Set(["telemetryEnabled"]),
     );
     expect(getModifiedFieldSet(on, { ...unansweredValues, telemetryEnabled: true }).size).toBe(0);
+  });
+});
+
+describe("settings model: moving a draft onto newer settings", () => {
+  // Two settings that disagree in every field of the form.
+  const before = createAdminSettings({
+    telemetry: { enabled: false },
+    terms: {
+      standard: { perpetualDefault: true, reminderDays: [14] },
+      privileged: { perpetualDefault: false, defaultDays: 20, maxDays: 90, reminderDays: [7] },
+    },
+  });
+  const after = createAdminSettings({
+    accessVisibility: "admins",
+    requestVisibility: "participants",
+    approvals: {
+      standardMode: "owner_only",
+      privilegedRequired: 2,
+      autoApproveOwnerRequests: true,
+    },
+    justification: "always",
+    terms: {
+      standard: { perpetualDefault: false, defaultDays: 45, maxDays: 60, reminderDays: [10] },
+      privileged: { perpetualDefault: true, defaultDays: 25, maxDays: 100, reminderDays: [3] },
+    },
+    requestForOthers: "admins",
+    leadsManagementEnabled: true,
+    agentsEnabled: true,
+    serviceIdentitiesEnabled: true,
+    autoCancelDays: 21,
+    registration: { mode: "open", allowedDomains: ["example.org"] },
+    extensionWindowDays: 30,
+    defaultLanguage: "ru",
+    telemetry: { enabled: true },
+    recertificationEnabled: true,
+    recertificationPeriodDays: 30,
+    recertificationDueDays: 7,
+    offboardingRequiresApproval: true,
+    reconcileModeRequiresApproval: true,
+    memberImportApproval: "all",
+    peopleImportAuto: true,
+  });
+
+  it("takes the newer value of every field the person did not edit", () => {
+    expect(rebaseFormValues(before, after, adminSettingsToFormValues(before))).toEqual(
+      adminSettingsToFormValues(after),
+    );
+  });
+
+  it("keeps every field the person edited, an unreadable maximum included", () => {
+    const draft = adminSettingsToFormValues(after);
+    expect(rebaseFormValues(before, before, draft)).toEqual(draft);
+
+    const untouched = adminSettingsToFormValues(before);
+    const unreadable = { ...untouched.standardTerm, maxDays: "soon" };
+    expect(
+      rebaseFormValues(before, after, { ...untouched, standardTerm: unreadable }).standardTerm
+        .maxDays,
+    ).toBe("soon");
+  });
+
+  it("compares normalized fields independently of the expiry modes", () => {
+    const previous = createAdminSettings({
+      terms: {
+        standard: { perpetualDefault: true, reminderDays: [7, 14] },
+        privileged: { perpetualDefault: false, defaultDays: 20, reminderDays: [7] },
+      },
+    });
+    const latest = createAdminSettings({
+      terms: {
+        standard: { perpetualDefault: true, defaultDays: 45, maxDays: 90, reminderDays: [3] },
+        privileged: { perpetualDefault: true, defaultDays: 25, maxDays: 90, reminderDays: [3] },
+      },
+      autoCancelDays: 21,
+    });
+    const values = adminSettingsToFormValues(previous);
+    const rebased = rebaseFormValues(previous, latest, {
+      ...values,
+      standardTerm: {
+        ...values.standardTerm,
+        perpetualDefault: false,
+        defaultDays: " 30 ",
+        maxDays: " ",
+        reminderDays: "14, 7, 14",
+      },
+      privilegedTerm: { ...values.privilegedTerm, defaultDays: "60", maxDays: "soon" },
+      autoCancelDays: "014",
+    });
+
+    expect(rebased.standardTerm).toEqual({
+      perpetualDefault: false,
+      defaultDays: "45",
+      maxDays: "90",
+      reminderDays: "3",
+    });
+    expect(rebased.privilegedTerm).toEqual({
+      perpetualDefault: true,
+      defaultDays: "60",
+      maxDays: "soon",
+      reminderDays: "3",
+    });
+    expect(rebased.autoCancelDays).toBe("21");
+    expect(buildUpdateSettingsBody(latest, rebased, 8)).toEqual({
+      revision: 8,
+      settings: { terms: { standard: { perpetualDefault: false } } },
+    });
   });
 });

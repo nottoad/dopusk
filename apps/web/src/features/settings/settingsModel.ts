@@ -38,6 +38,7 @@ export interface SettingsFormValues {
   privilegedTerm: ClassTermFormValues;
   requestForOthers: RequestForOthersPolicy;
   leadsManagementEnabled: boolean;
+  agentsEnabled: boolean;
   serviceIdentitiesEnabled: boolean;
   offboardingRequiresApproval: boolean;
   reconcileModeRequiresApproval: boolean;
@@ -234,6 +235,7 @@ export function adminSettingsToFormValues(settings: AdminSettings): SettingsForm
     privilegedTerm: classTermToFormValues(settings.terms.privileged),
     requestForOthers: settings.requestForOthers,
     leadsManagementEnabled: settings.leadsManagementEnabled,
+    agentsEnabled: settings.agentsEnabled,
     serviceIdentitiesEnabled: settings.serviceIdentitiesEnabled,
     offboardingRequiresApproval: settings.offboardingRequiresApproval,
     reconcileModeRequiresApproval: settings.reconcileModeRequiresApproval,
@@ -268,6 +270,7 @@ export type SettingsFieldId =
   | "privilegedTerm.reminderDays"
   | "requestForOthers"
   | "leadsManagementEnabled"
+  | "agentsEnabled"
   | "serviceIdentitiesEnabled"
   | "offboardingRequiresApproval"
   | "reconcileModeRequiresApproval"
@@ -358,13 +361,13 @@ export function getModifiedFieldSet(
     }
     if (!formTerm.perpetualDefault) {
       const nextDefault = parsePositiveInt(formTerm.defaultDays);
-      if (baseTerm.perpetualDefault || nextDefault !== (baseTerm.defaultDays ?? null)) {
+      if (nextDefault !== (baseTerm.defaultDays ?? null)) {
         modified.add(`${prefix}.defaultDays`);
       }
     }
     const nextMax =
-      formTerm.maxDays.trim().length === 0 ? null : parsePositiveInt(formTerm.maxDays);
-    if (nextMax !== (baseTerm.maxDays ?? null)) {
+      formTerm.maxDays.trim().length === 0 ? undefined : parsePositiveInt(formTerm.maxDays);
+    if (nextMax !== baseTerm.maxDays) {
       modified.add(`${prefix}.maxDays`);
     }
     const nextReminders = parseReminderDays(formTerm.reminderDays);
@@ -384,6 +387,9 @@ export function getModifiedFieldSet(
   }
   if (values.leadsManagementEnabled !== baseline.leadsManagementEnabled) {
     modified.add("leadsManagementEnabled");
+  }
+  if (values.agentsEnabled !== baseline.agentsEnabled) {
+    modified.add("agentsEnabled");
   }
   if (values.serviceIdentitiesEnabled !== baseline.serviceIdentitiesEnabled) {
     modified.add("serviceIdentitiesEnabled");
@@ -557,6 +563,9 @@ export function buildUpdateSettingsBody(
   if (modified.has("leadsManagementEnabled")) {
     settings.leadsManagementEnabled = values.leadsManagementEnabled;
   }
+  if (modified.has("agentsEnabled")) {
+    settings.agentsEnabled = values.agentsEnabled;
+  }
   if (modified.has("serviceIdentitiesEnabled")) {
     settings.serviceIdentitiesEnabled = values.serviceIdentitiesEnabled;
   }
@@ -620,5 +629,66 @@ export function buildUpdateSettingsBody(
   return {
     settings,
     revision,
+  };
+}
+
+type FieldEquality<T> = { [K in keyof T]?: (before: T[K], draft: T[K]) => boolean };
+
+// After a conflict, compare the draft with the previous form, one field at a time.
+export function rebaseFormValues(
+  previous: AdminSettings,
+  next: AdminSettings,
+  values: SettingsFormValues,
+): SettingsFormValues {
+  const merge = <T extends object>(
+    baseline: T,
+    draft: T,
+    incoming: T,
+    equal: FieldEquality<T>,
+  ): T => {
+    const merged = { ...incoming };
+    for (const key of Object.keys(merged) as (keyof T)[]) {
+      const compare = equal[key];
+      const unchanged = compare ? compare(baseline[key], draft[key]) : baseline[key] === draft[key];
+      if (!unchanged) merged[key] = draft[key];
+    }
+    return merged;
+  };
+
+  const samePositiveInt = (before: string, draft: string) =>
+    parsePositiveInt(before) === parsePositiveInt(draft);
+  // Keep the text of an unreadable maximum so it differs from an empty field.
+  const normalizeMaximum = (raw: string) => parsePositiveInt(raw) ?? raw.trim();
+  const termEquality: FieldEquality<ClassTermFormValues> = {
+    defaultDays: samePositiveInt,
+    maxDays: (before, draft) => normalizeMaximum(before) === normalizeMaximum(draft),
+    reminderDays: (before, draft) => {
+      const beforeDays = parseReminderDays(before);
+      const draftDays = parseReminderDays(draft);
+      return beforeDays !== null && draftDays !== null && arraysEqual(beforeDays, draftDays);
+    },
+  };
+  const {
+    standardTerm: beforeStandard,
+    privilegedTerm: beforePrivileged,
+    ...baseline
+  } = adminSettingsToFormValues(previous);
+  const { standardTerm: draftStandard, privilegedTerm: draftPrivileged, ...draft } = values;
+  const {
+    standardTerm: nextStandard,
+    privilegedTerm: nextPrivileged,
+    ...incoming
+  } = adminSettingsToFormValues(next);
+
+  return {
+    ...merge(baseline, draft, incoming, {
+      autoCancelDays: (before, draft) => parseNonNegativeInt(before) === parseNonNegativeInt(draft),
+      allowedDomains: sameDomains,
+      extensionWindowDays: samePositiveInt,
+      recertificationPeriodDays: samePositiveInt,
+      recertificationDueDays: samePositiveInt,
+    }),
+    standardTerm: merge(beforeStandard, draftStandard, nextStandard, termEquality),
+    privilegedTerm: merge(beforePrivileged, draftPrivileged, nextPrivileged, termEquality),
   };
 }

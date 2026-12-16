@@ -182,6 +182,13 @@ export const settings = {
   "settings.serviceIdentities.enable": "Allow creating service identities",
   "settings.serviceIdentities.on": "On",
   "settings.serviceIdentities.off": "Off",
+  "settings.section.agents": "Agent access",
+  "settings.agents.label": "Allow agents",
+  "settings.agents.desc":
+    "When on, people can issue agent keys for MCP agents that act on their behalf. When off, keys stop working and cannot be issued but can still be revoked; turning it on again restores only the keys that are still valid. Default: off.",
+  "settings.agents.enable": "Allow agents to act through MCP",
+  "settings.agents.on": "On",
+  "settings.agents.off": "Off",
   "settings.section.recertification": "Recertification",
   "settings.recertification.label": "Periodic recertification",
   "settings.recertification.desc":

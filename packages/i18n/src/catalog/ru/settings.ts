@@ -184,6 +184,13 @@ export const settings = {
   "settings.serviceIdentities.enable": "Разрешить создание служебных идентичностей",
   "settings.serviceIdentities.on": "Включено",
   "settings.serviceIdentities.off": "Выключено",
+  "settings.section.agents": "Доступ агентов",
+  "settings.agents.label": "Разрешить агентов",
+  "settings.agents.desc":
+    "Когда настройка включена, пользователи могут выпускать ключи агентов, чтобы MCP-агенты действовали от\u00a0их имени. Когда выключена, ключи не\u00a0работают и\u00a0новые не\u00a0выпускаются, но\u00a0отозвать их можно; после включения снова заработают только те, что остаются действительными. По\u00a0умолчанию\u00a0— выключено.",
+  "settings.agents.enable": "Разрешить MCP-агентам действовать от\u00a0имени пользователей",
+  "settings.agents.on": "Включено",
+  "settings.agents.off": "Выключено",
   "settings.section.recertification": "Пересертификация",
   "settings.recertification.label": "Периодическая пересертификация",
   "settings.recertification.desc":

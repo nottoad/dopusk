@@ -61,6 +61,7 @@ import {
   parseNonNegativeInt,
   parsePositiveInt,
   parseReminderDays,
+  rebaseFormValues,
   type SettingsDiffEntry,
   type SettingsFieldId,
   type SettingsFormValues,
@@ -108,7 +109,6 @@ export function SettingsView() {
 
   const serverData = settingsQuery.data;
   const serverSettings = serverData?.settings ?? DEFAULT_ADMIN_SETTINGS;
-  const serverRevision = serverData?.revision ?? 1;
 
   const form = useForm({
     defaultValues: adminSettingsToFormValues(serverSettings),
@@ -130,9 +130,14 @@ export function SettingsView() {
     }
   }, [form, serverData]);
 
+  const body = useMemo(
+    () => serverData && buildUpdateSettingsBody(serverData.settings, values, serverData.revision),
+    [serverData, values],
+  );
   const modifiedFields = useMemo(
-    () => (serverData ? getModifiedFieldSet(serverSettings, values) : new Set<SettingsFieldId>()),
-    [serverData, serverSettings, values],
+    () =>
+      serverData ? getModifiedFieldSet(serverData.settings, values) : new Set<SettingsFieldId>(),
+    [serverData, values],
   );
 
   const validationErrors: SettingsValidationErrors = useMemo(
@@ -188,6 +193,9 @@ export function SettingsView() {
 
   const leadsManagementLabel = (enabled: boolean): string =>
     t(enabled ? "settings.leadsManagement.on" : "settings.leadsManagement.off");
+
+  const agentsLabel = (enabled: boolean): string =>
+    t(enabled ? "settings.agents.on" : "settings.agents.off");
 
   const serviceIdentitiesLabel = (enabled: boolean): string =>
     t(enabled ? "settings.serviceIdentities.on" : "settings.serviceIdentities.off");
@@ -370,6 +378,13 @@ export function SettingsView() {
         willBe: leadsManagementLabel(values.leadsManagementEnabled),
       });
     }
+    if (modifiedFields.has("agentsEnabled")) {
+      entries.push({
+        field: "agentsEnabled",
+        was: agentsLabel(serverSettings.agentsEnabled),
+        willBe: agentsLabel(values.agentsEnabled),
+      });
+    }
     if (modifiedFields.has("serviceIdentitiesEnabled")) {
       entries.push({
         field: "serviceIdentitiesEnabled",
@@ -518,6 +533,8 @@ export function SettingsView() {
         return t("settings.requestForOthers.label");
       case "leadsManagementEnabled":
         return t("settings.leadsManagement.label");
+      case "agentsEnabled":
+        return t("settings.agents.label");
       case "serviceIdentitiesEnabled":
         return t("settings.serviceIdentities.label");
       case "offboardingRequiresApproval":
@@ -571,7 +588,7 @@ export function SettingsView() {
       }
       return;
     }
-    setConfirmOpen(true);
+    if (dirtyCount > 0) setConfirmOpen(true);
   };
 
   const handleReset = () => {
@@ -590,11 +607,10 @@ export function SettingsView() {
     preserveEditsOnReloadRef.current = true;
     const result = await settingsQuery.refetch();
     if (result.isSuccess && result.data) {
-      if (
-        form.state.values.telemetryEnabled === null &&
-        result.data.settings.telemetry.enabled !== null
-      ) {
-        form.setFieldValue("telemetryEnabled", result.data.settings.telemetry.enabled);
+      const rebased = rebaseFormValues(prevSnapshot, result.data.settings, form.state.values);
+      // Not form.reset: an untouched form would be overwritten by defaultValues on the next render.
+      for (const key of Object.keys(rebased) as (keyof SettingsFormValues)[]) {
+        form.setFieldValue(key, rebased[key]);
       }
       setPreviousServerSettings(prevSnapshot);
       setConflictState(null);
@@ -605,9 +621,8 @@ export function SettingsView() {
   };
 
   const handleConfirmSave = () => {
-    if (!serverData) return;
+    if (!body || dirtyCount === 0) return;
     setDialogError(undefined);
-    const body = buildUpdateSettingsBody(serverSettings, values, serverRevision);
     const savedCount = diffEntries.length;
 
     updateMutation.mutate(body, {
@@ -1522,6 +1537,34 @@ export function SettingsView() {
                   >
                     <Checkbox
                       label={t("settings.serviceIdentities.enable")}
+                      checked={field.state.value}
+                      onCheckedChange={(checked) => field.handleChange(checked)}
+                    />
+                  </SettingRow>
+                )}
+              </form.Field>
+            </PanelBody>
+          </Panel>
+
+          <Panel>
+            <PanelHeader title={t("settings.section.agents")} />
+            <PanelBody pad>
+              <form.Field name="agentsEnabled">
+                {(field) => (
+                  <SettingRow
+                    label={t("settings.agents.label")}
+                    description={t("settings.agents.desc")}
+                    modified={modifiedFields.has("agentsEnabled")}
+                    meta={renderFieldMeta(
+                      "agentsEnabled",
+                      agentsLabel(serverSettings.agentsEnabled),
+                      previousServerSettings
+                        ? agentsLabel(previousServerSettings.agentsEnabled)
+                        : undefined,
+                    )}
+                  >
+                    <Checkbox
+                      label={t("settings.agents.enable")}
                       checked={field.state.value}
                       onCheckedChange={(checked) => field.handleChange(checked)}
                     />
