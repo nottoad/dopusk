@@ -302,7 +302,7 @@ export function createApp(deps: ApiDeps): ApiApp {
     const count = await countActiveAdmins(deps.db, clock);
     if (generation >= adminCountGeneration) {
       cachedAdminCount = count;
-      cachedAdminCountAtMs = performance.now();
+      cachedAdminCountAtMs = clock.now().getTime();
       updateAdminCountState(count);
     }
     return count;
@@ -313,9 +313,9 @@ export function createApp(deps: ApiDeps): ApiApp {
       description: "Number of active dopusk administrators",
     });
     adminCountGauge.addCallback(async (result) => {
+      const cacheAgeMs = clock.now().getTime() - cachedAdminCountAtMs;
       const cacheFresh =
-        cachedAdminCount !== undefined &&
-        performance.now() - cachedAdminCountAtMs < adminCountCacheTtlMs;
+        cachedAdminCount !== undefined && cacheAgeMs >= 0 && cacheAgeMs < adminCountCacheTtlMs;
       if (!cacheFresh) {
         inFlightAdminCount ??= refreshAdminCount().finally(() => {
           inFlightAdminCount = undefined;

@@ -145,6 +145,63 @@ systems:
   #     privateKeyEnv: DOPUSK_GITHUB_APP_PRIVATE_KEY
   #   reconcileCeiling: observe
 
+  # Optional Google Workspace domain. Create a dedicated service account before enabling it.
+  # - code: workspace
+  #   name: Google Workspace
+  #   type: google-workspace
+  #   connection:
+  #     domain: example.com
+  #     scope:
+  #       groups: [engineering@example.com]
+  #     forbiddenGroups: [workspace-admins@example.com]
+  #   secrets:
+  #     serviceAccountKeyEnv: DOPUSK_GOOGLE_WORKSPACE_KEY
+  #   secretExpiresAt: "2027-03-01"
+  #   reconcileCeiling: observe
+
+  # Optional Tailscale tailnet. Create an OAuth client before enabling it.
+  # - code: tailscale
+  #   name: Tailscale
+  #   type: tailscale
+  #   connection:
+  #     tailnet: "-"  # The tailnet associated with the OAuth client.
+  #     oauthClientId: example-client
+  #     scope:
+  #       groups: [staff]
+  #   secrets:
+  #     oauthClientSecretEnv: DOPUSK_TAILSCALE_OAUTH_CLIENT_SECRET
+  #   reconcileCeiling: observe
+
+  # Optional Headscale server. Use HTTPS; an HTTP loopback address is allowed for a local check.
+  # - code: headscale
+  #   name: Headscale
+  #   type: headscale
+  #   connection:
+  #     baseUrl: https://headscale.example.com
+  #     scope:
+  #       groups: [staff]
+  #   secrets:
+  #     apiKeyEnv: DOPUSK_HEADSCALE_API_KEY
+  #   reconcileCeiling: observe
+
+  # Optional Sentry organization. Create a Custom Internal Integration before enabling it.
+  # - code: sentry
+  #   name: Sentry
+  #   type: sentry
+  #   connection:
+  #     baseUrl: https://sentry.example.com
+  #     organizationSlug: example-org
+  #     createAccounts: true
+  #     protectedAccounts:
+  #       - dopusk-sentry@example.com
+  #     import:
+  #       excludeGroups: [team:backend-core]
+  #       excludeAccounts: [dopusk-sentry@example.com]
+  #   secrets:
+  #     tokenEnv: DOPUSK_SENTRY_TOKEN
+  #   secretExpiresAt: "2027-06-01"
+  #   reconcileCeiling: observe
+
 lifecycle:
   expiryEvery: 5m
 

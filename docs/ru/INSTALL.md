@@ -1131,6 +1131,8 @@ networkPolicy:
               kubernetes.io/metadata.name: envoy-gateway-system
 ```
 
+`api` сжимает текстовые статические ресурсы веб-панели (`br` и `gzip`) в соответствии с `Accept-Encoding`. Обратному прокси, Ingress или Gateway перед `api` настраивать сжатие статики не нужно.
+
 ## Каналы уведомлений
 
 Каналы — это values (`notify.channels`, `notify.routes`): chart рендерит их в секцию `notify` конфигурации и добавляет каждую переменную `webhookUrlEnv` только в `worker`. По умолчанию каналов нет: ничего не отправляется, и Secret `worker` не нуждается в webhook.
@@ -1506,4 +1508,4 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-lo
 - **Резервные копии**: обязательны ежедневные копии базы и проверенное восстановление; см. [runbooks](../runbooks/index.md#requirements).
 - **Восстановление из копии**: следуйте [database-restore.md](../runbooks/database-restore.md).
 
-[//]: # (dopusk-en-source: 49eae6b747ee15ade466f8b6f9657e650ea14a275c23999290607c9552df56c1)
+[//]: # (dopusk-en-source: b187a539352ff9cb1f1d6d3f2fff46af6d6fac897a3ca1d778e3b1d769aeaff8)

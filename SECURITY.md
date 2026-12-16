@@ -16,6 +16,13 @@ A fix to an older release series is the maintainer's decision ([docs/RELEASING.m
 
 dopusk offers hybrid post-quantum TLS key exchange through its Bun runtime. Each TLS endpoint must support the group, and certificate and software signatures have their own migration paths. See the [security hardening guide](docs/SECURITY-HARDENING.md) for configuration and verification.
 
+## Automated security checks
+
+- **GitHub CodeQL** default setup scans `javascript-typescript` and `actions` on every pull request and every push to `main`.
+- **Static analysis** runs Biome and strict TypeScript checks through `bun run check` and `bun run typecheck` in CI.
+- **Container image scan** uses Trivy in [.github/workflows/image.yml](.github/workflows/image.yml) on pull requests and in [.github/workflows/scan.yml](.github/workflows/scan.yml) on published images; both fail on high or critical vulnerabilities with a fix.
+- **OpenSSF Scorecard** runs in [.github/workflows/scorecard.yml](.github/workflows/scorecard.yml) on every push to `main` and on a weekly schedule.
+
 ## Reporting a vulnerability
 
 **Please do not report security vulnerabilities through public GitHub issues, pull requests or discussions.**

@@ -28,9 +28,31 @@ jobs:
           node-version-file: .tool-versions
 
       - name: Set up Bun
+        shell: bash
+        env:
+          BUN_VERSION: "1.4.5"
+          BUN_SHA256: 94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb
         run: |
-          npm install --global --prefix "$RUNNER_TEMP/layout-bun" --allow-scripts=bun --no-audit --no-fund "bun@$(awk '$1 == "bun" {print $2}' .tool-versions)"
-          printf '%s\n' "$RUNNER_TEMP/layout-bun/bin" >> "$GITHUB_PATH"
+          set -euo pipefail
+          tool_version="$(awk '$1 == "bun" {print $2}' .tool-versions)"
+          if [ "$tool_version" != "$BUN_VERSION" ]; then
+            echo "::error::.tool-versions pins bun $tool_version, this step pins $BUN_VERSION; update BUN_VERSION and BUN_SHA256 together"
+            exit 1
+          fi
+          archive="$RUNNER_TEMP/bun-linux-x64.zip"
+          curl --fail --silent --show-error --location --retry 3 --output "$archive" \
+            "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-linux-x64.zip"
+          printf '%s  %s\n' "$BUN_SHA256" "$archive" | sha256sum --check -
+          # The Playwright image has no unzip.
+          if command -v unzip > /dev/null; then
+            unzip -q "$archive" -d "$RUNNER_TEMP/layout-bun"
+          else
+            python3 -I -m zipfile -e "$archive" "$RUNNER_TEMP/layout-bun"
+          fi
+          bun_dir="$RUNNER_TEMP/layout-bun/bun-linux-x64"
+          chmod +x "$bun_dir/bun"
+          printf '%s\n' "$bun_dir" >> "$GITHUB_PATH"
+          "$bun_dir/bun" --version
 
       - name: Configure Git safe directory
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"

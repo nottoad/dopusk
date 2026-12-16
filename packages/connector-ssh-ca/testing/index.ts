@@ -11,7 +11,9 @@ const OPENSSH_IMAGE =
   "lscr.io/linuxserver/openssh-server@sha256:6e3ca2367a25ad4601ccc5170c283314bbe8ae3d472ede127a606a751cba5efb";
 
 const fixtureDir = "/ssh-test";
-const startupTimeoutMs = 30_000;
+// Registry pulls and sshd readiness have separate budgets so a slow pull does not consume readiness time.
+const pullTimeoutMs = 90_000;
+const readinessTimeoutMs = 30_000;
 const sshdConfig = `Port 2222
 ListenAddress 127.0.0.1
 HostKey ${fixtureDir}/host
@@ -45,10 +47,9 @@ exec /usr/sbin/sshd.pam -D -e -f sshd_config
 `;
 
 // testcontainers bounds the readiness wait only, and that wait starts after the image pull.
-// Both steps share one budget, so a stalled pull fails with a reason and not with the test timeout.
+// A stalled pull fails with a reason and not with the test timeout.
 export async function startSshdFixture(): Promise<StartedTestContainer> {
-  const deadline = Date.now() + startupTimeoutMs;
-  await pullImage(startupTimeoutMs);
+  await pullImage(pullTimeoutMs);
 
   const output: string[] = [];
   try {
@@ -60,7 +61,7 @@ export async function startSshdFixture(): Promise<StartedTestContainer> {
       .withCopyContentToContainer([{ content: sshdConfig, target: `${fixtureDir}/sshd_config` }])
       .withLogConsumer((stream) => stream.on("data", (chunk) => output.push(String(chunk))))
       .withWaitStrategy(Wait.forLogMessage("Server listening on 127.0.0.1 port 2222."))
-      .withStartupTimeout(Math.max(deadline - Date.now(), 1))
+      .withStartupTimeout(readinessTimeoutMs)
       .start();
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
@@ -72,12 +73,16 @@ export async function startSshdFixture(): Promise<StartedTestContainer> {
 async function pullImage(timeoutMs: number): Promise<void> {
   const { image } = await getContainerRuntimeClient();
   const message = `OpenSSH fixture did not start: pulling ${OPENSSH_IMAGE} did not finish within ${timeoutMs} ms`;
+  const pullPromise = image.pull(ImageName.fromString(OPENSSH_IMAGE));
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+    timer = setTimeout(() => {
+      void pullPromise.catch(() => {});
+      reject(new Error(message));
+    }, timeoutMs);
   });
   try {
-    await Promise.race([image.pull(ImageName.fromString(OPENSSH_IMAGE)), expired]);
+    await Promise.race([pullPromise, expired]);
   } finally {
     clearTimeout(timer);
   }

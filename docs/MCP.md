@@ -30,7 +30,7 @@ Each limit below applies to one `api` replica and resets when the replica restar
 
 Agent access is off by default. An administrator turns it on with the setting `agentsEnabled` (`PUT /api/admin/settings`, see [Admin settings](ADMIN.md#admin-settings)). While it is off, `/mcp` answers `404` to every request, issuing is refused with `403` and the reason `agents_disabled`, and existing credentials do not work. Listing and revoking stay available, and turning the setting back on restores the credentials that are neither revoked nor expired.
 
-A signed-in person issues a credential for themselves from the panel session. The screen for it follows in the profile; until then call the routes with a signed-in client (the sign-in session cookie, with the usual same-origin rules of the panel):
+A signed-in person issues and revokes agent credentials for themselves in the **Agent keys** panel of the header account menu, or directly through the routes below with a signed-in client (the sign-in session cookie, with the usual same-origin rules of the panel):
 
 | Request | What it does |
 |---|---|

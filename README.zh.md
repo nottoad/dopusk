@@ -15,7 +15,8 @@
 
 [![CI](https://github.com/nottoad/dopusk/actions/workflows/ci.yml/badge.svg)](https://github.com/nottoad/dopusk/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/nottoad/dopusk/badge)](https://scorecard.dev/viewer/?uri=github.com/nottoad/dopusk)
-[![Release](https://img.shields.io/github/v/release/Nottoad/dopusk)](https://github.com/nottoad/dopusk/releases)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18195/badge)](https://www.bestpractices.dev/projects/18195)
+[![Release](https://img.shields.io/github/v/release/nottoad/dopusk)](https://github.com/nottoad/dopusk/releases)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![DCO](https://img.shields.io/badge/DCO-required-brightgreen.svg)](https://developercertificate.org/)
 [![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-fe5196.svg?logo=conventionalcommits&logoColor=white)](https://www.conventionalcommits.org/)
@@ -28,7 +29,7 @@
 [功能特性](#功能特性) · [连接器](#连接器) · [架构](#架构) · [快速开始](#快速开始) · [文档](#文档) · [参与贡献](#参与贡献)
 
 [![试用在线演示](https://img.shields.io/badge/Try_the_live_demo-dopusk.dev%2Fdemo-0969da?style=for-the-badge)](https://dopusk.dev/demo/)
-[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Nottoad/dopusk?quickstart=1)
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/nottoad/dopusk?quickstart=1)
 
 <img alt="dopusk Web 面板：等待审批的权限申请、权限目录与对账报告" src="docs/screens/readme/hero-light.png#gh-light-mode-only" width="100%">
 <img alt="dopusk Web 面板：等待审批的权限申请、权限目录与对账报告" src="docs/screens/readme/hero-dark.png#gh-dark-mode-only" width="100%">
@@ -56,7 +57,7 @@ dopusk 不在工具的登录认证路径中：即使 dopusk 暂时不可用，�
 - **目录与成员导入** — 从目标系统快照将现有群组、团队与角色导入为权限目录草稿，并将现有成员记录为有效授权记录而不中断线上权限，随后可平滑地从 `observe` 过渡到 `enforce`。
 - **哈希链审计日志** — 每次申请、审批决定、授予与回收都在同一数据库事务中写入审计记录；通过数据库角色与触发器强制实现只追加存储，并可使用 `dopusk audit verify` 校验哈希链完整性。
 - **服务身份与智能体密钥** — 为流水线和机器人创建有负责人的非人类身份，适用常规审批、有效期、停用与审计流程；还可在个人资料中为智能体签发一次性限定作用域的 MCP 密钥。
-- **MCP 端点** — 面板地址上的 `POST /mcp`，使用限定作用域凭据供智能体在相同规则与审计约束下读取授权记录、提交申请、审批标准权限项及处理权限漂移（[MCP 端点](docs/MCP.md)）。
+- **MCP 端点** — 面板地址上的 `POST /mcp`，使用限定作用域凭据供智能体在相同规则与审计约束下读取授权记录、查找人员、提交申请、审批标准权限项、处理权限漂移，以及代表管理员在预览后执行离职回收（[MCP 端点](docs/MCP.md)）。
 - **独立于 SSO 登录链路** — 若 dopusk 不可用，已授予的权限仍继续工作；连接器凭据严格隔离在 `worker` 进程中，绝不写入数据库。
 
 ## 连接器
@@ -140,7 +141,7 @@ dopusk 已可供中小型工程团队用于生产环境，已有一套部署在�
 
 ## 快速开始
 
-可以先在浏览器中试用[在线演示](https://dopusk.dev/demo/)：使用虚构数据的面板，无需安装，也不会保存任何内容。点击 [在 Codespaces 中打开](https://codespaces.new/Nottoad/dopusk?quickstart=1) 即可使用示例数据运行最新版本。面板启动后，按[转发地址说明](docs/INSTALL.md#try-it-in-github-codespaces)执行下方的登录与申请体验步骤。
+可以先在浏览器中试用[在线演示](https://dopusk.dev/demo/)：使用虚构数据的面板，无需安装，也不会保存任何内容。点击 [在 Codespaces 中打开](https://codespaces.new/nottoad/dopusk?quickstart=1) 即可使用示例数据运行最新版本。面板启动后，按[转发地址说明](docs/zh/INSTALL.md#在-github-codespaces-中体验)执行下方的登录与申请体验步骤。
 
 本地体验环境通过 Docker Compose 启动 PostgreSQL、Keycloak 测试 realm、Mailpit、GitLab 模拟服务、`api` 与 `worker`。以下步骤将带您从克隆仓库到完成一次由 dopusk 申请、审批并授予权限的全流程。
 
@@ -223,4 +224,4 @@ DCO 签署要求（`git commit -s`，无需签署 CLA）。如需搭建开发环
 
 [Apache License 2.0](LICENSE)。
 
-[//]: # (dopusk-en-source: 390d077ad4741cf3298ef429744420c3a8e52b034b027f28ba1170113a5b32f7)
+[//]: # (dopusk-en-source: 83a9673e1333a5e7d7b76fe611222ed2c9dcdb0ff4b16527d0b3885c2a4d48ae)

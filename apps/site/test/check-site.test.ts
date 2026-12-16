@@ -83,6 +83,10 @@ function buildSite(): void {
   );
   write("robots.txt", "Sitemap: https://dopusk.dev/sitemap.xml\n");
   write(
+    ".well-known/funding-manifest-urls",
+    "https://raw.githubusercontent.com/nottoad/dopusk/main/funding.json\n",
+  );
+  write(
     "demo/index.html",
     '<!doctype html><html><head><script type="module" src="/demo/assets/index.js"></script></head><body></body></html>',
   );
@@ -374,5 +378,38 @@ describe("site:check required pages and CSP scripts", () => {
       "dist/index.html: https://docs.dopusk.dev/NONEXISTENT?x=1 must not contain a query string",
       "dist/index.html: https://docs.dopusk.dev/INSTALL# has an empty fragment #",
     ]);
+  });
+
+  it("rejects a build missing .well-known/funding-manifest-urls", async () => {
+    buildSite();
+    rmSync(join(dist, ".well-known/funding-manifest-urls"));
+    expect(await siteErrors(dist)).toContain(
+      "dist/.well-known/funding-manifest-urls is missing: add it to apps/site/public",
+    );
+  });
+
+  it("rejects an empty .well-known/funding-manifest-urls", async () => {
+    buildSite();
+    write(".well-known/funding-manifest-urls", "\n   \n");
+    expect(await siteErrors(dist)).toContain(
+      "dist/.well-known/funding-manifest-urls has no funding manifest URLs",
+    );
+  });
+
+  it("rejects a non-HTTPS URL in .well-known/funding-manifest-urls", async () => {
+    buildSite();
+    write(".well-known/funding-manifest-urls", "http://example.invalid/funding.json\n");
+    expect(await siteErrors(dist)).toContain(
+      "dist/.well-known/funding-manifest-urls: http://example.invalid/funding.json is not a valid https:// URL",
+    );
+  });
+
+  it("rejects a raw.githubusercontent.com URL pointing to an untracked file", async () => {
+    buildSite();
+    const url = "https://raw.githubusercontent.com/nottoad/dopusk/main/funding-missing.json";
+    write(".well-known/funding-manifest-urls", `${url}\n`);
+    expect(await siteErrors(dist)).toContain(
+      `dist/.well-known/funding-manifest-urls: ${url} points to funding-missing.json, which is not a tracked file`,
+    );
   });
 });
