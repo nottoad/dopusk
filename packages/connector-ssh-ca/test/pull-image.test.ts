@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { type ImagePuller, type PullTimers, pullImage } from "../testing";
+import { type ContainerRuntimeClient, ImageName } from "testcontainers";
+import { type ImagePuller, OPENSSH_IMAGE, type PullTimers, pullImage } from "../testing";
 
 // Shaped like the errors docker-modem raises for a failed registry call.
 function dockerError(statusCode: number, reason: string, cause: string): Error {
@@ -59,6 +60,22 @@ function scriptedPuller(outcomes: Array<Error | "ok" | "never">, now: () => numb
   return { puller, calls };
 }
 
+// Shaped like the testcontainers image client, whose unforced pull checks for the image itself.
+function imageClient() {
+  const pulls: Parameters<ContainerRuntimeClient["image"]["pull"]>[] = [];
+  let presenceChecks = 0;
+  const client: Pick<ContainerRuntimeClient["image"], "exists" | "pull"> = {
+    async exists() {
+      presenceChecks += 1;
+      throw new Error("pullImage checked for the image outside the bounded pull");
+    },
+    async pull(...args) {
+      pulls.push(args);
+    },
+  };
+  return { client, pulls, presenceChecks: () => presenceChecks };
+}
+
 const settleTimers = () => new Promise((resolve) => setImmediate(resolve));
 
 test("an image pull that succeeds first time is attempted once and leaves no timer", async () => {
@@ -70,6 +87,29 @@ test("an image pull that succeeds first time is attempted once and leaves no tim
 
   expect(calls).toHaveLength(1);
   expect(time.now()).toBe(0);
+});
+
+test("an image pull leaves the presence check to the client's bounded pull", async () => {
+  const time = virtualTime();
+  const { client, pulls, presenceChecks } = imageClient();
+
+  const outcome = await pullImage(client, { timeoutMs: 1_000, retryPauseMs: 20 }, time.timers).then(
+    () => "pulled",
+    (error: unknown) => error,
+  );
+
+  expect(presenceChecks()).toBe(0);
+  expect(outcome).toBe("pulled");
+  expect(pulls).toHaveLength(1);
+});
+
+test("an image pull is not forced, so the client checks for the pinned image first", async () => {
+  const time = virtualTime();
+  const { client, pulls } = imageClient();
+
+  await pullImage(client, { timeoutMs: 1_000, retryPauseMs: 20 }, time.timers);
+
+  expect(pulls).toEqual([[ImageName.fromString(OPENSSH_IMAGE)]]);
 });
 
 test("a registry that throttles once is retried after one pause", async () => {
