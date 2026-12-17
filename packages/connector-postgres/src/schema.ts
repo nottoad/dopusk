@@ -6,7 +6,8 @@ export const POSTGRES_CONNECTOR_TYPE = "postgres";
 const RDS_ENDPOINT_MAX_PORT = 65535;
 const RDS_HOSTNAME_RE =
   /^(?:\[[0-9a-f:.]+\]|[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)$/;
-const YANDEX_CLUSTER_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9-]{0,63}$/;
+export const YANDEX_CLUSTER_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9-]{0,63}$/;
+export const YANDEX_DATABASE_NAME_RE = /^[A-Za-z0-9_-]{1,63}$/;
 const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 const FORBIDDEN_YANDEX_HOSTNAMES = new Set([
   "localhost",
@@ -242,7 +243,7 @@ const yandexEndpointSchema = z
 
 const yandexDatabaseNameSchema = z
   .string()
-  .regex(/^[A-Za-z0-9_-]{1,63}$/, "Expected 1 to 63 Latin letters, digits, underscores, or hyphens")
+  .regex(YANDEX_DATABASE_NAME_RE, "Expected 1 to 63 Latin letters, digits, underscores, or hyphens")
   .refine((name) => !["postgres", "template0", "template1"].includes(name), {
     message: "Database name is reserved by Yandex Managed PostgreSQL",
   });

@@ -307,4 +307,97 @@ describe("My access: How to connect on a database grant", () => {
       ),
     ).toBeDefined();
   });
+
+  const UNAVAILABLE =
+    "No command: a value on file has an unsupported format. Contact an administrator.";
+
+  it("builds no command from values outside the format and points to an administrator", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    stubClipboard(writeText);
+    renderMyAccess([
+      mdbGrant({
+        databaseConnection: connection({
+          clusterId: "project blue",
+          databases: ["quarterly reports"],
+          auth: { method: "iam", login: LOGIN, federationId: "identity team" },
+        }),
+      }),
+    ]);
+    const section = await openSection();
+
+    expect(section.queryAllByText(/^yc /)).toEqual([]);
+    expect(section.queryByRole("button", { name: "Copy sign-in command" })).toBeNull();
+    expect(section.queryByRole("button", { name: "Copy connect command" })).toBeNull();
+    expect(section.getAllByText(UNAVAILABLE)).toHaveLength(2);
+    expect(section.getByText("6432")).toBeDefined();
+    expect(section.getByText("app_readonly")).toBeDefined();
+    expect(section.getByText(LOGIN)).toBeDefined();
+    expect(section.getByText("quarterly reports")).toBeDefined();
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["clusterId", { clusterId: "c9q;touch x" }],
+    ["clusterId", { clusterId: "-c9q" }],
+    ["clusterId", { clusterId: `a${"b".repeat(64)}` }],
+    ["database", { databases: ["orders reports"] }],
+    ["database", { databases: ["$(id)"] }],
+    ["database", { databases: ["x".repeat(64)] }],
+    ["database", { databases: ["orders\n"] }],
+    ["federationId", { auth: { method: "iam" as const, login: LOGIN, federationId: "bpf`id`" } }],
+    ["federationId", { auth: { method: "iam" as const, login: LOGIN, federationId: "-bpf" } }],
+  ])("offers no command for a %s outside the format (%j)", async (field, overrides) => {
+    renderMyAccess([mdbGrant({ databaseConnection: connection(overrides) })]);
+    const section = await openSection();
+
+    const remaining =
+      field === "federationId"
+        ? `yc managed-postgresql connect --id ${CLUSTER_ID} --db=orders`
+        : `yc init --federation-id=${FEDERATION_ID}`;
+    expect(section.queryAllByText(/^yc /).map((node) => node.textContent)).toEqual([remaining]);
+    expect(section.getAllByText(UNAVAILABLE)).toHaveLength(1);
+  });
+
+  it("keeps the longest allowed values and builds their commands", async () => {
+    const clusterId = `a${"b".repeat(63)}`;
+    const database = "d".repeat(63);
+    renderMyAccess([
+      mdbGrant({
+        databaseConnection: connection({
+          clusterId,
+          databases: [database],
+          auth: { method: "iam", login: LOGIN, federationId: clusterId },
+        }),
+      }),
+    ]);
+    const section = await openSection();
+
+    expect(section.getByText(`yc init --federation-id=${clusterId}`)).toBeDefined();
+    expect(
+      section.getByText(`yc managed-postgresql connect --id ${clusterId} --db=${database}`),
+    ).toBeDefined();
+    expect(section.queryByText(UNAVAILABLE)).toBeNull();
+  });
+
+  it("builds a command only for the databases inside the format", async () => {
+    renderMyAccess([
+      mdbGrant({ databaseConnection: connection({ databases: ["quarterly reports", "billing"] }) }),
+    ]);
+    const section = await openSection();
+
+    expect(section.queryByText(/--db=/)).toBeNull();
+    expect(section.getByText(UNAVAILABLE)).toBeDefined();
+    expect(section.queryByRole("button", { name: "Copy connect command" })).toBeNull();
+
+    const choice = section.getByRole("radiogroup", { name: "Database for the command" });
+    fireEvent.click(within(choice).getByRole("radio", { name: "billing" }));
+    expect(
+      section.getByText(`yc managed-postgresql connect --id ${CLUSTER_ID} --db=billing`),
+    ).toBeDefined();
+    expect(section.queryByText(UNAVAILABLE)).toBeNull();
+
+    fireEvent.click(within(choice).getByRole("radio", { name: "quarterly reports" }));
+    expect(section.queryByText(/--db=/)).toBeNull();
+    expect(section.getByText(UNAVAILABLE)).toBeDefined();
+  });
 });

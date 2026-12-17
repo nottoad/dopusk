@@ -168,6 +168,8 @@ export const myAccess = {
   "myAccess.connection.copyConnectAria": "Копировать команду подключения",
   "myAccess.connection.copied": "Команда скопирована",
   "myAccess.connection.copyFailed": "Буфер обмена недоступен. Выделите и\u00a0скопируйте команду.",
+  "myAccess.connection.commandUnavailable":
+    "Команды нет: сохранённое значение имеет недопустимый формат. Обратитесь к\u00a0администратору.",
   "myAccess.connection.guiTitle": "Графические клиенты",
   "myAccess.connection.guiDbeaver":
     "DBeaver: новое подключение PostgreSQL → Main → Host, Port, Database и\u00a0Username (Ваш логин в\u00a0базе). На\u00a0вкладке SSL включите SSL, выберите режим verify-full и\u00a0укажите файл сертификата CA как root certificate.",

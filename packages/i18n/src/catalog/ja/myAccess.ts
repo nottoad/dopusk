@@ -171,6 +171,8 @@ export const myAccess = {
   "myAccess.connection.copied": "コマンドをコピーしました",
   "myAccess.connection.copyFailed":
     "クリップボードを利用できません。コマンドを選択してコピーしてください。",
+  "myAccess.connection.commandUnavailable":
+    "コマンドを表示できません。保存されている値の形式に対応していません。管理者に連絡してください。",
   "myAccess.connection.guiTitle": "GUIクライアント",
   "myAccess.connection.guiDbeaver":
     "DBeaver：新しいPostgreSQL接続 → Main → Host、Port、Database、Username（データベースのログイン名）を入力します。SSLタブでSSLを有効にし、モードをverify-fullに、root certificateをCAファイルに設定します。",

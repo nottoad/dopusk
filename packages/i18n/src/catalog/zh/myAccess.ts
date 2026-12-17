@@ -157,6 +157,7 @@ export const myAccess = {
   "myAccess.connection.copyConnectAria": "复制连接命令",
   "myAccess.connection.copied": "命令已复制",
   "myAccess.connection.copyFailed": "剪贴板不可用。选中命令并复制。",
+  "myAccess.connection.commandUnavailable": "没有命令：已保存的值格式不受支持。请联系管理员。",
   "myAccess.connection.guiTitle": "图形客户端",
   "myAccess.connection.guiDbeaver":
     "DBeaver：新建 PostgreSQL 连接 → Main → 填写 Host、Port、Database 和 Username（您的数据库登录名）。在 SSL 选项卡中启用 SSL，模式选 verify-full，并将 CA 文件设为 root certificate。",

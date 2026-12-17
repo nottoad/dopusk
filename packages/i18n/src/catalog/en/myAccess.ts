@@ -166,6 +166,8 @@ export const myAccess = {
   "myAccess.connection.copyConnectAria": "Copy connect command",
   "myAccess.connection.copied": "Command copied",
   "myAccess.connection.copyFailed": "Clipboard unavailable. Select and copy the command.",
+  "myAccess.connection.commandUnavailable":
+    "No command: a value on file has an unsupported format. Contact an administrator.",
   "myAccess.connection.guiTitle": "GUI clients",
   "myAccess.connection.guiDbeaver":
     "DBeaver: new PostgreSQL connection → Main → Host, Port, Database, and Username (your database login). Under SSL, turn on SSL, set the mode to verify-full, and the root certificate to the CA file.",

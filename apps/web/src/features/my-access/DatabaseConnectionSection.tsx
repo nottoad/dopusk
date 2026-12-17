@@ -1,3 +1,4 @@
+import { YANDEX_CLUSTER_ID_RE, YANDEX_DATABASE_NAME_RE } from "@dopusk/connector-postgres/schema";
 import type { MyGrant } from "@dopusk/contract";
 import { Button, RadioGroup } from "@dopusk/ui";
 import { useState } from "react";
@@ -41,6 +42,19 @@ export function DatabaseConnectionSection({ connection }: { connection: Database
   const { clusterId, host, port, directTls, databases, role, auth } = connection;
   const databaseIndex = Math.max(0, databases?.indexOf(chosen ?? "") ?? 0);
   const database = databases?.[databaseIndex];
+  const signInCommand =
+    auth.federationId && YANDEX_CLUSTER_ID_RE.test(auth.federationId)
+      ? `yc init --federation-id=${auth.federationId}`
+      : undefined;
+  const connectCommand =
+    database !== undefined &&
+    YANDEX_CLUSTER_ID_RE.test(clusterId) &&
+    YANDEX_DATABASE_NAME_RE.test(database)
+      ? `yc managed-postgresql connect --id ${clusterId} --db=${database}`
+      : undefined;
+  const commandUnavailable = (
+    <p className="mu m-0">{t("myAccess.connection.commandUnavailable")}</p>
+  );
 
   return (
     <details className="sunk mt-ui-8 p-ui-12 min-w-0">
@@ -102,10 +116,14 @@ export function DatabaseConnectionSection({ connection }: { connection: Database
           {auth.federationId ? (
             <>
               <p className="m-0">{t("myAccess.connection.signIn")}</p>
-              <CommandBlock
-                command={`yc init --federation-id=${auth.federationId}`}
-                copyLabel={t("myAccess.connection.copySignInAria")}
-              />
+              {signInCommand ? (
+                <CommandBlock
+                  command={signInCommand}
+                  copyLabel={t("myAccess.connection.copySignInAria")}
+                />
+              ) : (
+                commandUnavailable
+              )}
             </>
           ) : (
             <p className="m-0">{t("myAccess.connection.signInOwnProfile")}</p>
@@ -121,11 +139,15 @@ export function DatabaseConnectionSection({ connection }: { connection: Database
                   options={databases.map((name, index) => ({ value: String(index), label: name }))}
                 />
               ) : null}
-              <CommandBlock
-                key={database}
-                command={`yc managed-postgresql connect --id ${clusterId} --db=${database}`}
-                copyLabel={t("myAccess.connection.copyConnectAria")}
-              />
+              {connectCommand ? (
+                <CommandBlock
+                  key={database}
+                  command={connectCommand}
+                  copyLabel={t("myAccess.connection.copyConnectAria")}
+                />
+              ) : (
+                commandUnavailable
+              )}
             </>
           ) : null}
         </div>
