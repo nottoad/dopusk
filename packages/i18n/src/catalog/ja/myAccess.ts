@@ -177,7 +177,7 @@ export const myAccess = {
   "myAccess.connection.guiDbeaver":
     "DBeaver：新しいPostgreSQL接続 → Main → Host、Port、Database、Username（データベースのログイン名）を入力します。SSLタブでSSLを有効にし、モードをverify-fullに、root certificateをCAファイルに設定します。",
   "myAccess.connection.guiDatagrip":
-    "DataGrip：新しいPostgreSQLデータソース → General → Host、Port、Database、User（データベースのログイン名）を入力します。SSH/SSLタブでSSLを有効にし、モードをverify-fullに、CAファイルを設定します。",
+    "DataGrip：新しいPostgreSQLデータソース → General → Host、Port、Database、User（データベースのログイン名）を入力します。SSH/SSLタブでSSLを有効にし、モードをFull Verification（verify-full）に、CAファイルを設定します。",
   "myAccess.connection.guiCaveat":
     "IAMで確認済みの方法はyc managed-postgresql connectです。GUIクライアントからIAMで直接サインインできることは確認していません。",
   "myAccess.bundles.title": "アクセスパッケージ",

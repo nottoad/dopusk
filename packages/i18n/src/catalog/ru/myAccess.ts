@@ -174,7 +174,7 @@ export const myAccess = {
   "myAccess.connection.guiDbeaver":
     "DBeaver: новое подключение PostgreSQL → Main → Host, Port, Database и\u00a0Username (Ваш логин в\u00a0базе). На\u00a0вкладке SSL включите SSL, выберите режим verify-full и\u00a0укажите файл сертификата CA как root certificate.",
   "myAccess.connection.guiDatagrip":
-    "DataGrip: новый источник данных PostgreSQL → General → Host, Port, Database и\u00a0User (Ваш логин в\u00a0базе). На\u00a0вкладке SSH/SSL включите SSL, выберите режим verify-full и\u00a0укажите файл сертификата CA.",
+    "DataGrip: новый источник данных PostgreSQL → General → Host, Port, Database и\u00a0User (Ваш логин в\u00a0базе). На\u00a0вкладке SSH/SSL включите SSL, выберите режим Full Verification (verify-full) и\u00a0укажите файл сертификата CA.",
   "myAccess.connection.guiCaveat":
     "Проверенный способ для\u00a0IAM\u00a0— yc managed-postgresql connect. Вход из\u00a0графического клиента через IAM не\u00a0подтверждён.",
   "myAccess.bundles.title": "Пакеты",

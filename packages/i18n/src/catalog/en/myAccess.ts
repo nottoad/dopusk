@@ -172,7 +172,7 @@ export const myAccess = {
   "myAccess.connection.guiDbeaver":
     "DBeaver: new PostgreSQL connection → Main → Host, Port, Database, and Username (your database login). Under SSL, turn on SSL, set the mode to verify-full, and the root certificate to the CA file.",
   "myAccess.connection.guiDatagrip":
-    "DataGrip: new PostgreSQL data source → General → Host, Port, Database, and User (your database login). Under SSH/SSL, turn on SSL, set the mode to verify-full, and the CA file to the CA certificate.",
+    "DataGrip: new PostgreSQL data source → General → Host, Port, Database, and User (your database login). Under SSH/SSL, turn on SSL, set the mode to Full Verification (verify-full), and the CA file to the CA certificate.",
   "myAccess.connection.guiCaveat":
     "The way checked for IAM is yc managed-postgresql connect. Signing in from a GUI client with IAM isn’t confirmed.",
   "myAccess.bundles.title": "Access packages",

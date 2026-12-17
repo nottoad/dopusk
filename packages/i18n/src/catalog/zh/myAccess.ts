@@ -162,7 +162,7 @@ export const myAccess = {
   "myAccess.connection.guiDbeaver":
     "DBeaver：新建 PostgreSQL 连接 → Main → 填写 Host、Port、Database 和 Username（您的数据库登录名）。在 SSL 选项卡中启用 SSL，模式选 verify-full，并将 CA 文件设为 root certificate。",
   "myAccess.connection.guiDatagrip":
-    "DataGrip：新建 PostgreSQL 数据源 → General → 填写 Host、Port、Database 和 User（您的数据库登录名）。在 SSH/SSL 选项卡中启用 SSL，模式选 verify-full，并选择 CA 文件。",
+    "DataGrip：新建 PostgreSQL 数据源 → General → 填写 Host、Port、Database 和 User（您的数据库登录名）。在 SSH/SSL 选项卡中启用 SSL，模式选 Full Verification（verify-full），并选择 CA 文件。",
   "myAccess.connection.guiCaveat":
     "已验证的 IAM 连接方式是 yc managed-postgresql connect。通过 IAM 直接从图形客户端登录尚未得到确认。",
   "myAccess.bundles.title": "访问包",

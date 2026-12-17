@@ -57,7 +57,7 @@ When GitHub sends an invitation for granted organization or team access, sign in
 On an active grant for a Yandex Managed PostgreSQL database, **My access** shows a **How to connect** section under the resource name. Expand it to see:
 
 - **Host** and **Port**: the primary host of the cluster and port `6432`.
-- **TLS**: connections use `verify-full`. The **CA certificate** link opens the public [Yandex Cloud CA](https://storage.yandexcloud.net/cloud-certs/CA.pem).
+- **TLS**: the settings for a direct connection, for example from a GUI client: mode `verify-full` and the CA file. The **CA certificate** link opens the public [Yandex Cloud CA](https://storage.yandexcloud.net/cloud-certs/CA.pem). The `yc` commands below need neither.
 - **Databases**: the databases your administrator listed for the system, in that order.
 - **Role**: the database role of this access item.
 - **Database login**: the login of your account in the database.
@@ -77,6 +77,7 @@ If the data is incomplete, the section says what is missing:
 
 - **No databases listed:** it shows no connect command. Ask an administrator to list the databases.
 - **No database login:** it asks you to contact an administrator, because your login in the database is not known yet. The other values stay visible.
+- **A value in an unsupported format:** it shows a note to contact an administrator in place of the command that would contain the value, whether it is the federation ID, the cluster ID or a database name. The other values stay visible.
 
 ### Connecting over SSH
 
