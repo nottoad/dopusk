@@ -1,7 +1,7 @@
 import { YANDEX_CLUSTER_ID_RE, YANDEX_DATABASE_NAME_RE } from "@dopusk/connector-postgres/schema";
 import type { MyGrant } from "@dopusk/contract";
 import { Button, RadioGroup } from "@dopusk/ui";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useI18n } from "../../lib/i18n";
 
 type DatabaseConnection = NonNullable<MyGrant["databaseConnection"]>;
@@ -11,26 +11,36 @@ export interface DatabaseConnectionUi {
   database?: string;
 }
 
-function CommandBlock({ command, copyLabel }: { command: string; copyLabel: string }) {
-  const { t } = useI18n();
-  const [result, setResult] = useState<{ command: string; kind: "copied" | "copyFailed" }>();
-  const status = result?.command === command ? result.kind : undefined;
+interface CopyResult {
+  attempt: number;
+  text: string;
+  kind: "copied" | "copyFailed";
+}
 
-  async function copy() {
-    let kind: "copied" | "copyFailed" = "copied";
-    try {
-      await navigator.clipboard.writeText(command);
-    } catch {
-      kind = "copyFailed";
-    }
-    setResult({ command, kind });
-  }
+function CommandBlock({
+  command,
+  copyLabel,
+  copy,
+  onCopy,
+}: {
+  command: string;
+  copyLabel: string;
+  copy: CopyResult | undefined;
+  onCopy: (text: string) => Promise<void>;
+}) {
+  const { t } = useI18n();
+  const status = copy?.text === command ? copy.kind : undefined;
 
   return (
     <div className="min-w-0">
       <div className="row items-start gap-ui-8">
         <code className="mono13 min-w-0 flex-1 whitespace-pre-wrap break-words">{command}</code>
-        <Button variant="secondary" size="sm" aria-label={copyLabel} onClick={() => void copy()}>
+        <Button
+          variant="secondary"
+          size="sm"
+          aria-label={copyLabel}
+          onClick={() => void onCopy(command)}
+        >
           {t("myAccess.connection.copy")}
         </Button>
       </div>
@@ -55,6 +65,22 @@ export function DatabaseConnectionSection({
   onUiChange: (patch: DatabaseConnectionUi) => void;
 }) {
   const { t } = useI18n();
+  const copyAttempt = useRef(0);
+  const [copy, setCopy] = useState<CopyResult>();
+
+  async function copyCommand(text: string) {
+    const attempt = ++copyAttempt.current;
+    setCopy(undefined);
+    let kind: CopyResult["kind"] = "copied";
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      kind = "copyFailed";
+    }
+    const result = { attempt, text, kind };
+    if (result.attempt === copyAttempt.current) setCopy(result);
+  }
+
   const { clusterId, host, port, directTls, databases, role, auth } = connection;
   const databaseIndex = Math.max(0, databases?.indexOf(ui?.database ?? "") ?? 0);
   const database = databases?.[databaseIndex];
@@ -144,6 +170,8 @@ export function DatabaseConnectionSection({
                 <CommandBlock
                   command={signInCommand}
                   copyLabel={t("myAccess.connection.copySignInAria")}
+                  copy={copy}
+                  onCopy={copyCommand}
                 />
               ) : (
                 commandUnavailable
@@ -172,6 +200,8 @@ export function DatabaseConnectionSection({
                 <CommandBlock
                   command={connectCommand}
                   copyLabel={t("myAccess.connection.copyConnectAria")}
+                  copy={copy}
+                  onCopy={copyCommand}
                 />
               ) : (
                 commandUnavailable

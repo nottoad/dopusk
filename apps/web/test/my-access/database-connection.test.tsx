@@ -524,34 +524,108 @@ describe("My access: How to connect on a database grant", () => {
     ).toBeDefined();
   });
 
-  it("drops the copied status when a refresh changes the command", async () => {
-    stubClipboard(vi.fn().mockResolvedValue(undefined));
-    let items = [mdbGrant({ databaseConnection: connection({ databases: ["orders"] }) })];
-    const { queryClient } = renderMyAccess(() => items);
-    const opened = await openSection();
-    fireEvent.click(opened.getByRole("button", { name: "Copy sign-in command" }));
-    fireEvent.click(opened.getByRole("button", { name: "Copy connect command" }));
-    await waitFor(() => expect(opened.getAllByText("Command copied")).toHaveLength(2));
+  it("keeps the successful copy status when an earlier write rejects", async () => {
+    const ordersCopy = Promise.withResolvers<void>();
+    const billingCopy = Promise.withResolvers<void>();
+    const writeText = vi
+      .fn()
+      .mockReturnValueOnce(ordersCopy.promise)
+      .mockReturnValueOnce(billingCopy.promise);
+    stubClipboard(writeText);
+    renderMyAccess([mdbGrant()]);
+    const section = await openSection();
+    const copyConnect = section.getByRole("button", { name: "Copy connect command" });
 
-    const clusterId = "c9q00000000000000001";
-    items = [
-      mdbGrant({
-        databaseConnection: connection({
-          clusterId,
-          databases: ["orders"],
-          auth: { method: "iam", login: LOGIN, federationId: "bpf00000000000000001" },
-        }),
-      }),
-    ];
-    await refresh(queryClient);
+    fireEvent.click(copyConnect);
+    fireEvent.click(section.getByRole("radio", { name: "billing" }));
+    fireEvent.click(copyConnect);
+    expect(writeText.mock.calls).toEqual([
+      [`yc managed-postgresql connect --id ${CLUSTER_ID} --db=orders`],
+      [`yc managed-postgresql connect --id ${CLUSTER_ID} --db=billing`],
+    ]);
 
-    const { section } = await currentSection();
-    await section.findByText(`yc managed-postgresql connect --id ${clusterId} --db=orders`);
-    expect(section.queryByText("Command copied")).toBeNull();
+    await act(async () => billingCopy.resolve());
+    expect(connectStatus(section).textContent).toBe("Command copied");
+    await act(async () => ordersCopy.reject(new Error("denied")));
+
+    expect(section.getAllByRole("status").map((region) => region.textContent)).toEqual([
+      "",
+      "Command copied",
+    ]);
+  });
+
+  it("only confirms the sign-in copy when returning to a previously copied database", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    stubClipboard(writeText);
+    renderMyAccess([mdbGrant()]);
+    const section = await openSection();
 
     fireEvent.click(section.getByRole("button", { name: "Copy connect command" }));
     await waitFor(() => expect(connectStatus(section).textContent).toBe("Command copied"));
+    fireEvent.click(section.getByRole("radio", { name: "billing" }));
+    expect(section.queryByText("Command copied")).toBeNull();
+    fireEvent.click(section.getByRole("button", { name: "Copy sign-in command" }));
+    await section.findByText("Command copied");
+    fireEvent.click(section.getByRole("radio", { name: "orders" }));
+
+    expect(writeText.mock.calls).toEqual([
+      [`yc managed-postgresql connect --id ${CLUSTER_ID} --db=orders`],
+      [`yc init --federation-id=${FEDERATION_ID}`],
+    ]);
+    expect(section.getAllByRole("status").map((region) => region.textContent)).toEqual([
+      "Command copied",
+      "",
+    ]);
   });
+
+  it("replaces a successful sign-in copy status with a failed connect copy status", async () => {
+    stubClipboard(
+      vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("denied")),
+    );
+    renderMyAccess([mdbGrant()]);
+    const section = await openSection();
+
+    fireEvent.click(section.getByRole("button", { name: "Copy sign-in command" }));
+    await section.findByText("Command copied");
+    fireEvent.click(section.getByRole("button", { name: "Copy connect command" }));
+    await section.findByText("Clipboard unavailable. Select and copy the command.");
+
+    expect(section.getAllByRole("status").map((region) => region.textContent)).toEqual([
+      "",
+      "Clipboard unavailable. Select and copy the command.",
+    ]);
+  });
+
+  it.each(["sign-in", "connect"])(
+    "drops the copied status when a refresh changes the %s command",
+    async (command) => {
+      stubClipboard(vi.fn().mockResolvedValue(undefined));
+      let items = [mdbGrant({ databaseConnection: connection({ databases: ["orders"] }) })];
+      const { queryClient } = renderMyAccess(() => items);
+      const opened = await openSection();
+      fireEvent.click(opened.getByRole("button", { name: `Copy ${command} command` }));
+      await opened.findByText("Command copied");
+
+      const clusterId = "c9q00000000000000001";
+      items = [
+        mdbGrant({
+          databaseConnection: connection({
+            clusterId,
+            databases: ["orders"],
+            auth: { method: "iam", login: LOGIN, federationId: "bpf00000000000000001" },
+          }),
+        }),
+      ];
+      await refresh(queryClient);
+
+      const { section } = await currentSection();
+      await section.findByText(`yc managed-postgresql connect --id ${clusterId} --db=orders`);
+      expect(section.queryByText("Command copied")).toBeNull();
+
+      fireEvent.click(section.getByRole("button", { name: "Copy connect command" }));
+      await waitFor(() => expect(connectStatus(section).textContent).toBe("Command copied"));
+    },
+  );
 
   it("does not show a late copy result for a command that has changed", async () => {
     let finishCopy: () => void = () => undefined;
