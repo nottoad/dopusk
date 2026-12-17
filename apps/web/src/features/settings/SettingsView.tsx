@@ -103,12 +103,14 @@ export function SettingsView() {
     undefined,
   );
 
-  const syncedRevisionRef = useRef<number | null>(null);
-  const preserveEditsOnReloadRef = useRef(false);
   const allowNextNavigationRef = useRef(false);
 
   const serverData = settingsQuery.data;
-  const serverSettings = serverData?.settings ?? DEFAULT_ADMIN_SETTINGS;
+  // Settings the form is based on. They stay behind serverData while a background refetch brings a
+  // new revision and the form holds edits, so the edits are diffed against what they started from.
+  const [syncedData, setSyncedData] = useState<AdminSettingsResponse | null>(null);
+  const baselineData = syncedData ?? serverData;
+  const serverSettings = baselineData?.settings ?? DEFAULT_ADMIN_SETTINGS;
 
   const form = useForm({
     defaultValues: adminSettingsToFormValues(serverSettings),
@@ -117,27 +119,27 @@ export function SettingsView() {
   const values = useStore(form.store, (state) => state.values);
 
   useEffect(() => {
-    if (!serverData) return;
-    if (preserveEditsOnReloadRef.current) {
-      preserveEditsOnReloadRef.current = false;
-      syncedRevisionRef.current = serverData.revision;
+    if (!serverData || syncedData?.revision === serverData.revision) return;
+    if (syncedData && getModifiedFieldSet(syncedData.settings, form.state.values).size > 0) {
+      setConflictState((current) => current ?? {});
       return;
     }
-    if (syncedRevisionRef.current !== serverData.revision) {
-      syncedRevisionRef.current = serverData.revision;
-      form.reset(adminSettingsToFormValues(serverData.settings));
-      setSubmitAttempted(false);
-    }
-  }, [form, serverData]);
+    setSyncedData(serverData);
+    form.reset(adminSettingsToFormValues(serverData.settings));
+    setSubmitAttempted(false);
+  }, [form, serverData, syncedData]);
 
   const body = useMemo(
-    () => serverData && buildUpdateSettingsBody(serverData.settings, values, serverData.revision),
-    [serverData, values],
+    () =>
+      baselineData && buildUpdateSettingsBody(baselineData.settings, values, baselineData.revision),
+    [baselineData, values],
   );
   const modifiedFields = useMemo(
     () =>
-      serverData ? getModifiedFieldSet(serverData.settings, values) : new Set<SettingsFieldId>(),
-    [serverData, values],
+      baselineData
+        ? getModifiedFieldSet(baselineData.settings, values)
+        : new Set<SettingsFieldId>(),
+    [baselineData, values],
   );
 
   const validationErrors: SettingsValidationErrors = useMemo(
@@ -276,7 +278,7 @@ export function SettingsView() {
   };
 
   const diffEntries: SettingsDiffEntry[] = useMemo(() => {
-    if (!serverData) return [];
+    if (!baselineData) return [];
     const entries: SettingsDiffEntry[] = [];
 
     if (modifiedFields.has("accessVisibility")) {
@@ -489,7 +491,7 @@ export function SettingsView() {
     }
 
     return entries;
-  }, [modifiedFields, serverData, serverSettings, values, locale, t]);
+  }, [modifiedFields, baselineData, serverSettings, values, locale, t]);
 
   const dirtyCount = diffEntries.length;
   const unsavedCount = dirtyCount + Number(roleLevelsDirty);
@@ -567,8 +569,8 @@ export function SettingsView() {
   };
 
   const tighteningWarnings = useMemo(
-    () => (serverData ? getTighteningWarnings(serverSettings, values) : []),
-    [serverData, serverSettings, values],
+    () => (baselineData ? getTighteningWarnings(serverSettings, values) : []),
+    [baselineData, serverSettings, values],
   );
 
   const warningText = useSettingsWarningText();
@@ -592,7 +594,8 @@ export function SettingsView() {
   };
 
   const handleReset = () => {
-    form.reset(adminSettingsToFormValues(serverSettings));
+    if (serverData) setSyncedData(serverData);
+    form.reset(adminSettingsToFormValues(serverData?.settings ?? serverSettings));
     domainDraft.reset();
     setServerDomainError(undefined);
     setSubmitAttempted(false);
@@ -604,10 +607,10 @@ export function SettingsView() {
 
   const handleReloadAfterConflict = async () => {
     const prevSnapshot = serverSettings;
-    preserveEditsOnReloadRef.current = true;
     const result = await settingsQuery.refetch();
     if (result.isSuccess && result.data) {
       const rebased = rebaseFormValues(prevSnapshot, result.data.settings, form.state.values);
+      setSyncedData(result.data);
       // Not form.reset: an untouched form would be overwritten by defaultValues on the next render.
       for (const key of Object.keys(rebased) as (keyof SettingsFormValues)[]) {
         form.setFieldValue(key, rebased[key]);
@@ -615,9 +618,7 @@ export function SettingsView() {
       setPreviousServerSettings(prevSnapshot);
       setConflictState(null);
       setShowServerComparison(true);
-      return;
     }
-    preserveEditsOnReloadRef.current = false;
   };
 
   const handleConfirmSave = () => {
@@ -632,8 +633,7 @@ export function SettingsView() {
         setShowServerComparison(false);
         setPreviousServerSettings(null);
         setSubmitAttempted(false);
-        syncedRevisionRef.current = updated.revision;
-        queryClient.setQueryData<AdminSettingsResponse>(settingsKeys.admin, (prev) =>
+        const saved = queryClient.setQueryData<AdminSettingsResponse>(settingsKeys.admin, (prev) =>
           prev
             ? {
                 ...prev,
@@ -644,6 +644,7 @@ export function SettingsView() {
               }
             : prev,
         );
+        if (saved) setSyncedData(saved);
         void queryClient.invalidateQueries({ queryKey: settingsKeys.effective });
         if (body.settings.telemetry) {
           void queryClient.invalidateQueries({ queryKey: settingsKeys.admin });

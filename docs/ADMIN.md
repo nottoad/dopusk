@@ -130,7 +130,7 @@ When a provider is removed from the configuration, its methods stay listed (with
 
 ## Admin settings
 
-Open **Settings** (`/admin/settings`) to manage working rules stored in PostgreSQL. Changes apply immediately after confirmation ("Was → Will be") and are logged in the audit log. Concurrent edits are guarded by `revision`: if another administrator saves first, reload settings before retrying.
+Open **Settings** (`/admin/settings`) to manage working rules stored in PostgreSQL. Changes apply immediately after confirmation ("Was → Will be") and are logged in the audit log. Concurrent edits are guarded by `revision`: if another administrator saves first, reload settings before retrying. The same applies when the settings change on the server while the form holds unsaved edits, for example when you answer the usage statistics notice: the form keeps your edits, shows the conflict notice and replaces **Save** with **Reload**, which takes the new server values for the fields you did not edit. A form without edits takes the new values at once.
 
 | Section | Setting | Default | Options / notes |
 |---|---|---|---|
