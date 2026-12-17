@@ -45,7 +45,8 @@ import { accessLevelLabel } from "../request-form/accessLevel";
 import { RetryRevokeButton } from "../resource-card/RetryRevokeButton";
 import { BlockErrorState, LostConnectionBanner } from "../shell/StateScreens";
 import { ChangeGrantLevelDialog } from "./ChangeGrantLevelDialog";
-import { DatabaseConnectionSection, type DatabaseConnectionUi } from "./DatabaseConnectionSection";
+import { type DatabaseConnectionUi, reconcileConnectionUi } from "./connectionUi";
+import { DatabaseConnectionSection } from "./DatabaseConnectionSection";
 import { ExtendGrantDialog } from "./ExtendGrantDialog";
 import { GiveUpGrantDialog } from "./GiveUpGrantDialog";
 import {
@@ -191,6 +192,12 @@ export function MyAccessView({
       ),
     [sortedActive, serverTimeMs],
   );
+
+  useEffect(() => {
+    if (activeQuery.data) {
+      setConnectionUi((prev) => reconcileConnectionUi(prev, allActive));
+    }
+  }, [activeQuery.data, allActive]);
 
   useEffect(() => {
     if (!extendGrantId || !activeQuery.data) return;

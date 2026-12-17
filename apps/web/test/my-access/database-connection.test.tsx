@@ -505,7 +505,7 @@ describe("My access: How to connect on a database grant", () => {
     ).toBeDefined();
   });
 
-  it("falls back to the first database when the chosen one is no longer listed", async () => {
+  it("keeps the first database selected after the removed choice returns", async () => {
     let items = [mdbGrant()];
     const { queryClient } = renderMyAccess(() => items);
     const opened = await openSection();
@@ -516,12 +516,45 @@ describe("My access: How to connect on a database grant", () => {
 
     const { details, section } = await currentSection();
     expect(details.open).toBe(true);
+    expect(await section.findByRole("radio", { name: "reports" })).toBeDefined();
+    expect(section.getByRole("radio", { name: "orders" }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+
+    items = [
+      mdbGrant({ databaseConnection: connection({ databases: ["orders", "reports", "billing"] }) }),
+    ];
+    await refresh(queryClient);
+
+    expect(await section.findByRole("radio", { name: "billing" })).toBeDefined();
+    expect(details.open).toBe(true);
     expect(section.getByRole("radio", { name: "orders" }).getAttribute("aria-checked")).toBe(
       "true",
     );
     expect(
       section.getByText(`yc managed-postgresql connect --id ${CLUSTER_ID} --db=orders`),
     ).toBeDefined();
+  });
+
+  it("starts with a closed section and the default database when a grant returns", async () => {
+    let items = [mdbGrant(), plainGrant()];
+    const { queryClient } = renderMyAccess(() => items);
+    const opened = await openSection();
+    fireEvent.click(opened.getByRole("radio", { name: "billing" }));
+
+    items = [plainGrant()];
+    await refresh(queryClient);
+    await waitFor(() => expect(screen.queryByText("How to connect")).toBeNull());
+
+    items = [mdbGrant(), plainGrant()];
+    await refresh(queryClient);
+
+    const { details } = await currentSection();
+    expect(details.open).toBe(false);
+    const section = await openSection();
+    expect(section.getByRole("radio", { name: "orders" }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
   });
 
   it("keeps the successful copy status when an earlier write rejects", async () => {

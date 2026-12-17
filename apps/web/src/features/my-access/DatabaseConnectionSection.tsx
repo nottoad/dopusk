@@ -3,13 +3,9 @@ import type { MyGrant } from "@dopusk/contract";
 import { Button, RadioGroup } from "@dopusk/ui";
 import { useRef, useState } from "react";
 import { useI18n } from "../../lib/i18n";
+import type { DatabaseConnectionUi } from "./connectionUi";
 
 type DatabaseConnection = NonNullable<MyGrant["databaseConnection"]>;
-
-export interface DatabaseConnectionUi {
-  open?: boolean;
-  database?: string;
-}
 
 interface CopyResult {
   attempt: number;
@@ -82,7 +78,8 @@ export function DatabaseConnectionSection({
   }
 
   const { clusterId, host, port, directTls, databases, role, auth } = connection;
-  const databaseIndex = Math.max(0, databases?.indexOf(ui?.database ?? "") ?? 0);
+  const selectedIndex = databases?.indexOf(ui?.database ?? "") ?? -1;
+  const databaseIndex = selectedIndex === -1 ? 0 : selectedIndex;
   const database = databases?.[databaseIndex];
   const signInCommand =
     auth.federationId && YANDEX_CLUSTER_ID_RE.test(auth.federationId)
