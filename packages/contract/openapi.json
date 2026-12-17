@@ -33744,6 +33744,88 @@
                             "type": "string",
                             "minLength": 1
                           },
+                          "databaseConnection": {
+                            "type": "object",
+                            "properties": {
+                              "provider": {
+                                "type": "string",
+                                "const": "yandex_mdb"
+                              },
+                              "clusterId": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "host": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "port": {
+                                "type": "number",
+                                "const": 6432
+                              },
+                              "directTls": {
+                                "type": "object",
+                                "properties": {
+                                  "mode": {
+                                    "type": "string",
+                                    "const": "verify-full"
+                                  },
+                                  "caUrl": {
+                                    "type": "string",
+                                    "format": "uri"
+                                  }
+                                },
+                                "required": [
+                                  "mode",
+                                  "caUrl"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "databases": {
+                                "minItems": 1,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "role": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "auth": {
+                                "type": "object",
+                                "properties": {
+                                  "method": {
+                                    "type": "string",
+                                    "const": "iam"
+                                  },
+                                  "login": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "federationId": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "method"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "provider",
+                              "clusterId",
+                              "host",
+                              "port",
+                              "directTls",
+                              "role",
+                              "auth"
+                            ],
+                            "additionalProperties": false
+                          },
                           "validFrom": {
                             "type": "string",
                             "format": "date-time",
