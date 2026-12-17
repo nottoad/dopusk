@@ -17,9 +17,9 @@ In **Catalog management**, create or edit the item:
 - Set **Group path** and select any **Realm roles** and **Client roles** the group needs. See [Keycloak groups and roles](./ADMIN.md#groups-roles-and-target-objects).
 - Choose **Privileged** under **Approval class** for administrator approval. Choose **2 approvals** under **Number of approvals** if two people must approve. For **Standard** access, see [item owners and approval settings](./ADMIN.md#access-items-and-durations).
 - Under **Duration**, choose **Custom duration** and enter whole days. For example, set **Default duration (days)** to 1 and **Maximum (days)** to 7.
-- Set **Reconciliation mode** to **Observe** for a new item. For an imported draft, leave **Off** until the member import. Turn on **Can be requested in the catalog** in step 5.
+- Set **Reconciliation mode** to **Observe** for a new item. For an imported draft, leave **Off** until the member import. A new item has **Can be requested in the catalog** turned on by default: clear it now and turn it on in step 5.
 
-Creating an item or changing its group path or roles queues an apply job after a successful save. For those changes, check the **State** column for **Applied** before opening the item for requests. If it shows **Not applied**, fix the reported issue and click **Retry**. For an imported item without an apply job, keep its group path and roles when editing the duration or opening it for requests. Once open, it shows **From system**. See [catalog item lifecycle](./ADMIN.md#lifecycle-apply-retire-restore-delete).
+Saving the item form can queue an apply job, even when you change only the duration of an imported item. The **State** column then shows **Waiting to apply** and then **Applied**; an imported item without a job keeps showing **From system**. Before opening the item for requests, check that **State** shows **Applied** or **From system**. If it shows **Not applied**, fix the reported issue and click **Retry**. To open imported items without saving their form, use **Open for requests** in **Catalog management**; see [Initial population by import](./ADMIN.md#initial-population-by-import) and [catalog item lifecycle](./ADMIN.md#lifecycle-apply-retire-restore-delete).
 
 ## 3. Import existing memberships
 
