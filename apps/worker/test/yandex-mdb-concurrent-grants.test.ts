@@ -280,7 +280,7 @@ test.each([
     const permissions = [{ databaseName: "app" }, { databaseName: "bi" }];
     const { user, results, patches } = await syncConcurrently(
       login,
-      { grants: ["ro_app", "ro_bi"], permissions: initialPermissions },
+      { grants: ["ro_app", "ro_bi"], permissions: [...initialPermissions] },
       "active",
       "active",
     );
@@ -289,12 +289,11 @@ test.each([
       { status: "active", result: "changed" },
     ]);
     expect(user).toMatchObject({ grants: ["ro_app", "ro_bi"], permissions });
-    expect(patches).toEqual([
-      ...(firstResult === "changed"
-        ? [{ target: "app", permissions: permissions.slice(0, 1) }]
-        : []),
-      { target: "bi", permissions },
-    ]);
+    const expectedPatches: typeof patches = [{ target: "bi", permissions }];
+    if (firstResult === "changed") {
+      expectedPatches.unshift({ target: "app", permissions: permissions.slice(0, 1) });
+    }
+    expect(patches).toEqual(expectedPatches);
   },
   15_000,
 );
