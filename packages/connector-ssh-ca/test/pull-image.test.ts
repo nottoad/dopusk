@@ -102,6 +102,19 @@ test("an exhausted budget reports the last failure and stops retrying", async ()
   expect(calls).toHaveLength(attempts);
 });
 
+test("a pause longer than the budget does not outlive it", async () => {
+  const { puller, calls } = scriptedPuller([throttled()]);
+  const started = performance.now();
+
+  const failure = await pullImage(puller, { timeoutMs: 50, retryPauseMs: 600 }).catch(
+    (error: unknown) => error,
+  );
+
+  expect(performance.now() - started).toBeLessThan(300);
+  expect((failure as Error).message).toMatch(/did not finish within 50 ms; last failure: /);
+  expect(calls).toHaveLength(1);
+});
+
 test("a pull that never settles fails with the budget message and no failure reason", async () => {
   const puller: ImagePuller = { pull: () => new Promise(() => {}) };
 
