@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { type AppConfig, loadConfig } from "@dopusk/config";
 import {
   errorEnvelopeSchema,
+  type GrantStatus,
   grantsMineResponseSchema,
   itemDecisionResponseSchema,
   requestDetailSchema,
@@ -54,6 +55,8 @@ systems:
     connection:
       baseUrl: https://idp.example.com
       realm: main
+      personAttributes:
+        federationNameId: yandexFederationNameId
     secrets:
       clientSecret: KC_GRANT_TEST_SECRET
     reconcileCeiling: enforce
@@ -67,6 +70,50 @@ systems:
       levels: [team-viewer, team-editor, team-admin]
     secrets:
       tokenEnv: KUBERNETES_GRANTS_TEST_TOKEN
+  - code: pg-mdb-federated
+    name: Federated PostgreSQL
+    type: postgres
+    connection:
+      roles: [report_reader]
+      auth:
+        provider: yandex_mdb
+        clusterId: c9q1234567890abcdef0
+        federationId: dpgfedcba09876543210
+        databases: [reporting, warehouse]
+    secrets:
+      urlEnv: PG_MDB_TEST_URL
+      yandexSaKeyJsonEnv: PG_MDB_TEST_KEY
+  - code: pg-mdb
+    name: Managed PostgreSQL
+    type: postgres
+    connection:
+      roles: [other_report, service_report, pending_report, revoking_report, expired_report, expiring_report, future_report, archived_report, optional_account_report]
+      auth:
+        provider: yandex_mdb
+        clusterId: c9q1234567890abcdef0
+    secrets:
+      urlEnv: PG_MDB_TEST_URL
+      yandexSaKeyJsonEnv: PG_MDB_TEST_KEY
+  - code: pg-plain
+    name: PostgreSQL
+    type: postgres
+    connection:
+      roles: [plain_report]
+    secrets:
+      urlEnv: PG_PLAIN_TEST_URL
+  - code: pg-rds
+    name: RDS PostgreSQL
+    type: postgres
+    connection:
+      roles: [rds_report]
+      auth:
+        provider: aws_rds_iam
+        region: us-east-1
+        endpoint: rds.example.com
+    secrets:
+      urlEnv: PG_RDS_TEST_URL
+      awsAccessKeyIdEnv: PG_RDS_TEST_KEY_ID
+      awsSecretAccessKeyEnv: PG_RDS_TEST_KEY
 notify:
   channels:
     - name: test-log
@@ -327,6 +374,202 @@ describe("Grants HTTP API (/api/grants/:id/retry, /api/grants/:id/close)", () =>
     const archived = history.items.find(({ id }) => id === Number(kubernetes.id));
     expect(archived).toMatchObject({ status: "revoked", canChangeLevel: false });
     expect(archived).not.toHaveProperty("kubernetesUsername");
+  });
+
+  describe("Yandex MDB connection for My grants", () => {
+    async function systemIdFor(code: string): Promise<string> {
+      const { id } = await db
+        .selectFrom("target_system")
+        .select("id")
+        .where("code", "=", code)
+        .executeTakeFirstOrThrow();
+      return id;
+    }
+
+    async function seedDatabaseGrant(
+      code: string,
+      databaseSystemId: string,
+      {
+        personId = userId,
+        status = "active",
+        validFrom = clock.now(),
+        expiresAt = null,
+      }: {
+        personId?: string;
+        status?: GrantStatus;
+        validFrom?: Date;
+        expiresAt?: Date | null;
+      } = {},
+    ): Promise<number> {
+      const entitlement = await db
+        .insertInto("entitlement")
+        .values({
+          system_id: databaseSystemId,
+          code,
+          name: code,
+          external_ref: JSON.stringify({ object: code.replaceAll("-", "_") }),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const { id } = await db
+        .insertInto("access_grant")
+        .values({
+          person_id: personId,
+          entitlement_id: entitlement.id,
+          origin: "import",
+          status,
+          valid_from: validFrom,
+          expires_at: expiresAt,
+          ...(status === "revoked" ? { revoked_at: clock.now(), revoke_reason: "manual" } : {}),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      return Number(id);
+    }
+
+    async function readMyGrants(actor = actors.user, history = false) {
+      currentActor = actor;
+      const response = await app.handle(
+        new Request(`http://localhost/api/grants/mine?history=${history}`),
+      );
+      expect(response.status).toBe(200);
+      return grantsMineResponseSchema.parse(await response.json()).items;
+    }
+
+    it("returns exact connection parameters and the linked login for each system", async () => {
+      const federatedSystem = await systemIdFor("pg-mdb-federated");
+      const otherSystem = await systemIdFor("pg-mdb");
+      const federatedGrant = await seedDatabaseGrant("report-reader", federatedSystem);
+      const otherGrant = await seedDatabaseGrant("other-report", otherSystem, {
+        expiresAt: new Date(clock.now().getTime() + 1),
+      });
+      await db
+        .insertInto("external_account")
+        .values([
+          { system_id: federatedSystem, person_id: userId, external_id: "AbC-123" },
+          { system_id: otherSystem, person_id: userId, external_id: "XyZ-456" },
+        ])
+        .execute();
+
+      const items = await readMyGrants();
+      const connection = {
+        provider: "yandex_mdb",
+        clusterId: "c9q1234567890abcdef0",
+        host: "c-c9q1234567890abcdef0.rw.mdb.yandexcloud.net",
+        port: 6432,
+        directTls: {
+          mode: "verify-full",
+          caUrl: "https://storage.yandexcloud.net/cloud-certs/CA.pem",
+        },
+        role: "report_reader",
+      } as const;
+      expect(items.find(({ id }) => id === federatedGrant)?.databaseConnection).toEqual({
+        ...connection,
+        databases: ["reporting", "warehouse"],
+        auth: { method: "iam", login: "AbC-123", federationId: "dpgfedcba09876543210" },
+      });
+      expect(items.find(({ id }) => id === otherGrant)?.databaseConnection).toEqual({
+        ...connection,
+        role: "other_report",
+        auth: { method: "iam", login: "XyZ-456" },
+      });
+    });
+
+    it("omits connection parameters outside the holder, validity window, and provider", async () => {
+      const managedSystem = await systemIdFor("pg-mdb");
+      const { id: serviceId } = await db
+        .insertInto("person")
+        .values({
+          login: "reports-service",
+          full_name: "Reports Service",
+          kind: "service",
+          status: "active",
+          owner_id: userId,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const { id: missingSystem } = await db
+        .insertInto("target_system")
+        .values({
+          code: "pg-unconfigured",
+          name: "Unconfigured PostgreSQL",
+          connector_type: "postgres",
+          mark: 0,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+
+      const serviceGrant = await seedDatabaseGrant("service-report", managedSystem, {
+        personId: serviceId,
+      });
+      const now = clock.now().getTime();
+      const grants = [
+        await seedDatabaseGrant("pending-report", managedSystem, { status: "pending" }),
+        await seedDatabaseGrant("revoking-report", managedSystem, { status: "revoking" }),
+        await seedDatabaseGrant("expired-report", managedSystem, {
+          validFrom: new Date(now - 2),
+          expiresAt: new Date(now - 1),
+        }),
+        await seedDatabaseGrant("expiring-report", managedSystem, {
+          validFrom: new Date(now - 1),
+          expiresAt: new Date(now),
+        }),
+        await seedDatabaseGrant("future-report", managedSystem, { validFrom: new Date(now + 1) }),
+        await seedDatabaseGrant("plain-report", await systemIdFor("pg-plain")),
+        await seedDatabaseGrant("rds-report", await systemIdFor("pg-rds")),
+        await seedDatabaseGrant("unconfigured-report", missingSystem),
+      ];
+      const archivedGrant = await seedDatabaseGrant("archived-report", managedSystem, {
+        status: "revoked",
+      });
+
+      const items = await readMyGrants();
+      const service = items.find(({ id }) => id === serviceGrant);
+      expect(service?.holder?.id).toBe(Number(serviceId));
+      expect(service).not.toHaveProperty("databaseConnection");
+      for (const id of grants) {
+        const grant = items.find((item) => item.id === id);
+        expect(grant).toBeDefined();
+        expect(grant).not.toHaveProperty("databaseConnection");
+      }
+
+      const archived = (await readMyGrants(actors.user, true)).find(
+        ({ id }) => id === archivedGrant,
+      );
+      expect(archived?.status).toBe("revoked");
+      expect(archived).not.toHaveProperty("databaseConnection");
+    });
+
+    it("returns connection parameters without a login for disabled or missing linked accounts", async () => {
+      const managedSystem = await systemIdFor("pg-mdb");
+      const grantId = await seedDatabaseGrant("optional-account-report", managedSystem, {
+        personId: ownerId,
+      });
+      await db
+        .insertInto("external_account")
+        .values({
+          system_id: managedSystem,
+          person_id: ownerId,
+          external_id: "Disabled-123",
+          disabled_at: clock.now(),
+        })
+        .execute();
+
+      const withDisabledAccount = (await readMyGrants(actors.owner)).find(
+        ({ id }) => id === grantId,
+      );
+      expect(withDisabledAccount?.databaseConnection?.auth).toEqual({ method: "iam" });
+
+      await db
+        .updateTable("external_account")
+        .set({ person_id: null, disabled_at: null })
+        .where("system_id", "=", managedSystem)
+        .where("person_id", "=", ownerId)
+        .execute();
+
+      const withoutAccount = (await readMyGrants(actors.owner)).find(({ id }) => id === grantId);
+      expect(withoutAccount?.databaseConnection?.auth).toEqual({ method: "iam" });
+    });
   });
 
   it.each([

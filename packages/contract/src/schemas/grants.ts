@@ -50,6 +50,25 @@ const myGrantSchema = z.object({
   level: accessLevelSchema.optional(),
   covered: coverageSchema.optional(),
   kubernetesUsername: z.string().min(1).optional(),
+  databaseConnection: z
+    .strictObject({
+      provider: z.literal("yandex_mdb"),
+      clusterId: z.string().min(1),
+      host: z.string().min(1),
+      port: z.literal(6432),
+      directTls: z.strictObject({
+        mode: z.literal("verify-full"),
+        caUrl: z.url(),
+      }),
+      databases: z.array(z.string().min(1)).min(1).optional(),
+      role: z.string().min(1),
+      auth: z.strictObject({
+        method: z.literal("iam"),
+        login: z.string().min(1).optional(),
+        federationId: z.string().min(1).optional(),
+      }),
+    })
+    .optional(),
   validFrom: isoDatetimeSchema,
   expiresAt: isoDatetimeSchema.optional(),
   approvedBy: z.array(personSummarySchema),
