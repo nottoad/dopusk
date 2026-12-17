@@ -67,6 +67,19 @@ test("fails when the registry request times out", async () => {
   );
 });
 
+test("preserves the timeout cause when reading the registry response body", async () => {
+  const timeout = new DOMException("The operation timed out", "TimeoutError");
+  const bodyRead = Promise.withResolvers<ReadableStreamDefaultController<Uint8Array>>();
+  const body = new ReadableStream({ pull: bodyRead.resolve }, { highWaterMark: 0 });
+  const result = prepareMcpServer(template, version, async () => new Response(body));
+
+  const controller = await bodyRead.promise;
+  controller.error(timeout);
+
+  await expect(result).rejects.toThrow("MCP Registry lookup returned invalid JSON");
+  await expect(result).rejects.toHaveProperty("cause", timeout);
+});
+
 test.each(["", "v2026.12.14", "2026.13.1", "2026.12.0", "2026.12.14-rc.1"])(
   "rejects invalid release version %p before requesting the registry",
   async (invalidVersion) => {
@@ -79,14 +92,20 @@ test.each(["", "v2026.12.14", "2026.13.1", "2026.12.0", "2026.12.14-rc.1"])(
   },
 );
 
-test("rejects an invalid server template before requesting the registry", async () => {
-  const request = mock(async () => new Response(null, { status: 404 }));
+test.each([
+  ["a blank description", { ...template, description: "" }],
+  ["a different name", { ...template, name: "io.github.example/other" }],
+])(
+  "rejects a server template with %s before requesting the registry",
+  async (_reason, invalidTemplate) => {
+    const request = mock(async () => new Response(null, { status: 404 }));
 
-  await expect(
-    prepareMcpServer({ ...template, description: "" }, version, request),
-  ).rejects.toThrow("Invalid MCP server template");
-  expect(request).not.toHaveBeenCalled();
-});
+    await expect(prepareMcpServer(invalidTemplate, version, request)).rejects.toThrow(
+      "Invalid MCP server template",
+    );
+    expect(request).not.toHaveBeenCalled();
+  },
+);
 
 const directory = mkdtempSync(join(tmpdir(), "dopusk-prepare-mcp-server-"));
 afterAll(() => rmSync(directory, { recursive: true, force: true }));

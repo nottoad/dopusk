@@ -34,8 +34,8 @@ export async function prepareMcpServer(
   if (response.status !== 200) {
     throw new Error(`MCP Registry lookup returned HTTP ${response.status}`);
   }
-  const published: unknown = await response.json().catch(() => {
-    throw new Error("MCP Registry lookup returned invalid JSON");
+  const published: unknown = await response.json().catch((cause: unknown) => {
+    throw new Error("MCP Registry lookup returned invalid JSON", { cause });
   });
   if (
     !isRecord(published) ||
