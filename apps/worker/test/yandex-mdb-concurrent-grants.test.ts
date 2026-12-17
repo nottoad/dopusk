@@ -298,3 +298,18 @@ test.each([
   },
   15_000,
 );
+
+test("a grant through another database preserves a concurrent revocation", async () => {
+  const { user, results } = await syncConcurrently(
+    "concurrent-revoke-grant",
+    { grants: ["ro_app"], permissions: [{ databaseName: "app" }] },
+    "revoking",
+    "pending",
+  );
+  expect(results).toEqual([
+    { status: "revoked", result: "changed" },
+    { status: "active", result: "changed" },
+  ]);
+  expect(user.grants).toEqual(["ro_bi"]);
+  expect(user.permissions).toEqual([{ databaseName: "app" }, { databaseName: "bi" }]);
+}, 15_000);
