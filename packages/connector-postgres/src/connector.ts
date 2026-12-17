@@ -540,6 +540,7 @@ function outsideMembershipError(memberships: readonly AccountMembership[]): Conn
 export interface PostgresConnectorOptions {
   readonly clock?: ClockLike;
   readonly fetch?: YandexFetch;
+  readonly yandexMdbLockUrl?: string;
   readonly yandexMdb?: {
     readonly pollIntervalMs?: number;
     readonly maxPollAttempts?: number;
@@ -555,6 +556,7 @@ class PostgresConnector implements Connector {
   private readonly tokenProvider?: RdsIamTokenProvider;
   private readonly yandexMdbClient?: YandexMdbClient;
   private readonly yandexFederationClient?: YandexFederationClient;
+  private readonly yandexMdbLock?: { connectionString: string; clusterId: string };
   private readonly usesYandexIamSqlPassword: boolean;
   private readonly mdbPermissions: YandexMdbUser["permissions"];
   private readonly staticSecrets: readonly string[];
@@ -584,6 +586,12 @@ class PostgresConnector implements Connector {
     this.tokenProvider = tokenProvider;
     this.yandexMdbClient = yandexMdbClient;
     this.yandexFederationClient = yandexFederationClient;
+    if (config.auth?.provider === "yandex_mdb" && options?.yandexMdbLockUrl) {
+      this.yandexMdbLock = {
+        connectionString: options.yandexMdbLockUrl,
+        clusterId: config.auth.clusterId,
+      };
+    }
     this.usesYandexIamSqlPassword = usesYandexIamSqlPassword;
     this.mdbPermissions =
       config.auth?.provider === "yandex_mdb"
@@ -641,6 +649,45 @@ class PostgresConnector implements Connector {
       );
     } finally {
       client?.release(failed);
+    }
+  }
+
+  private async withYandexMdbAccountLock<T>(
+    client: PoolClient,
+    name: string,
+    action: () => Promise<T>,
+  ): Promise<T> {
+    if (!this.yandexMdbLock) return withAccountSessionLock(client, name, action);
+
+    const { connectionString, clusterId } = this.yandexMdbLock;
+    const key = `dopusk:yandex_mdb:${clusterId}:${name}`;
+    // The job can already hold a connection from the application's pool.
+    const lockClient = new Client({ connectionString, connectionTimeoutMillis: 5000 });
+    // Between queries, a lost session surfaces on the next query instead of crashing the worker.
+    lockClient.on("error", () => {});
+    const unavailable = (): never => {
+      throw new ConnectorError(
+        "retryable",
+        "system_unavailable",
+        "Yandex Managed PostgreSQL account lock is unavailable",
+      );
+    };
+    try {
+      await lockClient.connect().catch(unavailable);
+      await lockClient
+        .query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [key])
+        .catch(unavailable);
+      const result = await action();
+      const { rows } = await lockClient
+        .query<{ unlocked: boolean }>(
+          "SELECT pg_advisory_unlock(hashtextextended($1, 0)) AS unlocked",
+          [key],
+        )
+        .catch(unavailable);
+      if (!rows[0]?.unlocked) unavailable();
+      return result;
+    } finally {
+      await lockClient.end().catch(() => {});
     }
   }
 
@@ -993,7 +1040,7 @@ class PostgresConnector implements Connector {
   ): Promise<AccountResult> {
     return this.withClient(async (client) => {
       const ensure = () =>
-        withAccountSessionLock<AccountResult>(client, name, async () => {
+        this.withYandexMdbAccountLock<AccountResult>(client, name, async () => {
           requireSupportedYandexServer(await readServer(client));
           const [sqlRolesList, mdbUser] = await Promise.all([
             readRoles(client, [name, ...this.accountRoles]),
@@ -1162,7 +1209,7 @@ class PostgresConnector implements Connector {
     group: string,
   ): Promise<MutationResult> {
     return this.withClient(async (client) => {
-      return withAccountSessionLock(client, name, async () => {
+      return this.withYandexMdbAccountLock(client, name, async () => {
         const server = await readServer(client);
         requireSupportedYandexServer(server);
         const [roles, mdbUser] = await Promise.all([
@@ -1273,7 +1320,7 @@ class PostgresConnector implements Connector {
     group: string,
   ): Promise<MutationResult> {
     return this.withClient(async (client) => {
-      return withAccountSessionLock<MutationResult>(client, name, async () => {
+      return this.withYandexMdbAccountLock<MutationResult>(client, name, async () => {
         const server = await readServer(client);
         requireSupportedYandexServer(server);
         const [[sqlMember], mdbUser] = await Promise.all([
@@ -1410,7 +1457,7 @@ class PostgresConnector implements Connector {
     name: string,
   ): Promise<MutationResult> {
     return this.withClient(async (client) => {
-      return withAccountSessionLock<MutationResult>(client, name, async () => {
+      return this.withYandexMdbAccountLock<MutationResult>(client, name, async () => {
         const server = await readServer(client);
         requireSupportedYandexServer(server);
         const [[sqlRole], mdbUser] = await Promise.all([
@@ -1448,7 +1495,7 @@ class PostgresConnector implements Connector {
     const name = this.accountName(account.externalId);
     this.requireUnprotectedAccount(name);
     return this.withClient(async (client) => {
-      return withAccountSessionLock<MutationResult>(client, name, async () => {
+      return this.withYandexMdbAccountLock<MutationResult>(client, name, async () => {
         const server = await readServer(client);
         requireSupportedYandexServer(server);
         const [[sqlRole], mdbUser] = await Promise.all([

@@ -45,6 +45,7 @@ import {
 export interface ConnectorRegistryOptions {
   // Requests of panel systems go through this fetch: it refuses hosts outside the allowlist.
   readonly fetch?: typeof globalThis.fetch;
+  readonly yandexMdbLockUrl?: string;
 }
 
 export function createDefaultConnectorRegistry(
@@ -66,7 +67,7 @@ export function createDefaultConnectorRegistry(
       createGoogleWorkspaceConnector(context, { ...forClock, ...forRequest }),
     [KUBERNETES_CONNECTOR_TYPE]: createKubernetesConnector,
     [POSTGRES_CONNECTOR_TYPE]: (context: ConnectorContext) =>
-      createPostgresConnector(context, clock ? { clock } : undefined),
+      createPostgresConnector(context, { clock, yandexMdbLockUrl: options.yandexMdbLockUrl }),
     [SENTRY_CONNECTOR_TYPE]: (context: ConnectorContext) =>
       createSentryConnector(context, clock ? { now: () => clock.now().getTime() } : undefined),
     [HEADSCALE_CONNECTOR_TYPE]: (context: ConnectorContext) =>
