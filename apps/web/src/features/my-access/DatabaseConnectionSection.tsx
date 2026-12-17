@@ -1,13 +1,12 @@
 import { YANDEX_CLUSTER_ID_RE, YANDEX_DATABASE_NAME_RE } from "@dopusk/connector-postgres/schema";
 import type { MyGrant } from "@dopusk/contract";
 import { Button, RadioGroup } from "@dopusk/ui";
-import { useRef, useState } from "react";
 import { useI18n } from "../../lib/i18n";
 import type { DatabaseConnectionUi } from "./connectionUi";
 
 type DatabaseConnection = NonNullable<MyGrant["databaseConnection"]>;
 
-interface CopyResult {
+export interface CopyResult {
   attempt: number;
   text: string;
   kind: "copied" | "copyFailed";
@@ -55,27 +54,16 @@ export function DatabaseConnectionSection({
   connection,
   ui,
   onUiChange,
+  copy,
+  onCopy,
 }: {
   connection: DatabaseConnection;
   ui: DatabaseConnectionUi | undefined;
   onUiChange: (patch: DatabaseConnectionUi) => void;
+  copy: CopyResult | undefined;
+  onCopy: (text: string) => Promise<void>;
 }) {
   const { t } = useI18n();
-  const copyAttempt = useRef(0);
-  const [copy, setCopy] = useState<CopyResult>();
-
-  async function copyCommand(text: string) {
-    const attempt = ++copyAttempt.current;
-    setCopy(undefined);
-    let kind: CopyResult["kind"] = "copied";
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      kind = "copyFailed";
-    }
-    const result = { attempt, text, kind };
-    if (result.attempt === copyAttempt.current) setCopy(result);
-  }
 
   const { clusterId, host, port, directTls, databases, role, auth } = connection;
   const selectedIndex = databases?.indexOf(ui?.database ?? "") ?? -1;
@@ -168,7 +156,7 @@ export function DatabaseConnectionSection({
                   command={signInCommand}
                   copyLabel={t("myAccess.connection.copySignInAria")}
                   copy={copy}
-                  onCopy={copyCommand}
+                  onCopy={onCopy}
                 />
               ) : (
                 commandUnavailable
@@ -198,7 +186,7 @@ export function DatabaseConnectionSection({
                   command={connectCommand}
                   copyLabel={t("myAccess.connection.copyConnectAria")}
                   copy={copy}
-                  onCopy={copyCommand}
+                  onCopy={onCopy}
                 />
               ) : (
                 commandUnavailable
