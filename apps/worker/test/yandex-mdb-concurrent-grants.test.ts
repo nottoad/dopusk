@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
-import { createPostgresConnector } from "@dopusk/connector-postgres";
+import { setTimeout as delay } from "node:timers/promises";
+import { createPostgresConnector, type PostgresConnectorOptions } from "@dopusk/connector-postgres";
 import { createOutbox, executeSyncGrant, type OutboxTaskFor } from "@dopusk/core";
 import { createApiBoss, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
@@ -9,6 +10,8 @@ const clusterId = "c9qtestcluster123456";
 const clock = new ManualClock("2026-12-08T10:00:00.000Z");
 const systems = ["app", "bi"] as const;
 type Target = (typeof systems)[number];
+type TestTarget = { systemId: string; entitlementId: string };
+type YandexFetch = NonNullable<PostgresConnectorOptions["fetch"]>;
 type GrantStatus = "pending" | "active" | "revoking";
 type UserAccess = { grants: string[]; permissions: { databaseName: string }[] };
 
@@ -48,7 +51,34 @@ afterAll(async () => {
   }
 });
 
-async function seedSyncTasks(login: string, appStatus: GrantStatus, biStatus: GrantStatus) {
+async function seedTarget(code: string) {
+  return tdb.appDb
+    .insertInto("target_system")
+    .values({ code, name: code, connector_type: "postgres", mark: 0 })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+}
+
+async function seedEntitlement(systemId: string, target: Target): Promise<TestTarget> {
+  const entitlement = await tdb.appDb
+    .insertInto("entitlement")
+    .values({
+      system_id: systemId,
+      code: target,
+      name: target,
+      external_ref: JSON.stringify({ object: `ro_${target}` }),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  return { systemId, entitlementId: entitlement.id };
+}
+
+async function seedSyncTasks(
+  login: string,
+  appStatus: GrantStatus,
+  biStatus: GrantStatus,
+  targets?: readonly [TestTarget, TestTarget],
+) {
   const db = tdb.appDb;
   const outbox = createOutbox({ boss });
   const person = await db
@@ -77,30 +107,22 @@ async function seedSyncTasks(login: string, appStatus: GrantStatus, biStatus: Gr
     })
     .execute();
 
-  async function seedTask(target: Target, status: GrantStatus) {
-    const system = await db
-      .insertInto("target_system")
-      .values({ code: `${login}-${target}`, name: target, connector_type: "postgres", mark: 0 })
-      .returning("id")
-      .executeTakeFirstOrThrow();
+  const [app, bi] = targets ?? [
+    await seedEntitlement((await seedTarget(`${login}-app`)).id, "app"),
+    await seedEntitlement((await seedTarget(`${login}-bi`)).id, "bi"),
+  ];
+  for (const systemId of new Set([app.systemId, bi.systemId])) {
     await db
       .insertInto("external_account")
-      .values({ system_id: system.id, external_id: subjectId, person_id: person.id })
+      .values({ system_id: systemId, external_id: subjectId, person_id: person.id })
       .execute();
-    const entitlement = await db
-      .insertInto("entitlement")
-      .values({
-        system_id: system.id,
-        code: target,
-        name: target,
-        external_ref: JSON.stringify({ object: `ro_${target}` }),
-      })
-      .returning("id")
-      .executeTakeFirstOrThrow();
+  }
+
+  async function seedTask(entitlementId: string, status: GrantStatus) {
     const grant = await db
       .insertInto("access_grant")
       .values({
-        entitlement_id: entitlement.id,
+        entitlement_id: entitlementId,
         person_id: person.id,
         status,
         origin: "import",
@@ -121,9 +143,57 @@ async function seedSyncTasks(login: string, appStatus: GrantStatus, biStatus: Gr
     outbox,
     subjectId,
     identitySystem: signIn.code,
-    appTask: await seedTask("app", appStatus),
-    biTask: await seedTask("bi", biStatus),
+    appTask: await seedTask(app.entitlementId, appStatus),
+    biTask: await seedTask(bi.entitlementId, biStatus),
   };
+}
+
+function targetUrl(target: Target): string {
+  const url = new URL(tdb.url);
+  url.username = "mdb_connector";
+  url.password = "connector-fixture";
+  url.pathname = `/${target}`;
+  return url.href;
+}
+
+function userPath(name: string): string {
+  return `/managed-postgresql/v1/clusters/${clusterId}/users/${name}`;
+}
+
+function stubYandex(users: YandexFetch): YandexFetch {
+  return async (request, init) => {
+    if (new URL(request).pathname === "/iam/v1/tokens" && init?.method === "POST") {
+      return Response.json({
+        iamToken: "t1.stub-yandex-iam-token",
+        expiresAt: new Date(clock.now().getTime() + 3600_000).toISOString(),
+      });
+    }
+    return users(request, init);
+  };
+}
+
+function syncContext() {
+  return {
+    db: tdb.appDb,
+    clock,
+    signal: new AbortController().signal,
+    attempt: 1,
+    retryCount: 0,
+    retryLimit: 3,
+  };
+}
+
+function syncGrant(
+  { outbox, identitySystem }: Awaited<ReturnType<typeof seedSyncTasks>>,
+  task: OutboxTaskFor<"sync_grant">,
+  connector: ReturnType<typeof createPostgresConnector>,
+) {
+  return executeSyncGrant(syncContext(), task, {
+    outbox,
+    notify: async () => {},
+    resolveConnector: () => connector,
+    reconcileConfig: { auth: { identitySystem }, systems: [] },
+  });
 }
 
 async function syncConcurrently(
@@ -132,11 +202,8 @@ async function syncConcurrently(
   appStatus: GrantStatus,
   biStatus: GrantStatus,
 ) {
-  const { outbox, subjectId, identitySystem, appTask, biTask } = await seedSyncTasks(
-    login,
-    appStatus,
-    biStatus,
-  );
+  const tasks = await seedSyncTasks(login, appStatus, biStatus);
+  const { subjectId, appTask, biTask } = tasks;
   const user = { ...initial, name: subjectId, login: true, authMethod: "AUTH_METHOD_IAM" };
   const firstRead = Promise.withResolvers<void>();
   const releaseFirstRead = Promise.withResolvers<void>();
@@ -145,23 +212,12 @@ async function syncConcurrently(
   const patches: { target: Target; permissions: UserAccess["permissions"] | undefined }[] = [];
 
   function connector(target: Target) {
-    const url = new URL(tdb.url);
-    url.username = "mdb_connector";
-    url.password = "connector-fixture";
-    url.pathname = `/${target}`;
-    const userPath = `/managed-postgresql/v1/clusters/${clusterId}/users/${subjectId}`;
     const options = {
       clock,
       yandexMdbLockUrl: tdb.appUrl,
-      fetch: async (request: URL | string, init?: RequestInit) => {
+      fetch: stubYandex(async (request, init) => {
         const path = new URL(request).pathname;
-        if (path === "/iam/v1/tokens" && init?.method === "POST") {
-          return Response.json({
-            iamToken: "t1.stub-yandex-iam-token",
-            expiresAt: new Date(clock.now().getTime() + 3600_000).toISOString(),
-          });
-        }
-        if (path === userPath && init?.method === "GET") {
+        if (path === userPath(subjectId) && init?.method === "GET") {
           const snapshot = Response.json(user);
           if (target === "app") {
             firstRead.resolve();
@@ -172,7 +228,7 @@ async function syncConcurrently(
           }
           return snapshot;
         }
-        if (path === userPath && init?.method === "PATCH") {
+        if (path === userPath(subjectId) && init?.method === "PATCH") {
           const patch = JSON.parse(String(init.body)) as Partial<UserAccess> & {
             updateMask: string;
           };
@@ -183,7 +239,7 @@ async function syncConcurrently(
           return Response.json({ id: "update-user", done: true });
         }
         throw new Error(`Unexpected Yandex API request: ${init?.method} ${path}`);
-      },
+      }),
     };
     return createPostgresConnector(
       {
@@ -191,35 +247,16 @@ async function syncConcurrently(
           roles: [`ro_${target}`],
           auth: { provider: "yandex_mdb", clusterId, databases: [target] },
         },
-        secrets: { urlEnv: url.href, yandexSaKeyJsonEnv: keyJson },
+        secrets: { urlEnv: targetUrl(target), yandexSaKeyJsonEnv: keyJson },
       },
       options,
     );
   }
 
-  const run = (target: Target, task: OutboxTaskFor<"sync_grant">) =>
-    executeSyncGrant(
-      {
-        db: tdb.appDb,
-        clock,
-        signal: new AbortController().signal,
-        attempt: 1,
-        retryCount: 0,
-        retryLimit: 3,
-      },
-      task,
-      {
-        outbox,
-        notify: async () => {},
-        resolveConnector: () => connector(target),
-        reconcileConfig: { auth: { identitySystem }, systems: [] },
-      },
-    );
-
-  const first = run("app", appTask).finally(firstFinished.resolve);
+  const first = syncGrant(tasks, appTask, connector("app")).finally(firstFinished.resolve);
   try {
     await Promise.race([firstRead.promise, first]);
-    const second = run("bi", biTask);
+    const second = syncGrant(tasks, biTask, connector("bi"));
     const results = Promise.all([first, second]);
     try {
       await Promise.race([results, waitForSecondReadOrLock(() => secondRead)]);
@@ -312,3 +349,157 @@ test("a grant through another database preserves a concurrent revocation", async
   expect(user.grants).toEqual(["ro_bi"]);
   expect(user.permissions).toEqual([{ databaseName: "app" }, { databaseName: "bi" }]);
 }, 15_000);
+
+function accountLockKey(name: string): string {
+  return `dopusk:yandex_mdb:${clusterId}:${name}`;
+}
+
+async function accountLockPid(name: string, granted: boolean): Promise<number | undefined> {
+  const { rows } = await tdb.ownerPool.query<{ pid: number }>(
+    `SELECT pid FROM pg_locks
+     CROSS JOIN (SELECT hashtextextended($1, 0) AS key) account_lock
+     WHERE locktype = 'advisory' AND granted = $2 AND objsubid = 1
+       AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+       AND classid::bigint = ((key >> 32) & 4294967295)
+       AND objid::bigint = (key & 4294967295)`,
+    [accountLockKey(name), granted],
+  );
+  return rows[0]?.pid;
+}
+
+function mdbConnector(fetch: YandexFetch, lockOptions: PostgresConnectorOptions = {}) {
+  return createPostgresConnector(
+    {
+      connection: { roles: ["ro_app", "ro_bi"], auth: { provider: "yandex_mdb", clusterId } },
+      secrets: { urlEnv: targetUrl("app"), yandexSaKeyJsonEnv: keyJson },
+    },
+    { clock, yandexMdbLockUrl: tdb.appUrl, fetch: stubYandex(fetch), ...lockOptions },
+  );
+}
+
+test("an account waiting for its lock leaves a target connection available to another user", async () => {
+  const system = await seedTarget("shared-pool");
+  const targets = [
+    await seedEntitlement(system.id, "app"),
+    await seedEntitlement(system.id, "bi"),
+  ] as const;
+  const sameUser = await seedSyncTasks("shared-pool-user", "pending", "pending", targets);
+  const otherUser = await seedSyncTasks("shared-pool-other", "pending", "pending", targets);
+  const firstRead = Promise.withResolvers<void>();
+  const releaseFirstRead = Promise.withResolvers<void>();
+  const grants = new Map<string, string[]>();
+
+  const connector = mdbConnector(async (request, init) => {
+    const path = new URL(request).pathname;
+    if (init?.method === "GET") {
+      if (path === userPath(sameUser.subjectId)) {
+        firstRead.resolve();
+        await releaseFirstRead.promise;
+      }
+      return Response.json({
+        name: path.split("/").at(-1),
+        login: true,
+        authMethod: "AUTH_METHOD_IAM",
+        grants: grants.get(path) ?? [],
+        permissions: [{ databaseName: "app" }],
+      });
+    }
+    if (init?.method === "PATCH") {
+      const patch = JSON.parse(String(init.body)) as Pick<UserAccess, "grants">;
+      grants.set(path, patch.grants);
+      return Response.json({ id: "update-user", done: true });
+    }
+    throw new Error(`Unexpected Yandex API request: ${init?.method} ${path}`);
+  });
+
+  const first = syncGrant(sameUser, sameUser.appTask, connector);
+  try {
+    await Promise.race([firstRead.promise, first]);
+    const second = syncGrant(sameUser, sameUser.biTask, connector);
+    const both = Promise.all([first, second]);
+    try {
+      await Promise.race([both, waitForAccountWaiter(sameUser.subjectId)]);
+      expect(await syncGrant(otherUser, otherUser.appTask, connector)).toEqual({
+        status: "active",
+        result: "changed",
+      });
+      expect(await accountLockPid(sameUser.subjectId, false)).toBeDefined();
+    } finally {
+      releaseFirstRead.resolve();
+      await both;
+    }
+    expect(grants.get(userPath(sameUser.subjectId))).toEqual(["ro_app", "ro_bi"]);
+    expect(grants.get(userPath(otherUser.subjectId))).toEqual(["ro_app"]);
+  } finally {
+    releaseFirstRead.resolve();
+    await first;
+  }
+}, 15_000);
+
+async function waitForAccountWaiter(name: string) {
+  const deadline = performance.now() + 5_000;
+  while (performance.now() < deadline) {
+    if ((await accountLockPid(name, false)) !== undefined) return;
+    await delay(10);
+  }
+  throw new Error("Second mutation did not wait for the account advisory lock");
+}
+
+test("a held account lock times out before the waiter reads or writes the user", async () => {
+  const tasks = await seedSyncTasks("lock-timeout", "pending", "pending");
+  const holder = await tdb.ownerPool.connect();
+  const lockTimeout = { yandexMdbLockTimeoutMs: 150 };
+  const apiCalls: string[] = [];
+  const connector = mdbConnector((request, init) => {
+    apiCalls.push(init?.method ?? "unknown");
+    return Promise.reject(new Error(`Unexpected user call: ${new URL(request).pathname}`));
+  }, lockTimeout);
+
+  try {
+    const key = accountLockKey(tasks.subjectId);
+    await holder.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [key]);
+    const waiting = syncGrant(tasks, tasks.appTask, connector);
+    const deadline = new AbortController();
+    try {
+      await expect(
+        Promise.race([waiting, delay(2_000, "still waiting", { signal: deadline.signal })]),
+      ).rejects.toMatchObject({ kind: "retryable", code: "system_unavailable" });
+      expect(apiCalls).toEqual([]);
+    } finally {
+      deadline.abort();
+      await holder.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [key]);
+      await Promise.allSettled([waiting]);
+    }
+  } finally {
+    holder.release();
+  }
+}, 10_000);
+
+test("losing the account lock after reading the user stops the grant before PATCH", async () => {
+  const tasks = await seedSyncTasks("lock-disconnected", "pending", "pending");
+  const patches: string[] = [];
+  const connector = mdbConnector(async (request, init) => {
+    const path = new URL(request).pathname;
+    if (path === userPath(tasks.subjectId) && init?.method === "GET") {
+      const pid = await accountLockPid(tasks.subjectId, true);
+      expect(pid).toBeDefined();
+      const { rows } = await tdb.ownerPool.query<{ terminated: boolean }>(
+        "SELECT pg_terminate_backend($1, 5000) AS terminated",
+        [pid],
+      );
+      expect(rows[0]?.terminated).toBe(true);
+      return Response.json({ name: tasks.subjectId, login: true, authMethod: "AUTH_METHOD_IAM" });
+    }
+    if (path === userPath(tasks.subjectId) && init?.method === "PATCH") {
+      patches.push(path);
+      return Response.json({ id: "update-user", done: true });
+    }
+    throw new Error(`Unexpected Yandex API request: ${init?.method} ${path}`);
+  });
+
+  await expect(syncGrant(tasks, tasks.appTask, connector)).rejects.toMatchObject({
+    kind: "retryable",
+    code: "system_unavailable",
+  });
+  expect(patches).toEqual([]);
+}, 10_000);
