@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { type AppConfig, loadConfig } from "@dopusk/config";
 import {
   type AgentScope,
+  grantsMineResponseSchema,
   mcpOffboardResponseSchema,
   offboardPreviewSchema,
 } from "@dopusk/contract";
@@ -58,6 +59,17 @@ systems:
     type: gitlab
     connection:
       baseUrl: https://gitlab.example.com
+  - code: pg-mdb
+    name: Managed PostgreSQL
+    type: postgres
+    connection:
+      roles: [report_reader]
+      auth:
+        provider: yandex_mdb
+        clusterId: c9q1234567890abcdef0
+    secrets:
+      urlEnv: PG_MDB_TEST_URL
+      yandexSaKeyJsonEnv: PG_MDB_TEST_KEY
 mcp:
   allowedOrigins:
     - ${AGENT_ORIGIN}
@@ -318,6 +330,48 @@ describe("POST /mcp on the panel address", () => {
     for (let attempt = 0; attempt < 15; attempt += 1) {
       expect((await mcp(readToken, rpc("ping"), {}, client)).status).toBe(200);
     }
+  });
+
+  it("omits Yandex MDB connection parameters from list_my_grants", async () => {
+    const system = await db
+      .selectFrom("target_system")
+      .select("id")
+      .where("code", "=", "pg-mdb")
+      .executeTakeFirstOrThrow();
+    const entitlement = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: system.id,
+        code: "mcp-report",
+        name: "Report",
+        external_ref: JSON.stringify({ object: "report_reader" }),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const { id } = await db
+      .insertInto("access_grant")
+      .values({
+        person_id: String(admin.personId),
+        entitlement_id: entitlement.id,
+        origin: "import",
+        status: "active",
+        valid_from: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("external_account")
+      .values({ system_id: system.id, person_id: String(admin.personId), external_id: "AbC-123" })
+      .execute();
+
+    const response = await mcp(readToken, rpc("tools/call", { name: "list_my_grants" }));
+    expect(response.status).toBe(200);
+    const reply = await response.json();
+    expect(reply.result.isError).toBe(false);
+    const { items } = grantsMineResponseSchema.parse(reply.result.structuredContent);
+    const grant = items.find((item) => item.id === Number(id));
+    expect(grant?.status).toBe("active");
+    expect(grant).not.toHaveProperty("databaseConnection");
   });
 
   it("starts the queue only for a tool that writes", async () => {

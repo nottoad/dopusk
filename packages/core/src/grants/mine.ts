@@ -1,5 +1,12 @@
 import { type SystemConfig, systemClock } from "@dopusk/config";
 import { KUBERNETES_CONNECTOR_TYPE } from "@dopusk/connector-kubernetes/schema";
+import {
+  POSTGRES_CONNECTOR_TYPE,
+  postgresConnectionSchema,
+  YANDEX_MDB_CA_URL,
+  YANDEX_MDB_CLIENT_PORT,
+  yandexMdbPrimaryHost,
+} from "@dopusk/connector-postgres/schema";
 import type {
   GrantOrigin,
   GrantSource,
@@ -13,8 +20,8 @@ import type {
   RevokeReason,
 } from "@dopusk/contract";
 import { DEFAULT_LIST_LIMIT, isoDatetimeSchema, MAX_LIST_LIMIT } from "@dopusk/contract";
-import type { DB, DopuskDatabase } from "@dopusk/db";
-import { sql, type Transaction } from "kysely";
+import type { AccessGrant, DB, DopuskDatabase } from "@dopusk/db";
+import { type Selectable, sql, type Transaction } from "kysely";
 import type { Actor } from "../actor";
 import {
   bestCoverage,
@@ -24,6 +31,7 @@ import {
   loadCoverageGraph,
   loadCoveringGrants,
 } from "../catalog/coverage";
+import { externalObject } from "../catalog/external-ref";
 import { catalogAccessLevels } from "../catalog/levels";
 import { resolveLink } from "../catalog/links";
 import { asApprovalClass, toTerm } from "../catalog/service";
@@ -59,6 +67,17 @@ const ID_RE = /^[1-9]\d{0,17}$/;
 
 function pageLimit(limit: number | undefined): number {
   return Math.min(Math.max(1, limit ?? DEFAULT_LIST_LIMIT), MAX_LIST_LIMIT);
+}
+
+function isEffectiveGrant(
+  row: Pick<Selectable<AccessGrant>, "status" | "valid_from" | "expires_at">,
+  now: Date,
+): boolean {
+  return (
+    row.status === "active" &&
+    row.valid_from <= now &&
+    (row.expires_at === null || row.expires_at > now)
+  );
 }
 
 function invalidCursor(): AppError {
@@ -193,6 +212,14 @@ export async function listMyGrants(
         .on("target_system.connector_type", "=", KUBERNETES_CONNECTOR_TYPE)
         .on("access_grant.status", "=", "active"),
     )
+    .leftJoin("external_account as database_account", (join) =>
+      join
+        .onRef("database_account.system_id", "=", "target_system.id")
+        .onRef("database_account.person_id", "=", "access_grant.person_id")
+        .on("database_account.disabled_at", "is", null)
+        .on("target_system.connector_type", "=", POSTGRES_CONNECTOR_TYPE)
+        .on("access_grant.status", "=", "active"),
+    )
     .select((eb) => [
       "access_grant.id",
       "access_grant.person_id",
@@ -225,6 +252,7 @@ export async function listMyGrants(
       "external_object.attrs",
       "target_system.connector_type",
       eb.ref("external_account.external_id").as("kubernetes_username"),
+      eb.ref("database_account.external_id").as("database_login"),
       eb.ref("target_system.code").as("system_code"),
       eb.ref("target_system.name").as("system_name"),
       eb.ref("target_system.mark").as("system_mark"),
@@ -270,12 +298,7 @@ export async function listMyGrants(
     ? []
     : page.filter((row) => row.status === "active").map((row) => row.id);
   const activeTargets = page
-    .filter(
-      (row) =>
-        row.status === "active" &&
-        row.valid_from <= now &&
-        (row.expires_at === null || row.expires_at > now),
-    )
+    .filter((row) => isEffectiveGrant(row, now))
     .map((row) => ({
       person_id: row.person_id,
       id: row.entitlement_id,
@@ -362,6 +385,35 @@ export async function listMyGrants(
   const openChangeByGrant = new Map(changeRows.map((row) => [row.grant_id, row]));
   const items: MyGrant[] = page.map((row) => {
     const isOwnGrant = row.person_id === String(principal.personId);
+    const connection = findSystemConnection(options.systems, row.system_code, row.connector_type);
+    const postgres =
+      principal.kind === "user" &&
+      isOwnGrant &&
+      row.connector_type === POSTGRES_CONNECTOR_TYPE &&
+      isEffectiveGrant(row, now)
+        ? postgresConnectionSchema.safeParse(connection)
+        : undefined;
+    const databaseAuth = postgres?.data?.auth;
+    const role = databaseAuth?.provider === "yandex_mdb" ? externalObject(row.external_ref) : null;
+    const databaseConnection: MyGrant["databaseConnection"] =
+      databaseAuth?.provider === "yandex_mdb" && role
+        ? {
+            provider: databaseAuth.provider,
+            clusterId: databaseAuth.clusterId,
+            host: yandexMdbPrimaryHost(databaseAuth.clusterId),
+            port: YANDEX_MDB_CLIENT_PORT,
+            directTls: { mode: "verify-full", caUrl: YANDEX_MDB_CA_URL },
+            ...(databaseAuth.databases !== undefined ? { databases: databaseAuth.databases } : {}),
+            role,
+            auth: {
+              method: "iam",
+              ...(row.database_login ? { login: row.database_login } : {}),
+              ...(databaseAuth.federationId !== undefined
+                ? { federationId: databaseAuth.federationId }
+                : {}),
+            },
+          }
+        : undefined;
     const holder: PersonSummary | undefined = isOwnGrant
       ? undefined
       : {
@@ -385,11 +437,9 @@ export async function listMyGrants(
       (row.expires_at === null || row.expires_at > now) &&
       openChange === undefined &&
       !bundleManaged &&
-      (catalogAccessLevels(
-        row.connector_type,
-        row.external_ref,
-        findSystemConnection(options.systems, row.system_code, row.connector_type),
-      )?.levels.some((level) => level !== row.level) ??
+      (catalogAccessLevels(row.connector_type, row.external_ref, connection)?.levels.some(
+        (level) => level !== row.level,
+      ) ??
         false);
     const withinWindow =
       row.expires_at !== null &&
@@ -439,6 +489,7 @@ export async function listMyGrants(
       ...(row.level !== null ? { level: row.level } : {}),
       ...(covered ? { covered } : {}),
       ...(row.kubernetes_username ? { kubernetesUsername: row.kubernetes_username } : {}),
+      ...(databaseConnection ? { databaseConnection } : {}),
       ...(revokeErrors.has(row.id) ? { lastRevokeError: revokeErrors.get(row.id) } : {}),
       validFrom: row.valid_from.toISOString(),
       ...(row.expires_at !== null ? { expiresAt: row.expires_at.toISOString() } : {}),

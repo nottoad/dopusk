@@ -24,6 +24,12 @@ export const DEFAULT_YANDEX_MDB_ENDPOINT = "https://mdb.api.cloud.yandex.net";
 export const DEFAULT_YANDEX_ORGANIZATION_ENDPOINT =
   "https://organization-manager.api.cloud.yandex.net";
 export const DEFAULT_YANDEX_OPERATION_ENDPOINT = "https://operation.api.cloud.yandex.net";
+export const YANDEX_MDB_CLIENT_PORT = 6432;
+export const YANDEX_MDB_CA_URL = "https://storage.yandexcloud.net/cloud-certs/CA.pem";
+
+export function yandexMdbPrimaryHost(clusterId: string): string {
+  return `c-${clusterId}.rw.mdb.yandexcloud.net`;
+}
 
 function isForbiddenIpv4Octets(a: number, b: number, c: number, d: number): boolean {
   return (
