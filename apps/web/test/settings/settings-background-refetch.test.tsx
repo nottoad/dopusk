@@ -35,12 +35,19 @@ afterAll(() => {
   mockServer.close();
 });
 
+interface HeldPut {
+  phase: "before" | "after";
+  arrived: () => void;
+  gate: Promise<void>;
+}
+
 function openSettings(initial: Partial<AdminSettings>) {
   const server = {
     settings: { ...createAdminSettingsResponse().settings, ...initial },
     revision: 7,
   };
   const sent: UpdateAdminSettingsBody[] = [];
+  let held: HeldPut | null = null;
   mockServer.use(
     http.get("*/api/me", () => HttpResponse.json(createMeResponse({ role: "admin" }))),
     http.get("*/api/admin/settings", () =>
@@ -49,6 +56,12 @@ function openSettings(initial: Partial<AdminSettings>) {
     http.put("*/api/admin/settings", async ({ request }) => {
       const body = (await request.json()) as UpdateAdminSettingsBody;
       sent.push(body);
+      const hold = held;
+      held = null;
+      if (hold?.phase === "before") {
+        hold.arrived();
+        await hold.gate;
+      }
       if (body.revision !== server.revision) {
         return HttpResponse.json(createErrorEnvelope("conflict", {}, "stale_revision"), {
           status: 409,
@@ -56,12 +69,17 @@ function openSettings(initial: Partial<AdminSettings>) {
       }
       server.settings = { ...server.settings, ...(body.settings as Partial<AdminSettings>) };
       server.revision += 1;
-      return HttpResponse.json({
+      const saved = {
         settings: server.settings,
         revision: server.revision,
         updatedAt: "2026-01-02T00:00:00.000Z",
         updatedBy: { id: 1, login: "admin", fullName: "Admin Person" },
-      });
+      };
+      if (hold?.phase === "after") {
+        hold.arrived();
+        await hold.gate;
+      }
+      return HttpResponse.json(saved);
     }),
   );
 
@@ -81,16 +99,36 @@ function openSettings(initial: Partial<AdminSettings>) {
 
   return {
     sent,
-    // What the usage statistics notice does after its answer is saved.
-    async refetchInBackground(change?: Partial<AdminSettings>) {
+    // The settings key is what the telemetry save invalidates; every query is what a decision in
+    // the approvals block of the page invalidates.
+    async refetchInBackground(
+      change?: Partial<AdminSettings>,
+      scope: "settings" | "every query" = "settings",
+    ) {
       if (change) {
         server.settings = { ...server.settings, ...change };
         server.revision += 1;
       }
       await act(async () => {
-        await queryClient.invalidateQueries({ queryKey: settingsKeys.admin });
+        await queryClient.invalidateQueries(
+          scope === "settings" ? { queryKey: settingsKeys.admin } : undefined,
+        );
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
+    },
+    // Holds the next save: "before" until the server has seen the request, "after" until it has
+    // committed the change, so the response reaches the browser later than any read.
+    holdNextPut(phase: HeldPut["phase"]) {
+      let release = () => {};
+      let arrived = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const reached = new Promise<void>((resolve) => {
+        arrived = resolve;
+      });
+      held = { phase, arrived, gate };
+      return { reached, release };
     },
   };
 }
@@ -263,6 +301,154 @@ describe("Settings: background refetch with a new revision", () => {
     fireEvent.click(unsavedBar(1).getByRole("button", { name: "Reset" }));
 
     expect(screen.queryByText(CONFLICT_BANNER)).toBeNull();
+    expect(isChecked(AGENTS)).toBe(false);
+    expect(isChecked(IDENTITIES)).toBe(true);
+    expect(screen.queryByRole("region", { name: /Unsaved changes/ })).toBeNull();
+
+    toggle(AGENTS);
+    expect(await save()).toEqual(["Allow agents"]);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({ revision: 8, settings: { agentsEnabled: true } });
+  });
+});
+
+describe("Settings: background refetch around the own save", () => {
+  it.each(["settings", "every query"] as const)(
+    "shows no conflict when a read of the saved revision beats the save response (%s)",
+    async (scope) => {
+      const { sent, holdNextPut, refetchInBackground } = openSettings({ agentsEnabled: false });
+      await waitForSettings(AGENTS, false);
+
+      toggle(AGENTS);
+      const put = holdNextPut("after");
+      await save();
+      await put.reached;
+      await refetchInBackground(undefined, scope);
+
+      expect(screen.queryByText(CONFLICT_BANNER)).toBeNull();
+      put.release();
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+      expect(screen.queryByText(CONFLICT_BANNER)).toBeNull();
+      expect(isChecked(AGENTS)).toBe(true);
+      expect(screen.queryByRole("region", { name: /Unsaved changes/ })).toBeNull();
+
+      toggle(AGENTS);
+      expect(await save()).toEqual(["Allow agents"]);
+      await waitFor(() => expect(sent).toHaveLength(2));
+      expect(sent[1]).toEqual({ revision: 8, settings: { agentsEnabled: false } });
+    },
+  );
+
+  it("shows no conflict when the save response beats a read of the saved revision", async () => {
+    const { holdNextPut, refetchInBackground } = openSettings({ agentsEnabled: false });
+    await waitForSettings(AGENTS, false);
+
+    toggle(AGENTS);
+    const put = holdNextPut("after");
+    await save();
+    await put.reached;
+    put.release();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await refetchInBackground();
+
+    expect(screen.queryByText(CONFLICT_BANNER)).toBeNull();
+    expect(isChecked(AGENTS)).toBe(true);
+    expect(screen.queryByRole("region", { name: /Unsaved changes/ })).toBeNull();
+  });
+
+  it("takes another administrator's later save when its read beats the save response", async () => {
+    const { sent, holdNextPut, refetchInBackground } = openSettings({
+      agentsEnabled: false,
+      serviceIdentitiesEnabled: false,
+    });
+    await waitForSettings(AGENTS, false);
+
+    toggle(AGENTS);
+    const put = holdNextPut("after");
+    await save();
+    await put.reached;
+    await refetchInBackground({ serviceIdentitiesEnabled: true });
+    put.release();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+    await waitFor(() => expect(isChecked(IDENTITIES)).toBe(true));
+    expect(isChecked(AGENTS)).toBe(true);
+    expect(screen.queryByText(CONFLICT_BANNER)).toBeNull();
+    expect(screen.queryByRole("region", { name: /Unsaved changes/ })).toBeNull();
+
+    toggle(AGENTS);
+    expect(await save()).toEqual(["Allow agents"]);
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toEqual({ revision: 9, settings: { agentsEnabled: false } });
+  });
+
+  it("shows the conflict when another administrator saved before the refused own save", async () => {
+    const { sent, holdNextPut, refetchInBackground } = openSettings({
+      agentsEnabled: false,
+      serviceIdentitiesEnabled: false,
+    });
+    await waitForSettings(AGENTS, false);
+
+    toggle(AGENTS);
+    const put = holdNextPut("before");
+    await save();
+    await put.reached;
+    await refetchInBackground({ serviceIdentitiesEnabled: true });
+    put.release();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+    await screen.findByText(CONFLICT_BANNER);
+    expect(isChecked(AGENTS)).toBe(true);
+    expect(isChecked(IDENTITIES)).toBe(false);
+    await reload();
+
+    expect(isChecked(IDENTITIES)).toBe(true);
+    expect(await save()).toEqual(["Allow agents"]);
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toEqual({ revision: 8, settings: { agentsEnabled: true } });
+  });
+});
+
+describe("Settings: background refetch after the edit is undone", () => {
+  it("takes the next revision and saves against it once the only edit is undone by hand", async () => {
+    const { sent, refetchInBackground } = openSettings({
+      agentsEnabled: false,
+      serviceIdentitiesEnabled: false,
+      extensionWindowDays: 7,
+    });
+    await waitForSettings(AGENTS, false);
+
+    toggle(AGENTS);
+    await refetchInBackground({ serviceIdentitiesEnabled: true });
+    await screen.findByText(CONFLICT_BANNER);
+    toggle(AGENTS);
+    await refetchInBackground({ extensionWindowDays: 10 });
+
+    await waitFor(() => expect(field("Extension window").value).toBe("10"));
+    expect(isChecked(IDENTITIES)).toBe(true);
+    expect(screen.queryByText(CONFLICT_BANNER)).toBeNull();
+
+    toggle(AGENTS);
+    expect(screen.queryByText(CONFLICT_BANNER)).toBeNull();
+    expect(await save()).toEqual(["Allow agents"]);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({ revision: 9, settings: { agentsEnabled: true } });
+  });
+
+  it("takes the revision it was waiting for as soon as the only edit is undone by hand", async () => {
+    const { sent, refetchInBackground } = openSettings({
+      agentsEnabled: false,
+      serviceIdentitiesEnabled: false,
+    });
+    await waitForSettings(AGENTS, false);
+
+    toggle(AGENTS);
+    await refetchInBackground({ serviceIdentitiesEnabled: true });
+    await screen.findByText(CONFLICT_BANNER);
+    toggle(AGENTS);
+
+    await waitFor(() => expect(screen.queryByText(CONFLICT_BANNER)).toBeNull());
     expect(isChecked(AGENTS)).toBe(false);
     expect(isChecked(IDENTITIES)).toBe(true);
     expect(screen.queryByRole("region", { name: /Unsaved changes/ })).toBeNull();

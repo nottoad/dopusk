@@ -118,17 +118,6 @@ export function SettingsView() {
 
   const values = useStore(form.store, (state) => state.values);
 
-  useEffect(() => {
-    if (!serverData || syncedData?.revision === serverData.revision) return;
-    if (syncedData && getModifiedFieldSet(syncedData.settings, form.state.values).size > 0) {
-      setConflictState((current) => current ?? {});
-      return;
-    }
-    setSyncedData(serverData);
-    form.reset(adminSettingsToFormValues(serverData.settings));
-    setSubmitAttempted(false);
-  }, [form, serverData, syncedData]);
-
   const body = useMemo(
     () =>
       baselineData && buildUpdateSettingsBody(baselineData.settings, values, baselineData.revision),
@@ -141,6 +130,25 @@ export function SettingsView() {
         : new Set<SettingsFieldId>(),
     [baselineData, values],
   );
+
+  const hasDraft = modifiedFields.size > 0;
+  const savePending = updateMutation.isPending;
+
+  // A form without edits follows the server. With edits, a newer revision is a conflict. While the
+  // own save is in flight the newer revision may be that very save, so its response decides.
+  useEffect(() => {
+    if (!serverData || savePending || syncedData?.revision === serverData.revision) return;
+    if (syncedData && hasDraft) {
+      setConflictState((current) => current ?? {});
+      return;
+    }
+    setSyncedData(serverData);
+    form.reset(adminSettingsToFormValues(serverData.settings));
+    setSubmitAttempted(false);
+    setConflictState(null);
+    setShowServerComparison(false);
+    setPreviousServerSettings(null);
+  }, [form, serverData, syncedData, hasDraft, savePending]);
 
   const validationErrors: SettingsValidationErrors = useMemo(
     () => validateSettingsForm(values),
@@ -633,18 +641,21 @@ export function SettingsView() {
         setShowServerComparison(false);
         setPreviousServerSettings(null);
         setSubmitAttempted(false);
-        const saved = queryClient.setQueryData<AdminSettingsResponse>(settingsKeys.admin, (prev) =>
-          prev
-            ? {
-                ...prev,
-                settings: updated.settings,
-                revision: updated.revision,
-                updatedAt: updated.updatedAt ?? prev.updatedAt,
-                updatedBy: updated.updatedBy ?? prev.updatedBy,
-              }
-            : prev,
-        );
-        if (saved) setSyncedData(saved);
+        const current = queryClient.getQueryData<AdminSettingsResponse>(settingsKeys.admin);
+        if (current) {
+          const saved: AdminSettingsResponse = {
+            ...current,
+            settings: updated.settings,
+            revision: updated.revision,
+            updatedAt: updated.updatedAt ?? current.updatedAt,
+            updatedBy: updated.updatedBy ?? current.updatedBy,
+          };
+          setSyncedData(saved);
+          // A read already past this save comes from another administrator: keep it for the form.
+          if (current.revision <= saved.revision) {
+            queryClient.setQueryData<AdminSettingsResponse>(settingsKeys.admin, saved);
+          }
+        }
         void queryClient.invalidateQueries({ queryKey: settingsKeys.effective });
         if (body.settings.telemetry) {
           void queryClient.invalidateQueries({ queryKey: settingsKeys.admin });
