@@ -261,7 +261,7 @@ async function syncConcurrently(
     const second = syncGrant(tasks, biTask, connector("bi"));
     const results = Promise.all([first, second]);
     try {
-      await Promise.race([results, waitForSecondReadOrLock(() => secondRead)]);
+      await Promise.race([results, waitForSecondReadOrLock(subjectId, () => secondRead)]);
     } finally {
       releaseFirstRead.resolve();
       await results;
@@ -273,19 +273,13 @@ async function syncConcurrently(
   }
 }
 
-async function waitForSecondReadOrLock(secondRead: () => boolean) {
+async function waitForSecondReadOrLock(name: string, secondRead: () => boolean) {
   const deadline = performance.now() + 5_000;
-  // Release the first read only after the second side has a snapshot or is blocked in PostgreSQL.
+  // Release the first read only after the second side has a snapshot or waits for this user.
   while (!secondRead()) {
-    const { rows } = await tdb.ownerPool.query<{ waiting: boolean }>(`
-      SELECT EXISTS (
-        SELECT FROM pg_locks
-        WHERE locktype = 'advisory' AND NOT granted
-          AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-      ) AS waiting
-    `);
-    if (rows[0]?.waiting) return;
+    if ((await accountLockPid(name, false)) !== undefined) return;
     if (performance.now() > deadline) throw new Error("Second mutation neither read nor waited");
+    await delay(10);
   }
 }
 
