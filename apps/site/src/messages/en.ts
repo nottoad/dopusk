@@ -243,7 +243,7 @@ export const en = {
         icon: "database",
         title: "PostgreSQL",
         badge: "Available",
-        text: "SQL membership in configured group roles with passwordless personal or JIT accounts; JIT disables sign-in and ends sessions after the last managed grant is revoked. With a Keycloak SAML federation, dopusk also manages people's Yandex Cloud accounts for temporary Managed PostgreSQL access.",
+        text: "SQL membership in configured group roles with passwordless personal or JIT accounts; JIT disables sign-in and ends sessions after the last managed grant is revoked. With a Keycloak SAML federation, dopusk also manages people's Yandex Cloud accounts for temporary Managed PostgreSQL access, and My access shows each holder a How to connect section with the host, TLS, databases and yc commands.",
         link: { label: "Guide", docs: "INSTALL#connecting-a-postgresql-target" },
       },
       {

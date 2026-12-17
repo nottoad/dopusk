@@ -70,7 +70,7 @@ Connectors are idempotent and isolated inside `worker`, so new target systems ca
 - **Kubernetes** — scoped namespace `RoleBinding` grants along a configured `ClusterRole` ladder for OIDC users, fenced by RBAC and a `ValidatingAdmissionPolicy`.
 - **Tailscale** — scoped membership in existing tailnet policy groups via OAuth, with ETag-safe updates and linked-user import.
 - **Headscale** — scoped membership in self-hosted Headscale policy groups via API key, with version checks and linked-user import.
-- **PostgreSQL** — SQL membership in configured group roles with passwordless personal or JIT accounts; JIT disables sign-in and ends sessions after the last managed grant is revoked. With a Keycloak SAML federation, dopusk also manages people's Yandex Cloud accounts for temporary Managed PostgreSQL access.
+- **PostgreSQL** — SQL membership in configured group roles with passwordless personal or JIT accounts; JIT disables sign-in and ends sessions after the last managed grant is revoked. With a Keycloak SAML federation, dopusk also manages people's Yandex Cloud accounts for temporary Managed PostgreSQL access, and **My access** shows each holder a **How to connect** section with the host, TLS, databases and `yc` commands.
 - **SSH certificates** — short-lived OpenSSH user certificates signed by a worker-only Ed25519 CA for active host-group grants.
 - **WireGuard / AmneziaWG** — peer management through a standalone gateway agent; sends a `.conf` file and QR code by email, or lets holders claim once in the browser to download `.conf` or display the QR code.
 - **Google Workspace** — Google OIDC sign-in and direct membership in scoped Google Groups via the Directory API.

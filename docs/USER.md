@@ -52,6 +52,32 @@ When GitHub sends an invitation for granted organization or team access, sign in
 2. Run [`kubectl auth whoami`](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_whoami/) in that context. Compare the username in the output with **Cluster username** on your active grant in **My access**.
 3. If the usernames differ, check the selected context and the account you signed in with.
 
+### Connect to a Yandex Managed PostgreSQL database
+
+On an active grant for a Yandex Managed PostgreSQL database, **My access** shows a **How to connect** section under the resource name. Expand it to see:
+
+- **Host** and **Port**: the primary host of the cluster and port `6432`.
+- **TLS**: connections use `verify-full`. The **CA certificate** link opens the public [Yandex Cloud CA](https://storage.yandexcloud.net/cloud-certs/CA.pem).
+- **Databases**: the databases your administrator listed for the system, in that order.
+- **Role**: the database role of this access item.
+- **Database login**: the login of your account in the database.
+
+Only you, the holder, see the section, and only while the grant is active. It holds no password.
+
+To connect from the command line, which is the way verified for IAM:
+
+1. If the section shows a sign-in command, run it once: `yc init --federation-id=<federation-id>`. Without that command, sign in with your own `yc` profile as your administrator describes.
+2. Install the `psql` client. If the grant lists several databases, choose one. Run the connect command shown: `yc managed-postgresql connect --id <cluster-id> --db=<database>`.
+
+**Copy** puts the exact command on the clipboard and the section confirms it. If the browser blocks the clipboard, the command stays on screen: select it and copy it yourself.
+
+The section also gives short notes for DBeaver and DataGrip: host, port, database, user, and SSL mode `verify-full` with the CA file. Signing in straight from a GUI client with IAM is not confirmed, so use `yc managed-postgresql connect` when you can.
+
+If the data is incomplete, the section says what is missing:
+
+- **No databases listed:** it shows no connect command. Ask an administrator to list the databases.
+- **No database login:** it asks you to contact an administrator, because your login in the database is not known yet. The other values stay visible.
+
 ### Connecting over SSH
 
 1. Request SSH access in **Catalog** for the host group and local account you need.
