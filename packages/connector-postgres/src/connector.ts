@@ -60,6 +60,8 @@ import {
   YandexMdbUserAlreadyExistsError,
 } from "./yandex-mdb";
 
+const YANDEX_MDB_LOCK_TIMEOUT_MS = 150_000;
+
 const RETRYABLE_CODES = new Set([
   "53300",
   "57P01",
@@ -509,19 +511,6 @@ async function withAccountLock<T>(
   }
 }
 
-async function withAccountSessionLock<T>(
-  client: PoolClient,
-  name: string,
-  action: () => Promise<T>,
-): Promise<T> {
-  await client.query(`SELECT pg_advisory_lock(${ACCOUNT_LOCK_KEY})`, [name]);
-  try {
-    return await action();
-  } finally {
-    await client.query(`SELECT pg_advisory_unlock(${ACCOUNT_LOCK_KEY})`, [name]).catch(() => {});
-  }
-}
-
 interface Revocation {
   result: MutationResult["result"];
   endSessions?: true;
@@ -540,6 +529,8 @@ function outsideMembershipError(memberships: readonly AccountMembership[]): Conn
 export interface PostgresConnectorOptions {
   readonly clock?: ClockLike;
   readonly fetch?: YandexFetch;
+  readonly yandexMdbLockUrl?: string;
+  readonly yandexMdbLockTimeoutMs?: number;
   readonly yandexMdb?: {
     readonly pollIntervalMs?: number;
     readonly maxPollAttempts?: number;
@@ -555,6 +546,11 @@ class PostgresConnector implements Connector {
   private readonly tokenProvider?: RdsIamTokenProvider;
   private readonly yandexMdbClient?: YandexMdbClient;
   private readonly yandexFederationClient?: YandexFederationClient;
+  private readonly yandexMdbLock?: {
+    connectionString: string;
+    clusterId: string;
+    timeoutMs: number;
+  };
   private readonly usesYandexIamSqlPassword: boolean;
   private readonly mdbPermissions: YandexMdbUser["permissions"];
   private readonly staticSecrets: readonly string[];
@@ -571,6 +567,20 @@ class PostgresConnector implements Connector {
     options?: PostgresConnectorOptions,
   ) {
     this.config = config;
+    if (config.auth?.provider === "yandex_mdb") {
+      if (!options?.yandexMdbLockUrl) {
+        throw new ConnectorError(
+          "permanent",
+          "system_unavailable",
+          "Yandex Managed PostgreSQL requires the dopusk database URL for account locks",
+        );
+      }
+      this.yandexMdbLock = {
+        connectionString: options.yandexMdbLockUrl,
+        clusterId: config.auth.clusterId,
+        timeoutMs: options.yandexMdbLockTimeoutMs ?? YANDEX_MDB_LOCK_TIMEOUT_MS,
+      };
+    }
     const {
       pool,
       tokenProvider,
@@ -641,6 +651,67 @@ class PostgresConnector implements Connector {
       );
     } finally {
       client?.release(failed);
+    }
+  }
+
+  private async withYandexMdbAccountLock<T>(
+    name: string,
+    action: (client: PoolClient, requireLock: () => void) => Promise<T>,
+    missing: MissingReason = "role_missing",
+  ): Promise<T> {
+    if (!this.yandexMdbLock) {
+      throw new Error("Yandex Managed PostgreSQL account lock is required");
+    }
+
+    const { connectionString, clusterId, timeoutMs } = this.yandexMdbLock;
+    const key = `dopusk:yandex_mdb:${clusterId}:${name}`;
+    // The job can already hold a connection from the application's pool.
+    const lockClient = new Client({
+      connectionString,
+      connectionTimeoutMillis: 5_000,
+      keepAlive: true,
+      query_timeout: timeoutMs + 5_000,
+    });
+    let lost = false;
+    const markLost = () => {
+      lost = true;
+    };
+    lockClient.on("error", markLost);
+    lockClient.on("end", markLost);
+    const unavailable = (): never => {
+      throw new ConnectorError(
+        "retryable",
+        "system_unavailable",
+        "Yandex Managed PostgreSQL account lock is unavailable",
+      );
+    };
+    const requireLock = () => {
+      if (lost) unavailable();
+    };
+
+    try {
+      await lockClient.connect().catch(unavailable);
+      await lockClient
+        .query("SELECT set_config('lock_timeout', $1, false)", [`${timeoutMs}ms`])
+        .catch(unavailable);
+      await lockClient
+        .query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [key])
+        .catch(unavailable);
+      const result = await this.withClient((client) => {
+        requireLock();
+        return action(client, requireLock);
+      }, missing);
+      requireLock();
+      const { rows } = await lockClient
+        .query<{ unlocked: boolean }>(
+          "SELECT pg_advisory_unlock(hashtextextended($1, 0)) AS unlocked",
+          [key],
+        )
+        .catch(unavailable);
+      if (!rows[0]?.unlocked) unavailable();
+      return result;
+    } finally {
+      await lockClient.end().catch(() => {});
     }
   }
 
@@ -991,9 +1062,11 @@ class PostgresConnector implements Connector {
     name: string,
     account: ConnectorAccount,
   ): Promise<AccountResult> {
-    return this.withClient(async (client) => {
-      const ensure = () =>
-        withAccountSessionLock<AccountResult>(client, name, async () => {
+    return this.withYandexMdbAccountLock<AccountResult>(
+      name,
+      async (client, requireLock) => {
+        const ensure = async (): Promise<AccountResult> => {
+          requireLock();
           requireSupportedYandexServer(await readServer(client));
           const [sqlRolesList, mdbUser] = await Promise.all([
             readRoles(client, [name, ...this.accountRoles]),
@@ -1020,6 +1093,7 @@ class PostgresConnector implements Connector {
             requireAssignableYandexGroup(roles.get(accountRole));
           }
 
+          requireLock();
           await yandexMdb.createUser({
             name,
             login: this.config.accounts !== "jit",
@@ -1028,15 +1102,17 @@ class PostgresConnector implements Connector {
             permissions: this.mdbPermissions,
           });
           return { result: "changed", account };
-        });
+        };
 
-      try {
-        return await ensure();
-      } catch (error) {
-        if (!(error instanceof YandexMdbUserAlreadyExistsError)) throw error;
-        return ensure();
-      }
-    }, "account_missing");
+        try {
+          return await ensure();
+        } catch (error) {
+          if (!(error instanceof YandexMdbUserAlreadyExistsError)) throw error;
+          return ensure();
+        }
+      },
+      "account_missing",
+    );
   }
 
   private async canAdoptAccount(client: PoolClient, role: Role): Promise<boolean> {
@@ -1161,50 +1237,50 @@ class PostgresConnector implements Connector {
     name: string,
     group: string,
   ): Promise<MutationResult> {
-    return this.withClient(async (client) => {
-      return withAccountSessionLock(client, name, async () => {
-        const server = await readServer(client);
-        requireSupportedYandexServer(server);
-        const [roles, mdbUser] = await Promise.all([
-          readRoles(client, [group, name]),
-          yandexMdb.getUser(name),
-        ]);
-        const target = roles.find((role) => role.name === group);
-        const sqlMember = roles.find((role) => role.name === name);
-        this.requireUnprotectedMdbAccount(name, sqlMember, mdbUser);
-        requireAssignableYandexGroup(target);
-        if (!mdbUser) {
-          throw new ConnectorError(
-            "permanent",
-            "account_missing",
-            "Yandex Managed PostgreSQL user does not exist",
-          );
-        }
-        requireIamUser(mdbUser);
-        const jit = this.config.accounts === "jit";
-        if (jit && !server.canTerminateSessions) {
-          throw new ConnectorError(
-            "permanent",
-            "system_denied",
-            "PostgreSQL connector cannot manage JIT sign-in",
-          );
-        }
-        const needsGrant = !mdbUser.grants.includes(group);
-        const needsLogin = jit && !mdbUser.login;
-        const permissions = this.mergedMdbPermissions(mdbUser);
-        if (!needsGrant && !needsLogin && !permissions) {
-          return { result: "already" };
-        }
-        if (this.yandexFederationClient && (needsGrant || needsLogin)) {
-          await this.reactivateFederatedUser(name);
-        }
-        await yandexMdb.updateUser(name, {
-          ...(needsGrant ? { grants: [...mdbUser.grants, group] } : {}),
-          ...(needsLogin ? { login: true } : {}),
-          ...(permissions ? { permissions } : {}),
-        });
-        return { result: "changed" };
+    return this.withYandexMdbAccountLock<MutationResult>(name, async (client, requireLock) => {
+      const server = await readServer(client);
+      requireSupportedYandexServer(server);
+      const [roles, mdbUser] = await Promise.all([
+        readRoles(client, [group, name]),
+        yandexMdb.getUser(name),
+      ]);
+      const target = roles.find((role) => role.name === group);
+      const sqlMember = roles.find((role) => role.name === name);
+      this.requireUnprotectedMdbAccount(name, sqlMember, mdbUser);
+      requireAssignableYandexGroup(target);
+      if (!mdbUser) {
+        throw new ConnectorError(
+          "permanent",
+          "account_missing",
+          "Yandex Managed PostgreSQL user does not exist",
+        );
+      }
+      requireIamUser(mdbUser);
+      const jit = this.config.accounts === "jit";
+      if (jit && !server.canTerminateSessions) {
+        throw new ConnectorError(
+          "permanent",
+          "system_denied",
+          "PostgreSQL connector cannot manage JIT sign-in",
+        );
+      }
+      const needsGrant = !mdbUser.grants.includes(group);
+      const needsLogin = jit && !mdbUser.login;
+      const permissions = this.mergedMdbPermissions(mdbUser);
+      if (!needsGrant && !needsLogin && !permissions) {
+        return { result: "already" };
+      }
+      if (this.yandexFederationClient && (needsGrant || needsLogin)) {
+        requireLock();
+        await this.reactivateFederatedUser(name);
+      }
+      requireLock();
+      await yandexMdb.updateUser(name, {
+        ...(needsGrant ? { grants: [...mdbUser.grants, group] } : {}),
+        ...(needsLogin ? { login: true } : {}),
+        ...(permissions ? { permissions } : {}),
       });
+      return { result: "changed" };
     });
   }
 
@@ -1272,67 +1348,69 @@ class PostgresConnector implements Connector {
     name: string,
     group: string,
   ): Promise<MutationResult> {
-    return this.withClient(async (client) => {
-      return withAccountSessionLock<MutationResult>(client, name, async () => {
-        const server = await readServer(client);
-        requireSupportedYandexServer(server);
-        const [[sqlMember], mdbUser] = await Promise.all([
-          readRoles(client, [name]),
-          yandexMdb.getUser(name),
-        ]);
-        this.requireAccountTarget(name, sqlMember);
-        if (!mdbUser) {
-          return { result: "already" };
-        }
-        const hasGrant = mdbUser.grants.includes(group);
-        const nextGrants = hasGrant
-          ? mdbUser.grants.filter((existing) => existing !== group)
-          : mdbUser.grants;
-        const jit = this.config.accounts === "jit";
-        const remainingManagedGrants = nextGrants.filter((existing) => this.groups.has(existing));
-        const shouldEndJit =
-          jit &&
-          remainingManagedGrants.length === 0 &&
-          (this.isManagedMdbAccount(mdbUser, sqlMember) || this.config.adoptExisting);
+    return this.withYandexMdbAccountLock<MutationResult>(name, async (client, requireLock) => {
+      const server = await readServer(client);
+      requireSupportedYandexServer(server);
+      const [[sqlMember], mdbUser] = await Promise.all([
+        readRoles(client, [name]),
+        yandexMdb.getUser(name),
+      ]);
+      this.requireAccountTarget(name, sqlMember);
+      if (!mdbUser) {
+        return { result: "already" };
+      }
+      const hasGrant = mdbUser.grants.includes(group);
+      const nextGrants = hasGrant
+        ? mdbUser.grants.filter((existing) => existing !== group)
+        : mdbUser.grants;
+      const jit = this.config.accounts === "jit";
+      const remainingManagedGrants = nextGrants.filter((existing) => this.groups.has(existing));
+      const shouldEndJit =
+        jit &&
+        remainingManagedGrants.length === 0 &&
+        (this.isManagedMdbAccount(mdbUser, sqlMember) || this.config.adoptExisting);
 
-        if (shouldEndJit) {
-          if (this.isProtectedAccount(name, sqlMember) || isPrivilegedMdbUser(mdbUser)) {
-            if (hasGrant) {
-              await yandexMdb.updateUser(name, { grants: nextGrants });
-            }
-            if (!mdbUser.login) {
-              const { rows } = await client.query<{ active: boolean }>(
-                "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename = $1) AS active",
-                [name],
-              );
-              if (rows[0]?.active === false) {
-                return { result: hasGrant ? "changed" : "already" };
-              }
-            }
-            throw new ConnectorError(
-              "permanent",
-              "protected_account",
-              "PostgreSQL JIT sign-in requires manual disablement and session termination for a protected account",
+      if (shouldEndJit) {
+        if (this.isProtectedAccount(name, sqlMember) || isPrivilegedMdbUser(mdbUser)) {
+          if (hasGrant) {
+            requireLock();
+            await yandexMdb.updateUser(name, { grants: nextGrants });
+          }
+          if (!mdbUser.login) {
+            const { rows } = await client.query<{ active: boolean }>(
+              "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename = $1) AS active",
+              [name],
             );
+            if (rows[0]?.active === false) {
+              return { result: hasGrant ? "changed" : "already" };
+            }
           }
-
-          const needsDisableLogin = mdbUser.login;
-          if (hasGrant || needsDisableLogin) {
-            await yandexMdb.updateUser(name, {
-              ...(hasGrant ? { grants: nextGrants } : {}),
-              ...(needsDisableLogin ? { login: false } : {}),
-            });
-          }
-          await endAccountSessions(client, name);
-          return { result: hasGrant || needsDisableLogin ? "changed" : "already" };
+          throw new ConnectorError(
+            "permanent",
+            "protected_account",
+            "PostgreSQL JIT sign-in requires manual disablement and session termination for a protected account",
+          );
         }
 
-        if (!hasGrant) {
-          return { result: "already" };
+        const needsDisableLogin = mdbUser.login;
+        if (hasGrant || needsDisableLogin) {
+          requireLock();
+          await yandexMdb.updateUser(name, {
+            ...(hasGrant ? { grants: nextGrants } : {}),
+            ...(needsDisableLogin ? { login: false } : {}),
+          });
         }
-        await yandexMdb.updateUser(name, { grants: nextGrants });
-        return { result: "changed" };
-      });
+        requireLock();
+        await endAccountSessions(client, name);
+        return { result: hasGrant || needsDisableLogin ? "changed" : "already" };
+      }
+
+      if (!hasGrant) {
+        return { result: "already" };
+      }
+      requireLock();
+      await yandexMdb.updateUser(name, { grants: nextGrants });
+      return { result: "changed" };
     });
   }
 
@@ -1409,8 +1487,9 @@ class PostgresConnector implements Connector {
     yandexMdb: YandexMdbClient,
     name: string,
   ): Promise<MutationResult> {
-    return this.withClient(async (client) => {
-      return withAccountSessionLock<MutationResult>(client, name, async () => {
+    return this.withYandexMdbAccountLock<MutationResult>(
+      name,
+      async (client, requireLock) => {
         const server = await readServer(client);
         requireSupportedYandexServer(server);
         const [[sqlRole], mdbUser] = await Promise.all([
@@ -1428,12 +1507,15 @@ class PostgresConnector implements Connector {
         }
         const changed = mdbUser.login;
         if (changed) {
+          requireLock();
           await yandexMdb.updateUser(name, { login: false });
         }
+        requireLock();
         await endAccountSessions(client, name);
         return { result: changed ? "changed" : "already" };
-      });
-    }, "account_missing");
+      },
+      "account_missing",
+    );
   }
 
   private async enableAccountYandexMdb(account: ConnectorAccount): Promise<MutationResult> {
@@ -1447,8 +1529,9 @@ class PostgresConnector implements Connector {
     }
     const name = this.accountName(account.externalId);
     this.requireUnprotectedAccount(name);
-    return this.withClient(async (client) => {
-      return withAccountSessionLock<MutationResult>(client, name, async () => {
+    return this.withYandexMdbAccountLock<MutationResult>(
+      name,
+      async (client, requireLock) => {
         const server = await readServer(client);
         requireSupportedYandexServer(server);
         const [[sqlRole], mdbUser] = await Promise.all([
@@ -1465,10 +1548,12 @@ class PostgresConnector implements Connector {
         }
         requireIamUser(mdbUser);
         if (mdbUser.login) return { result: "already" };
+        requireLock();
         await yandexMdb.updateUser(name, { login: true });
         return { result: "changed" };
-      });
-    }, "account_missing");
+      },
+      "account_missing",
+    );
   }
 }
 

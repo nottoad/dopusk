@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { ConnectorSecretRejectedError, type MutationResult } from "@dopusk/connector-kit";
 import { runConnectorContract } from "@dopusk/connector-kit/testing";
@@ -21,6 +21,7 @@ let target: Awaited<ReturnType<typeof startPostgres>>;
 let admin: Client;
 let connector: ReturnType<typeof createPostgresConnector>;
 let adminRole: string;
+let yandexMdbLockUrl: string;
 
 function urlFor(username: string, password = FIXTURE_PASSWORD): string {
   const url = new URL(target.url);
@@ -45,6 +46,10 @@ beforeAll(async () => {
   adminRole = new URL(target.url).username;
   admin = new Client({ connectionString: target.url });
   await admin.connect();
+  await admin.query("CREATE DATABASE dopusk");
+  const lockUrl = new URL(urlFor("dopusk_conn"));
+  lockUrl.pathname = "/dopusk";
+  yandexMdbLockUrl = lockUrl.href;
   await admin.query(`
     CREATE TABLE example (value integer);
     CREATE ROLE app_ro NOLOGIN;
@@ -906,77 +911,90 @@ function createYandexMdbStub(options: {
   };
 }
 
-test("Yandex Managed PostgreSQL provider mode resolves mdb_admin detection and manages full personal & JIT lifecycle", async () => {
-  const { privateKey } = generateKeyPairSync("rsa", {
-    modulusLength: 2048,
-    publicKeyEncoding: { type: "spki", format: "pem" },
-    privateKeyEncoding: { type: "pkcs8", format: "pem" },
-  });
-  const saKeyJson = JSON.stringify({
-    id: "aje11111111111111111",
-    service_account_id: "aje22222222222222222",
-    private_key: privateKey,
-  });
+describe("Yandex Managed PostgreSQL provider mode", () => {
   const clusterId = "c9qtestcluster123456";
   const clock = new ManualClock(new Date("2026-12-08T10:00:00.000Z"));
   const yandexConnRole = "dopusk_yandex_conn";
-  const dbName = decodeURIComponent(new URL(target.url).pathname.slice(1));
+  let dbName: string;
+  let saKeyJson: string;
+  let stub: ReturnType<typeof createYandexMdbStub>;
 
-  await admin.query(`
-    CREATE ROLE mdb_admin NOLOGIN;
-    CREATE ROLE ${yandexConnRole} LOGIN PASSWORD '${FIXTURE_PASSWORD}';
-    GRANT pg_signal_backend TO ${yandexConnRole} WITH INHERIT TRUE, SET FALSE;
-    CREATE ROLE yandex_session_user LOGIN PASSWORD '${FIXTURE_PASSWORD}';
-    CREATE ROLE yandex_jit_user LOGIN PASSWORD '${FIXTURE_PASSWORD}';
-  `);
+  beforeAll(async () => {
+    const { privateKey } = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: "spki", format: "pem" },
+      privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    });
+    saKeyJson = JSON.stringify({
+      id: "aje11111111111111111",
+      service_account_id: "aje22222222222222222",
+      private_key: privateKey,
+    });
+    dbName = decodeURIComponent(new URL(target.url).pathname.slice(1));
 
-  const stub = createYandexMdbStub({
-    clusterId,
-    clock,
-    initialUsers: [
-      {
-        name: "mdb_existing_pw",
-        login: true,
-        grants: [],
-        permissions: [{ databaseName: dbName }],
-        authMethod: "AUTH_METHOD_PASSWORD",
-      },
-      {
-        name: "mdb_admin_user",
-        login: true,
-        grants: ["mdb_admin"],
-        permissions: [{ databaseName: dbName }],
-        authMethod: "AUTH_METHOD_IAM",
-      },
-      {
-        name: "mdb_write_all_user",
-        login: true,
-        grants: ["mdb_write_all_data"],
-        permissions: [{ databaseName: dbName }],
-        authMethod: "AUTH_METHOD_IAM",
-      },
-      {
-        name: "mdb_repl_user",
-        login: true,
-        grants: ["mdb_replication"],
-        permissions: [{ databaseName: dbName }],
-        authMethod: "AUTH_METHOD_IAM",
-      },
-      {
-        name: "yandex_session_user",
-        login: true,
-        grants: [],
-        permissions: [{ databaseName: dbName }],
-        authMethod: "AUTH_METHOD_IAM",
-      },
-      {
-        name: "yandex_jit_user",
-        login: false,
-        grants: [],
-        permissions: [{ databaseName: dbName }],
-        authMethod: "AUTH_METHOD_IAM",
-      },
-    ],
+    await admin.query(`
+      CREATE ROLE mdb_admin NOLOGIN;
+      CREATE ROLE ${yandexConnRole} LOGIN PASSWORD '${FIXTURE_PASSWORD}';
+      GRANT pg_signal_backend TO ${yandexConnRole} WITH INHERIT TRUE, SET FALSE;
+      CREATE ROLE yandex_session_user LOGIN PASSWORD '${FIXTURE_PASSWORD}';
+      CREATE ROLE yandex_jit_user LOGIN PASSWORD '${FIXTURE_PASSWORD}';
+    `);
+
+    stub = createYandexMdbStub({
+      clusterId,
+      clock,
+      initialUsers: [
+        {
+          name: "mdb_existing_pw",
+          login: true,
+          grants: [],
+          permissions: [{ databaseName: dbName }],
+          authMethod: "AUTH_METHOD_PASSWORD",
+        },
+        {
+          name: "mdb_admin_user",
+          login: true,
+          grants: ["mdb_admin"],
+          permissions: [{ databaseName: dbName }],
+          authMethod: "AUTH_METHOD_IAM",
+        },
+        {
+          name: "mdb_write_all_user",
+          login: true,
+          grants: ["mdb_write_all_data"],
+          permissions: [{ databaseName: dbName }],
+          authMethod: "AUTH_METHOD_IAM",
+        },
+        {
+          name: "mdb_repl_user",
+          login: true,
+          grants: ["mdb_replication"],
+          permissions: [{ databaseName: dbName }],
+          authMethod: "AUTH_METHOD_IAM",
+        },
+        {
+          name: "yandex_session_user",
+          login: true,
+          grants: [],
+          permissions: [{ databaseName: dbName }],
+          authMethod: "AUTH_METHOD_IAM",
+        },
+        {
+          name: "yandex_jit_user",
+          login: false,
+          grants: [],
+          permissions: [{ databaseName: dbName }],
+          authMethod: "AUTH_METHOD_IAM",
+        },
+      ],
+    });
+  });
+
+  afterAll(async () => {
+    await admin.query("DROP ROLE IF EXISTS yandex_session_user").catch(() => {});
+    await admin.query("DROP ROLE IF EXISTS yandex_jit_user").catch(() => {});
+    await admin.query(`DROP ROLE IF EXISTS ${yandexConnRole}`).catch(() => {});
+    await admin.query("DROP ROLE IF EXISTS mdb_admin").catch(() => {});
   });
 
   const makeYandexConnector = (connectionOverrides: Record<string, unknown> = {}) =>
@@ -997,11 +1015,12 @@ test("Yandex Managed PostgreSQL provider mode resolves mdb_admin detection and m
       {
         clock,
         fetch: stub.fetch,
+        yandexMdbLockUrl,
         yandexMdb: { pollIntervalMs: 1, sleep: async () => {} },
       },
     );
 
-  try {
+  test("detects mdb_admin and manages personal grants via the provider", async () => {
     // Plain PostgreSQL connector detects mdb_admin and requires the provider connector.
     const plainCheck = await connector.check();
     expect(plainCheck).toMatchObject({
@@ -1027,7 +1046,6 @@ test("Yandex Managed PostgreSQL provider mode resolves mdb_admin detection and m
       warnings: [],
     });
 
-    // Personal lifecycle: ensureAccount -> listObjects -> grant -> listMembers -> revoke.
     const aliceId = "7AjeAliceSubject";
     const created = await personalConnector.ensureAccount(iamPerson(aliceId));
     expect(created).toEqual({
@@ -1075,8 +1093,11 @@ test("Yandex Managed PostgreSQL provider mode resolves mdb_admin detection and m
         (m) => m.account.externalId === aliceId,
       ),
     ).toBe(false);
+    expect(stub.users.get(aliceId)?.connLimit).toBe("10");
+  });
 
-    // Protected / privileged / unlisted / unmanaged password user guards.
+  test("refuses protected users, unlisted roles and invalid IAM subjects", async () => {
+    const personalConnector = makeYandexConnector();
     await expect(personalConnector.grant(account("mdb_admin_user"), role)).rejects.toMatchObject(
       permanent("protected_account"),
     );
@@ -1105,7 +1126,7 @@ test("Yandex Managed PostgreSQL provider mode resolves mdb_admin detection and m
       personalConnector.enableAccount?.(account("missing_mdb_user")),
     ).rejects.toMatchObject(permanent("account_missing"));
     await expect(
-      personalConnector.grant(created.account, { object: "outside_role" }),
+      personalConnector.grant(account("yandex_session_user"), { object: "outside_role" }),
     ).rejects.toMatchObject(permanent("role_missing"));
     const adoptingConnector = makeYandexConnector({ adoptExisting: true });
     const conflict = permanent("yandex_mdb_iam_subject_conflict");
@@ -1120,8 +1141,10 @@ test("Yandex Managed PostgreSQL provider mode resolves mdb_admin detection and m
       permanent("yandex_mdb_iam_subject_missing"),
     );
     expect(stub.users.has("yandex.noid")).toBe(false);
+  });
 
-    // disableAccount sets login:false AND terminates active SQL session; enableAccount re-enables login.
+  test("disables and restores personal sign-in and terminates SQL sessions", async () => {
+    const personalConnector = makeYandexConnector();
     const personalSession = new Client({ connectionString: urlFor("yandex_session_user") });
     personalSession.on("error", () => {});
     try {
@@ -1145,8 +1168,10 @@ test("Yandex Managed PostgreSQL provider mode resolves mdb_admin detection and m
     } finally {
       await personalSession.end();
     }
+    expect(stub.users.get("yandex_session_user")?.connLimit).toBeUndefined();
+  });
 
-    // JIT lifecycle: ensureAccount(login=false), grant enables login, last revoke disables login & ends session.
+  test("enables JIT sign-in on grant and terminates sessions at last revoke", async () => {
     const jitConnector = makeYandexConnector({ accounts: "jit" });
     expect(jitConnector.describe().capabilities).toEqual(["ensureAccount", "disableAccount"]);
     expect(jitConnector.enableAccount).toBeUndefined();
@@ -1180,10 +1205,12 @@ test("Yandex Managed PostgreSQL provider mode resolves mdb_admin detection and m
       await jitSession.end();
     }
 
-    // connLimit is sent once at creation: the default or the system's value, never rewritten afterwards.
     expect(stub.users.get("AjeJitSubject")?.connLimit).toBe("10");
-    expect(stub.users.get(aliceId)?.connLimit).toBe("10");
-    expect(stub.users.get("yandex_session_user")?.connLimit).toBeUndefined();
+  });
+
+  test("sets connLimit on creation and reports a connection budget failure", async () => {
+    const personalConnector = makeYandexConnector();
+    const jitConnector = makeYandexConnector({ accounts: "jit" });
     const limitedConnector = makeYandexConnector({
       auth: { provider: "yandex_mdb", clusterId, connLimit: 25 },
     });
@@ -1220,8 +1247,10 @@ test("Yandex Managed PostgreSQL provider mode resolves mdb_admin detection and m
       personalConnector.ensureAccount(iamPerson("AjeBudgetSubject")),
     ).rejects.toMatchObject(permanent("system_denied"));
     expect(stub.users.has("AjeBudgetSubject")).toBe(false);
+  });
 
-    // check() error mapping against live SQL + stubbed MDB API errors.
+  test("maps API failures during the connection check", async () => {
+    const personalConnector = makeYandexConnector();
     stub.setFailMode("401");
     expect(await personalConnector.check()).toMatchObject({
       reachable: true,
@@ -1254,12 +1283,7 @@ test("Yandex Managed PostgreSQL provider mode resolves mdb_admin detection and m
       warnings: ["no_response"],
       error: { code: "system_unavailable" },
     });
-  } finally {
-    await admin.query("DROP ROLE IF EXISTS yandex_session_user").catch(() => {});
-    await admin.query("DROP ROLE IF EXISTS yandex_jit_user").catch(() => {});
-    await admin.query(`DROP ROLE IF EXISTS ${yandexConnRole}`).catch(() => {});
-    await admin.query("DROP ROLE IF EXISTS mdb_admin").catch(() => {});
-  }
+  });
 });
 
 test("Yandex MDB federation mode reactivates the federated user before a grant enables access", async () => {
@@ -1348,7 +1372,12 @@ test("Yandex MDB federation mode reactivates the federated user before a grant e
         },
         secrets: { urlEnv: urlFor(yandexConnRole), yandexSaKeyJsonEnv: saKeyJson },
       },
-      { clock, fetch: fetchImpl, yandexMdb: { pollIntervalMs: 1, sleep: async () => {} } },
+      {
+        clock,
+        fetch: fetchImpl,
+        yandexMdbLockUrl,
+        yandexMdb: { pollIntervalMs: 1, sleep: async () => {} },
+      },
     );
 
   try {

@@ -38,6 +38,7 @@ const { privateKey: EC_PRIVATE_PEM } = generateKeyPairSync("ec", {
 
 const TEST_KEY_ID = "aje11111111111111111";
 const TEST_SA_ID = "aje22222222222222222";
+const LOCK_DATABASE_URL = "postgresql://127.0.0.1:1/dopusk";
 const TEST_CLUSTER_ID = "c9q1234567890abcdef0";
 
 function makeSaKeyJson(overrides: Record<string, unknown> = {}): string {
@@ -883,6 +884,21 @@ describe("yandex_mdb schema validation and SSRF protection", () => {
   });
 });
 
+test("a Yandex MDB connector requires the dopusk database URL at construction", () => {
+  expect(() => {
+    createPostgresConnector({
+      connection: {
+        roles: ["app_ro"],
+        auth: { provider: "yandex_mdb", clusterId: TEST_CLUSTER_ID },
+      },
+      secrets: {
+        urlEnv: "postgresql://dopusk_conn:pass@127.0.0.1:5432/app",
+        yandexSaKeyJsonEnv: makeSaKeyJson(),
+      },
+    });
+  }).toThrow("Yandex Managed PostgreSQL requires the dopusk database URL for account locks");
+});
+
 describe("PostgreSQL Yandex MDB IAM password wire auth and secret scrubbing", () => {
   test("sends IAM token as SQL password when urlEnv omits password and scrubs all secrets on 28P01", async () => {
     await withMockPgAuthServer("28P01", async (port, capturedPasswords) => {
@@ -904,6 +920,7 @@ describe("PostgreSQL Yandex MDB IAM password wire auth and secret scrubbing", ()
         },
         {
           clock,
+          yandexMdbLockUrl: LOCK_DATABASE_URL,
           fetch: async (url: string) => {
             if (url.endsWith("/iam/v1/tokens")) {
               return jsonResponse({
@@ -942,16 +959,19 @@ describe("PostgreSQL Yandex MDB IAM password wire auth and secret scrubbing", ()
   });
 
   test("check() fails closed with reachable=false when yandexSaKeyJsonEnv is missing or invalid", async () => {
-    const connector = createPostgresConnector({
-      connection: {
-        roles: ["app_ro"],
-        auth: { provider: "yandex_mdb", clusterId: TEST_CLUSTER_ID },
+    const connector = createPostgresConnector(
+      {
+        connection: {
+          roles: ["app_ro"],
+          auth: { provider: "yandex_mdb", clusterId: TEST_CLUSTER_ID },
+        },
+        secrets: {
+          urlEnv: "postgresql://dopusk_conn:pass@127.0.0.1:5432/app",
+          yandexSaKeyJsonEnv: "{not-valid-json",
+        },
       },
-      secrets: {
-        urlEnv: "postgresql://dopusk_conn:pass@127.0.0.1:5432/app",
-        yandexSaKeyJsonEnv: "{not-valid-json",
-      },
-    });
+      { yandexMdbLockUrl: LOCK_DATABASE_URL },
+    );
 
     expect(await connector.check()).toEqual({
       reachable: false,
