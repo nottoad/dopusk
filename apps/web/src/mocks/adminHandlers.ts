@@ -58,7 +58,7 @@ const MOCK_PEOPLE: readonly PersonDirectoryItem[] = [
 ];
 
 let devSettingsState = createAdminSettingsResponse({
-  settings: createAdminSettings({ agentsEnabled: true }),
+  settings: createAdminSettings({ agentsEnabled: true, serviceIdentitiesEnabled: true }),
 });
 
 export function getDevAdminSettings() {
