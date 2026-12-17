@@ -143,6 +143,38 @@ export const myAccess = {
   "myAccess.vpn.orderError": "Couldn’t prepare the VPN profile. Try again.",
   "myAccess.vpn.pickupError": "Couldn’t open the VPN profile. Prepare a new profile.",
   "myAccess.vpn.qrError": "Couldn’t show the QR code. Download the .conf file.",
+  "myAccess.connection.title": "How to connect",
+  "myAccess.connection.host": "Host",
+  "myAccess.connection.port": "Port",
+  "myAccess.connection.tls": "TLS",
+  "myAccess.connection.caLink": "CA certificate",
+  "myAccess.connection.databases": "Databases",
+  "myAccess.connection.databasesMissing":
+    "The list isn’t set up yet. Ask an administrator to add the databases.",
+  "myAccess.connection.role": "Role",
+  "myAccess.connection.login": "Database login",
+  "myAccess.connection.loginMissing":
+    "Your database login isn’t known yet. Contact an administrator.",
+  "myAccess.connection.cliTitle": "Command line",
+  "myAccess.connection.signIn": "Sign in to Yandex Cloud once:",
+  "myAccess.connection.signInOwnProfile":
+    "Sign in with your own yc profile, as your administrator describes.",
+  "myAccess.connection.connectStep": "Open a session. The psql client must be installed:",
+  "myAccess.connection.databaseChoice": "Database for the command",
+  "myAccess.connection.copy": "Copy",
+  "myAccess.connection.copySignInAria": "Copy sign-in command",
+  "myAccess.connection.copyConnectAria": "Copy connect command",
+  "myAccess.connection.copied": "Command copied",
+  "myAccess.connection.copyFailed": "Clipboard unavailable. Select and copy the command.",
+  "myAccess.connection.commandUnavailable":
+    "No command: a value on file has an unsupported format. Contact an administrator.",
+  "myAccess.connection.guiTitle": "GUI clients",
+  "myAccess.connection.guiDbeaver":
+    "DBeaver: new PostgreSQL connection → Main → Host, Port, Database, and Username (your database login). Under SSL, turn on SSL, set the mode to verify-full, and the root certificate to the CA file.",
+  "myAccess.connection.guiDatagrip":
+    "DataGrip: new PostgreSQL data source → General → Host, Port, Database, and User (your database login). Under SSH/SSL, turn on SSL, set the mode to Full Verification (verify-full), and the CA file to the CA certificate.",
+  "myAccess.connection.guiCaveat":
+    "The way checked for IAM is yc managed-postgresql connect. Signing in from a GUI client with IAM isn’t confirmed.",
   "myAccess.bundles.title": "Access packages",
   "myAccess.bundles.extend": "Extend",
   "myAccess.bundles.giveUp": "Give up",

@@ -13,7 +13,9 @@
     outline: solid var(--accent);
   }
 
-  .tbl tr:has(.row-link) :is(button:not(.row-link), input, select, textarea, a:not(.row-link)) {
+  .tbl
+    tr:has(.row-link)
+    :is(button:not(.row-link), input, select, textarea, a:not(.row-link), details) {
     position: relative;
     z-index: 1;
   }

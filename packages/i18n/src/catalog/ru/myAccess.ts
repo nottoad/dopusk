@@ -145,6 +145,38 @@ export const myAccess = {
   "myAccess.vpn.orderError": "Не\u00a0удалось подготовить профиль VPN. Попробуйте ещё раз.",
   "myAccess.vpn.pickupError": "Не\u00a0удалось открыть профиль VPN. Подготовьте новый профиль.",
   "myAccess.vpn.qrError": "Не\u00a0удалось показать QR-код. Скачайте файл .conf.",
+  "myAccess.connection.title": "Как подключиться",
+  "myAccess.connection.host": "Хост",
+  "myAccess.connection.port": "Порт",
+  "myAccess.connection.tls": "TLS",
+  "myAccess.connection.caLink": "Сертификат CA",
+  "myAccess.connection.databases": "Базы данных",
+  "myAccess.connection.databasesMissing":
+    "Список пока не\u00a0настроен. Попросите администратора указать базы.",
+  "myAccess.connection.role": "Роль",
+  "myAccess.connection.login": "Логин в\u00a0базе",
+  "myAccess.connection.loginMissing":
+    "Логин в\u00a0базе пока неизвестен. Обратитесь к\u00a0администратору.",
+  "myAccess.connection.cliTitle": "Командная строка",
+  "myAccess.connection.signIn": "Один раз войдите в\u00a0Yandex Cloud:",
+  "myAccess.connection.signInOwnProfile":
+    "Войдите своим профилем yc так, как описал администратор.",
+  "myAccess.connection.connectStep": "Откройте сессию. Клиент psql должен быть установлен:",
+  "myAccess.connection.databaseChoice": "База для\u00a0команды",
+  "myAccess.connection.copy": "Копировать",
+  "myAccess.connection.copySignInAria": "Копировать команду входа",
+  "myAccess.connection.copyConnectAria": "Копировать команду подключения",
+  "myAccess.connection.copied": "Команда скопирована",
+  "myAccess.connection.copyFailed": "Буфер обмена недоступен. Выделите и\u00a0скопируйте команду.",
+  "myAccess.connection.commandUnavailable":
+    "Команды нет: сохранённое значение имеет недопустимый формат. Обратитесь к\u00a0администратору.",
+  "myAccess.connection.guiTitle": "Графические клиенты",
+  "myAccess.connection.guiDbeaver":
+    "DBeaver: новое подключение PostgreSQL → Main → Host, Port, Database и\u00a0Username (Ваш логин в\u00a0базе). На\u00a0вкладке SSL включите SSL, выберите режим verify-full и\u00a0укажите файл сертификата CA как root certificate.",
+  "myAccess.connection.guiDatagrip":
+    "DataGrip: новый источник данных PostgreSQL → General → Host, Port, Database и\u00a0User (Ваш логин в\u00a0базе). На\u00a0вкладке SSH/SSL включите SSL, выберите режим Full Verification (verify-full) и\u00a0укажите файл сертификата CA.",
+  "myAccess.connection.guiCaveat":
+    "Проверенный способ для\u00a0IAM\u00a0— yc managed-postgresql connect. Вход из\u00a0графического клиента через IAM не\u00a0подтверждён.",
   "myAccess.bundles.title": "Пакеты",
   "myAccess.bundles.extend": "Продлить",
   "myAccess.bundles.giveUp": "Отказаться",

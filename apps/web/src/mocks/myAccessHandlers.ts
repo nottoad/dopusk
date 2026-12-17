@@ -414,6 +414,48 @@ const INITIAL_HISTORY_GRANTS: readonly MyGrant[] = [
   }),
 ];
 
+const demoDatabaseGrant: MyGrant = {
+  id: 119,
+  entitlement: {
+    id: 119,
+    code: "orders-readonly",
+    name: "Orders read-only",
+    approvalClass: "standard",
+    term: { perpetual: true },
+  },
+  system: {
+    ...createSystemSummaryRef({
+      code: "orders-db",
+      name: "Orders database",
+      mark: 4,
+      iconAt: undefined,
+    }),
+    connectorType: "postgres",
+  },
+  status: "active",
+  validFrom: "2026-10-12T09:30:00Z",
+  approvedBy: [createSecondPersonSummary()],
+  origin: "request",
+  sources: [{ kind: "direct" }],
+  bundleManaged: false,
+  canExtend: false,
+  canChangeLevel: false,
+  databaseConnection: {
+    provider: "yandex_mdb",
+    clusterId: "c9q00000000000000000",
+    host: "c-c9q00000000000000000.rw.mdb.yandexcloud.net",
+    port: 6432,
+    directTls: { mode: "verify-full", caUrl: "https://storage.yandexcloud.net/cloud-certs/CA.pem" },
+    databases: ["orders", "reports"],
+    role: "orders_readonly",
+    auth: {
+      method: "iam",
+      login: "aje00000000000000001",
+      federationId: "bpf00000000000000000",
+    },
+  },
+};
+
 export function createMyAccessMock(
   getEntitlement: (id: number) => AdminEntitlementDetail | undefined,
 ) {
@@ -431,7 +473,7 @@ export function createMyAccessMock(
       const all = isHistory
         ? historyGrants
         : import.meta.env.MODE === "demo"
-          ? [...activeGrants, demoVpnGrant, demoOpenVpnGrant]
+          ? [...activeGrants, demoVpnGrant, demoOpenVpnGrant, demoDatabaseGrant]
           : activeGrants;
       const limitRaw = Number(sp.get("limit") ?? "50");
       const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? Math.min(100, limitRaw) : 50;

@@ -147,6 +147,39 @@ export const myAccess = {
     "VPNプロファイルを開けませんでした。新しいプロファイルを準備してください。",
   "myAccess.vpn.qrError":
     "QRコードを表示できませんでした。.confファイルをダウンロードしてください。",
+  "myAccess.connection.title": "接続方法",
+  "myAccess.connection.host": "ホスト",
+  "myAccess.connection.port": "ポート",
+  "myAccess.connection.tls": "TLS",
+  "myAccess.connection.caLink": "CA証明書",
+  "myAccess.connection.databases": "データベース",
+  "myAccess.connection.databasesMissing":
+    "一覧がまだ設定されていません。管理者にデータベースの指定を依頼してください。",
+  "myAccess.connection.role": "ロール",
+  "myAccess.connection.login": "データベースのログイン名",
+  "myAccess.connection.loginMissing":
+    "データベースのログイン名がまだ不明です。管理者に連絡してください。",
+  "myAccess.connection.cliTitle": "コマンドライン",
+  "myAccess.connection.signIn": "Yandex Cloudに一度サインインします：",
+  "myAccess.connection.signInOwnProfile":
+    "管理者の案内に従い、ご自身のycプロファイルでサインインしてください。",
+  "myAccess.connection.connectStep": "セッションを開きます。psqlクライアントが必要です：",
+  "myAccess.connection.databaseChoice": "コマンドに使うデータベース",
+  "myAccess.connection.copy": "コピー",
+  "myAccess.connection.copySignInAria": "サインインのコマンドをコピー",
+  "myAccess.connection.copyConnectAria": "接続のコマンドをコピー",
+  "myAccess.connection.copied": "コマンドをコピーしました",
+  "myAccess.connection.copyFailed":
+    "クリップボードを利用できません。コマンドを選択してコピーしてください。",
+  "myAccess.connection.commandUnavailable":
+    "コマンドを表示できません。保存されている値の形式に対応していません。管理者に連絡してください。",
+  "myAccess.connection.guiTitle": "GUIクライアント",
+  "myAccess.connection.guiDbeaver":
+    "DBeaver：新しいPostgreSQL接続 → Main → Host、Port、Database、Username（データベースのログイン名）を入力します。SSLタブでSSLを有効にし、モードをverify-fullに、root certificateをCAファイルに設定します。",
+  "myAccess.connection.guiDatagrip":
+    "DataGrip：新しいPostgreSQLデータソース → General → Host、Port、Database、User（データベースのログイン名）を入力します。SSH/SSLタブでSSLを有効にし、モードをFull Verification（verify-full）に、CAファイルを設定します。",
+  "myAccess.connection.guiCaveat":
+    "IAMで確認済みの方法はyc managed-postgresql connectです。GUIクライアントからIAMで直接サインインできることは確認していません。",
   "myAccess.bundles.title": "アクセスパッケージ",
   "myAccess.bundles.extend": "延長",
   "myAccess.bundles.giveUp": "返却",

@@ -33,6 +33,7 @@ const KEPT_AS_EN = new Set<Key>([
   "kit.mono.serviceLogin",
   "kit.tiles.grpGitlab",
   "metrics.unit.ms",
+  "myAccess.connection.tls",
   "myAccess.now.title",
   "offboarding.nowTitle",
   "onboarding.emailPlaceholder",

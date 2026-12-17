@@ -31,7 +31,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { grantsMineQueryOptions, meQueryOptions, useEffectiveSettings } from "../../services";
@@ -45,6 +45,8 @@ import { accessLevelLabel } from "../request-form/accessLevel";
 import { RetryRevokeButton } from "../resource-card/RetryRevokeButton";
 import { BlockErrorState, LostConnectionBanner } from "../shell/StateScreens";
 import { ChangeGrantLevelDialog } from "./ChangeGrantLevelDialog";
+import { type DatabaseConnectionUi, reconcileConnectionUi } from "./connectionUi";
+import { type CopyResult, DatabaseConnectionSection } from "./DatabaseConnectionSection";
 import { ExtendGrantDialog } from "./ExtendGrantDialog";
 import { GiveUpGrantDialog } from "./GiveUpGrantDialog";
 import {
@@ -170,6 +172,9 @@ export function MyAccessView({
   const [levelTarget, setLevelTarget] = useState<MyGrant | null>(null);
   const [giveUpGrant, setGiveUpGrant] = useState<MyGrant | null>(null);
   const [vpnGrantId, setVpnGrantId] = useState<number | null>(null);
+  const [connectionUi, setConnectionUi] = useState<Record<number, DatabaseConnectionUi>>({});
+  const copyAttempt = useRef(0);
+  const [copy, setCopy] = useState<CopyResult>();
   const closeVpnProfile = useCallback(() => setVpnGrantId(null), []);
 
   const serverTimeMs = parseServerTimeMs(
@@ -189,6 +194,12 @@ export function MyAccessView({
       ),
     [sortedActive, serverTimeMs],
   );
+
+  useEffect(() => {
+    if (activeQuery.data) {
+      setConnectionUi((prev) => reconcileConnectionUi(prev, allActive));
+    }
+  }, [activeQuery.data, allActive]);
 
   useEffect(() => {
     if (!extendGrantId || !activeQuery.data) return;
@@ -298,6 +309,35 @@ export function MyAccessView({
       />
     );
   };
+
+  async function copyCommand(text: string) {
+    const attempt = ++copyAttempt.current;
+    setCopy(undefined);
+    let kind: CopyResult["kind"] = "copied";
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      kind = "copyFailed";
+    }
+    const result = { attempt, text, kind };
+    if (result.attempt === copyAttempt.current) setCopy(result);
+  }
+
+  // Rendered beside the table cell, not inside its renderer: the renderer is a new component on
+  // every render of this view, so state kept in it (open section, chosen database) would reset.
+  // The state is held here by grant ID because a row changes its parent when the grouping changes.
+  const renderGrantConnection = (grant: MyGrant) =>
+    grant.status === "active" && grant.databaseConnection ? (
+      <DatabaseConnectionSection
+        connection={grant.databaseConnection}
+        ui={connectionUi[grant.id]}
+        onUiChange={(patch) =>
+          setConnectionUi((all) => ({ ...all, [grant.id]: { ...all[grant.id], ...patch } }))
+        }
+        copy={copy}
+        onCopy={copyCommand}
+      />
+    ) : null;
 
   const activeColumns = [
     activeColumnHelper.display({
@@ -1008,6 +1048,9 @@ export function MyAccessView({
                                         >
                                           <activeTable.FlexRender cell={cell} />
                                           {cell.column.id === "access"
+                                            ? renderGrantConnection(tableRow.original)
+                                            : null}
+                                          {cell.column.id === "access"
                                             ? renderGrantMeta(tableRow.original, false)
                                             : null}
                                         </td>
@@ -1035,6 +1078,9 @@ export function MyAccessView({
                                   data-label={meta?.label}
                                 >
                                   <activeTable.FlexRender cell={cell} />
+                                  {cell.column.id === "access"
+                                    ? renderGrantConnection(row.original)
+                                    : null}
                                   {cell.column.id === "access"
                                     ? renderGrantMeta(row.original, false)
                                     : null}
