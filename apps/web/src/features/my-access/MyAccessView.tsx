@@ -45,6 +45,7 @@ import { accessLevelLabel } from "../request-form/accessLevel";
 import { RetryRevokeButton } from "../resource-card/RetryRevokeButton";
 import { BlockErrorState, LostConnectionBanner } from "../shell/StateScreens";
 import { ChangeGrantLevelDialog } from "./ChangeGrantLevelDialog";
+import { DatabaseConnectionSection } from "./DatabaseConnectionSection";
 import { ExtendGrantDialog } from "./ExtendGrantDialog";
 import { GiveUpGrantDialog } from "./GiveUpGrantDialog";
 import {
@@ -298,6 +299,13 @@ export function MyAccessView({
       />
     );
   };
+
+  // Rendered beside the table cell, not inside its renderer: the renderer is a new component on
+  // every render of this view, so state kept in it (open section, chosen database) would reset.
+  const renderGrantConnection = (grant: MyGrant) =>
+    grant.status === "active" && grant.databaseConnection ? (
+      <DatabaseConnectionSection connection={grant.databaseConnection} />
+    ) : null;
 
   const activeColumns = [
     activeColumnHelper.display({
@@ -1008,6 +1016,9 @@ export function MyAccessView({
                                         >
                                           <activeTable.FlexRender cell={cell} />
                                           {cell.column.id === "access"
+                                            ? renderGrantConnection(tableRow.original)
+                                            : null}
+                                          {cell.column.id === "access"
                                             ? renderGrantMeta(tableRow.original, false)
                                             : null}
                                         </td>
@@ -1035,6 +1046,9 @@ export function MyAccessView({
                                   data-label={meta?.label}
                                 >
                                   <activeTable.FlexRender cell={cell} />
+                                  {cell.column.id === "access"
+                                    ? renderGrantConnection(row.original)
+                                    : null}
                                   {cell.column.id === "access"
                                     ? renderGrantMeta(row.original, false)
                                     : null}

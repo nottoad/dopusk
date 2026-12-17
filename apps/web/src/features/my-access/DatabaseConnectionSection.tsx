@@ -1,0 +1,142 @@
+import type { MyGrant } from "@dopusk/contract";
+import { Button, RadioGroup } from "@dopusk/ui";
+import { useState } from "react";
+import { useI18n } from "../../lib/i18n";
+
+type DatabaseConnection = NonNullable<MyGrant["databaseConnection"]>;
+
+function CommandBlock({ command, copyLabel }: { command: string; copyLabel: string }) {
+  const { t } = useI18n();
+  const [status, setStatus] = useState<"copied" | "copyFailed">();
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(command);
+      setStatus("copied");
+    } catch {
+      setStatus("copyFailed");
+    }
+  }
+
+  return (
+    <div className="col gap-ui-4 min-w-0">
+      <div className="row items-start gap-ui-8">
+        <code className="mono13 min-w-0 flex-1 whitespace-pre-wrap break-words">{command}</code>
+        <Button variant="secondary" size="sm" aria-label={copyLabel} onClick={() => void copy()}>
+          {t("myAccess.connection.copy")}
+        </Button>
+      </div>
+      {status ? (
+        <p role="status" className="hint m-0">
+          {t(status === "copied" ? "myAccess.connection.copied" : "myAccess.connection.copyFailed")}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+export function DatabaseConnectionSection({ connection }: { connection: DatabaseConnection }) {
+  const { t } = useI18n();
+  const [chosen, setChosen] = useState(0);
+  const { clusterId, host, port, directTls, databases, role, auth } = connection;
+  const databaseIndex = databases && chosen < databases.length ? chosen : 0;
+  const database = databases?.[databaseIndex];
+
+  return (
+    <details className="sunk mt-ui-8 p-ui-12 min-w-0">
+      <summary className="b cursor-pointer app-mobile:-my-ui-12 app-mobile:py-ui-12">
+        {t("myAccess.connection.title")}
+      </summary>
+      <div className="col gap-ui-16 min-w-0 pt-ui-12">
+        <dl className="dl">
+          <div>
+            <dt>{t("myAccess.connection.host")}</dt>
+            <dd className="mono whitespace-normal wrap-anywhere">{host}</dd>
+          </div>
+          <div>
+            <dt>{t("myAccess.connection.port")}</dt>
+            <dd className="mono">{port}</dd>
+          </div>
+          <div>
+            <dt>{t("myAccess.connection.tls")}</dt>
+            <dd className="row flex-wrap gap-x-ui-8 gap-y-ui-4">
+              <code className="mono">{directTls.mode}</code>
+              <a
+                className="underline"
+                href={directTls.caUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {t("myAccess.connection.caLink")}
+              </a>
+            </dd>
+          </div>
+          <div>
+            <dt>{t("myAccess.connection.databases")}</dt>
+            <dd className="col gap-ui-4">
+              {databases ? (
+                databases.map((name) => (
+                  <code key={name} className="mono whitespace-normal wrap-anywhere">
+                    {name}
+                  </code>
+                ))
+              ) : (
+                <span className="mu">{t("myAccess.connection.databasesMissing")}</span>
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt>{t("myAccess.connection.role")}</dt>
+            <dd className="mono whitespace-normal wrap-anywhere">{role}</dd>
+          </div>
+          <div>
+            <dt>{t("myAccess.connection.login")}</dt>
+            <dd className={auth.login ? "mono whitespace-normal wrap-anywhere" : "mu"}>
+              {auth.login ?? t("myAccess.connection.loginMissing")}
+            </dd>
+          </div>
+        </dl>
+
+        <div className="col gap-ui-8 min-w-0">
+          <p className="b m-0">{t("myAccess.connection.cliTitle")}</p>
+          {auth.federationId ? (
+            <>
+              <p className="m-0">{t("myAccess.connection.signIn")}</p>
+              <CommandBlock
+                command={`yc init --federation-id=${auth.federationId}`}
+                copyLabel={t("myAccess.connection.copySignInAria")}
+              />
+            </>
+          ) : (
+            <p className="m-0">{t("myAccess.connection.signInOwnProfile")}</p>
+          )}
+          {database !== undefined && databases ? (
+            <>
+              <p className="m-0">{t("myAccess.connection.connectStep")}</p>
+              {databases.length > 1 ? (
+                <RadioGroup
+                  label={t("myAccess.connection.databaseChoice")}
+                  value={String(databaseIndex)}
+                  onValueChange={(next) => setChosen(Number(next))}
+                  options={databases.map((name, index) => ({ value: String(index), label: name }))}
+                />
+              ) : null}
+              <CommandBlock
+                key={database}
+                command={`yc managed-postgresql connect --id ${clusterId} --db=${database}`}
+                copyLabel={t("myAccess.connection.copyConnectAria")}
+              />
+            </>
+          ) : null}
+        </div>
+
+        <div className="col gap-ui-8 min-w-0">
+          <p className="b m-0">{t("myAccess.connection.guiTitle")}</p>
+          <p className="m-0">{t("myAccess.connection.guiDbeaver")}</p>
+          <p className="m-0">{t("myAccess.connection.guiDatagrip")}</p>
+          <p className="hint m-0">{t("myAccess.connection.guiCaveat")}</p>
+        </div>
+      </div>
+    </details>
+  );
+}
