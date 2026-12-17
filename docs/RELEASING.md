@@ -52,6 +52,7 @@ The change log is the list of GitHub Releases: no `CHANGELOG.md`, no release com
    - tags the verified image digest with the version (and `latest` from `main`) without rebuilding it, then checks the digest;
    - packages the chart from the same commit, pushes it to `oci://ghcr.io/nottoad/charts` and attests its provenance;
    - verifies the downloaded VPN agent assets and their provenance from `image.yml`, creates a draft Release, and uploads and checks all three assets before publishing. A release from `main` is marked Latest; a fix of a past series is not;
+   - after the GitHub Release is published, publishes `io.github.nottoad/dopusk` to the [MCP Registry](https://registry.modelcontextprotocol.io) for releases from `main` only. It writes the release version to a temporary copy of `server.json`, validates it with the checksum-verified `mcp-publisher`, and authenticates through GitHub OIDC. Leave the template's `version` field as is when preparing releases;
    - the published release starts **Site**, which builds dopusk.dev from the tag and deploys it to Cloudflare. A fix of a past series leaves the site alone.
 
 Release runs are serialized; cancelling a run that waits for approval is safe.
@@ -153,7 +154,23 @@ Supported series: the latest release. A fix to a past series is the maintainer's
   - the image is tagged again with the same digest;
   - the chart is packaged and pushed again under the same version.
   - a draft from the same run is resumed using the retained bytes; matching assets are reused, empty `starter` records left by failed uploads are removed and retried, and mismatched or unexpected assets stop publication.
+  - the MCP Registry lookup skips publication when the registry confirms the same server name and version. If the registry step fails, the job fails and the GitHub Release stays published. Use **Re-run failed jobs** to retry the registry step as part of the same job.
 - A version taken by a tag without a published release is not reused: the next run takes the next `MICRO`. A gap in the numbers is fine.
+
+If the job can no longer be rerun, the maintainer can publish the current Latest release to the registry manually. Use the checkout for that release tag and the `mcp-publisher` version pinned in its workflow, with the checksum verified. Set `VERSION` to the published version without the `v` prefix before rendering the temporary manifest.
+
+```sh
+manifest_dir=$(mktemp -d) &&
+  bun scripts/release/prepare-mcp-server.ts "$VERSION" "$manifest_dir/server.json"
+```
+
+If the script prints `publish=true`, run these commands to validate the manifest, sign in through the interactive GitHub flow, and publish.
+
+```sh
+mcp-publisher validate "$manifest_dir/server.json" &&
+  mcp-publisher login github &&
+  mcp-publisher publish "$manifest_dir/server.json"
+```
 
 ## The site
 
@@ -238,3 +255,5 @@ gh attestation verify oci://ghcr.io/nottoad/charts/dopusk:2026.12.1 --repo Notto
 For a patch release cut from a release branch, replace `refs/heads/main` with `refs/heads/release/YYYY.M`.
 
 To check the published chart anonymously, run `HELM_REGISTRY_CONFIG=/dev/null helm show chart oci://ghcr.io/nottoad/charts/dopusk --version 2026.12.1` with the version you want to verify.
+
+After a release from `main`, confirm that `server.version` in the [MCP Registry entry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.nottoad%2Fdopusk/versions/latest) matches the GitHub Release version.
