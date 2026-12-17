@@ -37,9 +37,9 @@ function CommandBlock({ command, copyLabel }: { command: string; copyLabel: stri
 
 export function DatabaseConnectionSection({ connection }: { connection: DatabaseConnection }) {
   const { t } = useI18n();
-  const [chosen, setChosen] = useState(0);
+  const [chosen, setChosen] = useState<string>();
   const { clusterId, host, port, directTls, databases, role, auth } = connection;
-  const databaseIndex = databases && chosen < databases.length ? chosen : 0;
+  const databaseIndex = Math.max(0, databases?.indexOf(chosen ?? "") ?? 0);
   const database = databases?.[databaseIndex];
 
   return (
@@ -117,7 +117,7 @@ export function DatabaseConnectionSection({ connection }: { connection: Database
                 <RadioGroup
                   label={t("myAccess.connection.databaseChoice")}
                   value={String(databaseIndex)}
-                  onValueChange={(next) => setChosen(Number(next))}
+                  onValueChange={(next) => setChosen(databases[Number(next)])}
                   options={databases.map((name, index) => ({ value: String(index), label: name }))}
                 />
               ) : null}

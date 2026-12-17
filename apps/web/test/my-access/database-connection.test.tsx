@@ -286,7 +286,7 @@ describe("My access: How to connect on a database grant", () => {
     expect(screen.getByText("Orders read-only")).toBeDefined();
   });
 
-  it("keeps the section open and the chosen database after the list refreshes", async () => {
+  it("keeps the section open and the chosen database when a refresh reorders the databases", async () => {
     let items = [mdbGrant()];
     const { queryClient } = renderMyAccess(() => items);
     const summary = await screen.findByText("How to connect");
@@ -294,7 +294,7 @@ describe("My access: How to connect on a database grant", () => {
     fireEvent.click(summary);
     fireEvent.click(within(details as HTMLElement).getByRole("radio", { name: "billing" }));
 
-    items = [mdbGrant()];
+    items = [mdbGrant({ databaseConnection: connection({ databases: ["billing", "orders"] }) })];
     await queryClient.invalidateQueries();
     await waitFor(() => expect(queryClient.isFetching()).toBe(0));
 
