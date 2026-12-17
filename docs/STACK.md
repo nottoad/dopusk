@@ -57,4 +57,6 @@ Version selection rules:
 | SMTP email | nodemailer | emailjs, `@upyo/smtp`, custom SMTP clients, HTTP mail APIs |
 | QR codes | qr | qrcode, lean-qr, uqr, qrcode-generator, custom QR encoders |
 
+The Settings page is the one exception to TanStack Form: it keeps its form state in a small reducer (`apps/web/src/features/settings/settingsFormSync.ts`), because the base revision and the edited values must change together in one step (#613). Other forms use TanStack Form.
+
 `dopusk` does not use NATS, Valkey, S3, or AI agents in MVP.
