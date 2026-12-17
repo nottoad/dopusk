@@ -156,6 +156,14 @@ function groupTitles() {
   return Array.from(document.querySelectorAll("tr.grp-row"), (row) => row.textContent ?? "");
 }
 
+// The sign-in block comes first and the connect block last; a grant without a federation has one.
+function connectStatus(section: ReturnType<typeof within>) {
+  const regions = section.getAllByRole("status");
+  const region = regions[regions.length - 1];
+  if (!region) throw new Error("No status region");
+  return region;
+}
+
 async function currentSection() {
   const details = (await screen.findByText("How to connect")).closest("details");
   if (!details) throw new Error("How to connect is not a details element");
@@ -198,7 +206,7 @@ describe("My access: How to connect on a database grant", () => {
         `yc managed-postgresql connect --id ${CLUSTER_ID} --db=billing`,
       ),
     );
-    expect((await section.findByRole("status")).textContent).toBe("Command copied");
+    await waitFor(() => expect(connectStatus(section).textContent).toBe("Command copied"));
   });
 
   it("copies a database name that starts with a hyphen in the --db= form without a choice", async () => {
@@ -222,8 +230,10 @@ describe("My access: How to connect on a database grant", () => {
     const section = await openSection();
 
     fireEvent.click(section.getByRole("button", { name: "Copy connect command" }));
-    expect((await section.findByRole("status")).textContent).toBe(
-      "Clipboard unavailable. Select and copy the command.",
+    await waitFor(() =>
+      expect(connectStatus(section).textContent).toBe(
+        "Clipboard unavailable. Select and copy the command.",
+      ),
     );
     expect(
       section.getByText(`yc managed-postgresql connect --id ${CLUSTER_ID} --db=orders`),
@@ -236,9 +246,25 @@ describe("My access: How to connect on a database grant", () => {
     const section = await openSection();
 
     fireEvent.click(section.getByRole("button", { name: "Copy connect command" }));
-    expect((await section.findByRole("status")).textContent).toBe(
-      "Clipboard unavailable. Select and copy the command.",
+    await waitFor(() =>
+      expect(connectStatus(section).textContent).toBe(
+        "Clipboard unavailable. Select and copy the command.",
+      ),
     );
+  });
+
+  it("mounts the status regions before anything is copied and only changes their text", async () => {
+    stubClipboard(vi.fn().mockResolvedValue(undefined));
+    renderMyAccess([mdbGrant({ databaseConnection: connection({ databases: ["orders"] }) })]);
+    const section = await openSection();
+
+    const regions = section.getAllByRole("status");
+    expect(regions.map((region) => region.textContent)).toEqual(["", ""]);
+
+    fireEvent.click(section.getByRole("button", { name: "Copy connect command" }));
+    await waitFor(() => expect(regions[1]?.textContent).toBe("Command copied"));
+    expect(section.getAllByRole("status")).toEqual(regions);
+    expect(regions[0]?.textContent).toBe("");
   });
 
   it("offers no connect command and asks for the databases when none are configured", async () => {
@@ -524,7 +550,7 @@ describe("My access: How to connect on a database grant", () => {
     expect(section.queryByText("Command copied")).toBeNull();
 
     fireEvent.click(section.getByRole("button", { name: "Copy connect command" }));
-    expect((await section.findByRole("status")).textContent).toBe("Command copied");
+    await waitFor(() => expect(connectStatus(section).textContent).toBe("Command copied"));
   });
 
   it("does not show a late copy result for a command that has changed", async () => {
@@ -554,6 +580,6 @@ describe("My access: How to connect on a database grant", () => {
     });
 
     expect(section.queryByText("Command copied")).toBeNull();
-    expect(section.queryByRole("status")).toBeNull();
+    expect(connectStatus(section).textContent).toBe("");
   });
 });

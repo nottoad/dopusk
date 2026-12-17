@@ -27,18 +27,18 @@ function CommandBlock({ command, copyLabel }: { command: string; copyLabel: stri
   }
 
   return (
-    <div className="col gap-ui-4 min-w-0">
+    <div className="min-w-0">
       <div className="row items-start gap-ui-8">
         <code className="mono13 min-w-0 flex-1 whitespace-pre-wrap break-words">{command}</code>
         <Button variant="secondary" size="sm" aria-label={copyLabel} onClick={() => void copy()}>
           {t("myAccess.connection.copy")}
         </Button>
       </div>
-      {status ? (
-        <p role="status" className="hint m-0">
-          {t(status === "copied" ? "myAccess.connection.copied" : "myAccess.connection.copyFailed")}
-        </p>
-      ) : null}
+      <p role="status" className={status ? "hint m-0 mt-ui-4" : "hint m-0"}>
+        {status
+          ? t(status === "copied" ? "myAccess.connection.copied" : "myAccess.connection.copyFailed")
+          : null}
+      </p>
     </div>
   );
 }
@@ -156,12 +156,17 @@ export function DatabaseConnectionSection({
             <>
               <p className="m-0">{t("myAccess.connection.connectStep")}</p>
               {databases.length > 1 ? (
-                <RadioGroup
-                  label={t("myAccess.connection.databaseChoice")}
-                  value={String(databaseIndex)}
-                  onValueChange={(next) => onUiChange({ database: databases[Number(next)] })}
-                  options={databases.map((name, index) => ({ value: String(index), label: name }))}
-                />
+                <div className="min-w-0 [&_.opt>span:last-child]:wrap-anywhere">
+                  <RadioGroup
+                    label={t("myAccess.connection.databaseChoice")}
+                    value={String(databaseIndex)}
+                    onValueChange={(next) => onUiChange({ database: databases[Number(next)] })}
+                    options={databases.map((name, index) => ({
+                      value: String(index),
+                      label: name,
+                    }))}
+                  />
+                </div>
               ) : null}
               {connectCommand ? (
                 <CommandBlock
