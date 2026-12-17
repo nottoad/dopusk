@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   GenericContainer,
   getContainerRuntimeClient,
@@ -7,12 +8,14 @@ import {
   Wait,
 } from "testcontainers";
 
-const OPENSSH_IMAGE =
+// The backend tests job in .github/workflows/ci.yml pre-pulls this reference.
+export const OPENSSH_IMAGE =
   "lscr.io/linuxserver/openssh-server@sha256:6e3ca2367a25ad4601ccc5170c283314bbe8ae3d472ede127a606a751cba5efb";
 
 const fixtureDir = "/ssh-test";
 // Registry pulls and sshd readiness have separate budgets so a slow pull does not consume readiness time.
 const pullTimeoutMs = 90_000;
+const pullRetryPauseMs = 3_000;
 const readinessTimeoutMs = 30_000;
 const sshdConfig = `Port 2222
 ListenAddress 127.0.0.1
@@ -49,7 +52,8 @@ exec /usr/sbin/sshd.pam -D -e -f sshd_config
 // testcontainers bounds the readiness wait only, and that wait starts after the image pull.
 // A stalled pull fails with a reason and not with the test timeout.
 export async function startSshdFixture(): Promise<StartedTestContainer> {
-  await pullImage(pullTimeoutMs);
+  const { image } = await getContainerRuntimeClient();
+  await pullImage(image, { timeoutMs: pullTimeoutMs, retryPauseMs: pullRetryPauseMs });
 
   const output: string[] = [];
   try {
@@ -70,22 +74,107 @@ export async function startSshdFixture(): Promise<StartedTestContainer> {
   }
 }
 
-async function pullImage(timeoutMs: number): Promise<void> {
-  const { image } = await getContainerRuntimeClient();
-  const message = `OpenSSH fixture did not start: pulling ${OPENSSH_IMAGE} did not finish within ${timeoutMs} ms`;
-  const pullPromise = image.pull(ImageName.fromString(OPENSSH_IMAGE));
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      void pullPromise.catch(() => {});
-      reject(new Error(message));
-    }, timeoutMs);
-  });
-  try {
-    await Promise.race([pullPromise, expired]);
-  } finally {
-    clearTimeout(timer);
+export type ImagePuller = { pull(image: ImageName): Promise<void> };
+
+export type PullTimers = {
+  now(): number;
+  sleep(ms: number, signal?: AbortSignal): Promise<void>;
+};
+
+const systemTimers: PullTimers = {
+  now: () => performance.now(),
+  sleep: (ms, signal) => sleep(ms, undefined, { signal }),
+};
+
+const permanentStatuses = new Set([401, 403, 404]);
+const transientTransportCodes = new Set(["ECONNRESET", "EPIPE", "ETIMEDOUT", "EAI_AGAIN"]);
+
+// Refused credentials and a missing image or digest do not heal, even when the text also mentions
+// a rate limit. Throttling, 5xx and a Docker connection dropped mid-request do.
+function isTransientPullFailure(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  const status =
+    typeof error === "object" && error !== null && "statusCode" in error
+      ? error.statusCode
+      : undefined;
+  const code =
+    typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+  if (
+    (typeof status === "number" && permanentStatuses.has(status)) ||
+    /manifest unknown|name unknown|not found|no such image|unauthorized|denied|forbidden/i.test(
+      message,
+    )
+  ) {
+    return false;
   }
+  if (status === undefined && typeof code === "string") {
+    return transientTransportCodes.has(code);
+  }
+  return (
+    status === 429 ||
+    (typeof status === "number" && status >= 500) ||
+    /toomanyrequests|too many requests|retry-after|rate limit/i.test(message)
+  );
+}
+
+// testcontainers cannot abort a running pull, so an attempt past the deadline is abandoned.
+async function settleWithin(
+  attempt: Promise<void>,
+  ms: number,
+  timers: PullTimers,
+): Promise<"settled" | "expired"> {
+  const stop = new AbortController();
+  const expired = timers.sleep(ms, stop.signal).then(
+    () => "expired" as const,
+    () => "expired" as const,
+  );
+  try {
+    return await Promise.race([attempt.then(() => "settled" as const), expired]);
+  } finally {
+    stop.abort();
+  }
+}
+
+// One deadline covers every attempt and the pauses between them; no attempt starts after it.
+// An unforced testcontainers pull first asks Docker for the image and returns if it is there,
+// so that check is part of each bounded attempt.
+export async function pullImage(
+  puller: ImagePuller,
+  { timeoutMs, retryPauseMs }: { timeoutMs: number; retryPauseMs: number },
+  timers: PullTimers = systemTimers,
+): Promise<void> {
+  const image = ImageName.fromString(OPENSSH_IMAGE);
+  const deadline = timers.now() + timeoutMs;
+  let lastFailure: string | undefined;
+  for (let remaining = timeoutMs; remaining > 0; remaining = deadline - timers.now()) {
+    const attempt = puller.pull(image);
+    void attempt.catch(() => {});
+    try {
+      if ((await settleWithin(attempt, remaining, timers)) === "settled") {
+        return;
+      }
+      break;
+    } catch (error) {
+      const reason = (error instanceof Error ? error.message : String(error)).trim();
+      if (!isTransientPullFailure(error)) {
+        throw new Error(
+          `OpenSSH fixture did not start: pulling ${OPENSSH_IMAGE} failed: ${reason}`,
+          {
+            cause: error,
+          },
+        );
+      }
+      lastFailure = reason;
+    }
+    const pause = Math.min(retryPauseMs, deadline - timers.now());
+    if (pause > 0) {
+      await timers.sleep(pause);
+    }
+  }
+  const last = lastFailure ? `; last failure: ${lastFailure}` : "";
+  throw new Error(
+    `OpenSSH fixture did not start: pulling ${OPENSSH_IMAGE} did not finish within ${timeoutMs} ms${last}`,
+  );
 }
 
 export async function readSshFixtureFile(

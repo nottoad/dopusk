@@ -71,6 +71,29 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # testcontainers cannot abort a stalled pull; here each attempt is killed and retried.
+      - name: Pull the OpenSSH fixture image
+        if: env.BACKEND_TEST_GROUP == 'parallel'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          IMAGE=$(bun -e 'const { OPENSSH_IMAGE } = await import("./packages/connector-ssh-ca/testing/index.ts"); process.stdout.write(OPENSSH_IMAGE)')
+          ATTEMPTS=3
+          for ((attempt = 1; attempt <= ATTEMPTS; attempt++)); do
+            rc=0
+            timeout --kill-after=10s 60s docker pull --quiet "$IMAGE" || rc=$?
+            if ((rc == 0)); then
+              exit 0
+            fi
+            echo "Pulling $IMAGE: attempt $attempt of $ATTEMPTS failed with exit code $rc"
+            if ((attempt < ATTEMPTS)); then
+              sleep 10
+            fi
+          done
+          echo "::error::Could not pull $IMAGE in $ATTEMPTS attempts"
+          exit 1
+
       - name: Run backend tests with coverage
         shell: bash
         env:
