@@ -1,3 +1,4 @@
+import { panelSystemsListResponseSchema } from "@dopusk/contract";
 import { en, ja, ru, zh } from "@dopusk/i18n";
 import { expect, type Locator, test } from "@playwright/test";
 
@@ -102,6 +103,17 @@ for (const { catalog, locale } of languages) {
           response.url().includes("/api/admin/panel-systems/") &&
           response.status() === 200,
       );
+      // The table is read again from the list, which can answer after the wizard is closed.
+      const listed = page.waitForResponse(async (response) => {
+        if (
+          response.request().method() !== "GET" ||
+          new URL(response.url()).pathname !== "/api/admin/panel-systems" ||
+          !response.ok()
+        )
+          return false;
+        const list = panelSystemsListResponseSchema.safeParse(await response.json());
+        return list.success && list.data.items.some((item) => item.name === longName);
+      });
       await page
         .getByRole("button", { name: catalog["panelSystems.btn.check"], exact: true })
         .click();
@@ -109,7 +121,10 @@ for (const { catalog, locale } of languages) {
       await page
         .getByRole("button", { name: catalog["panelSystems.btn.close"], exact: true })
         .click();
-      await checkLine(table.locator(".systems-summary-name", { hasText: longName }), longName);
+      await listed;
+      const renamed = table.locator(".systems-summary-name", { hasText: longName });
+      await expect(renamed).toBeVisible();
+      await checkLine(renamed, longName);
 
       const dimensions = await table.evaluate((element) => {
         const scroll = element.closest(".tbl-scroll");
