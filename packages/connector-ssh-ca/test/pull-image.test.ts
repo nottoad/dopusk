@@ -42,14 +42,9 @@ function virtualTime({ oversleepMs = 0 } = {}) {
   return { timers, now: () => clock };
 }
 
-function scriptedPuller(
-  outcomes: Array<Error | "ok" | "never">,
-  now: () => number,
-  { present = false } = {},
-) {
+function scriptedPuller(outcomes: Array<Error | "ok" | "never">, now: () => number) {
   const calls: number[] = [];
   const puller: ImagePuller = {
-    exists: async () => present,
     async pull() {
       calls.push(now());
       const outcome = outcomes[Math.min(calls.length, outcomes.length) - 1];
@@ -75,15 +70,6 @@ test("an image pull that succeeds first time is attempted once and leaves no tim
 
   expect(calls).toHaveLength(1);
   expect(time.now()).toBe(0);
-});
-
-test("an image that is already present is not pulled", async () => {
-  const time = virtualTime();
-  const { puller, calls } = scriptedPuller([throttled()], time.now, { present: true });
-
-  await pullImage(puller, { timeoutMs: 1_000, retryPauseMs: 20 }, time.timers);
-
-  expect(calls).toHaveLength(0);
 });
 
 test("a registry that throttles once is retried after one pause", async () => {

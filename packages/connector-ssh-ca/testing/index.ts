@@ -74,10 +74,7 @@ export async function startSshdFixture(): Promise<StartedTestContainer> {
   }
 }
 
-export type ImagePuller = {
-  exists(image: ImageName): Promise<boolean>;
-  pull(image: ImageName): Promise<void>;
-};
+export type ImagePuller = { pull(image: ImageName): Promise<void> };
 
 export type PullTimers = {
   now(): number;
@@ -139,15 +136,14 @@ async function settleWithin(
 }
 
 // One deadline covers every attempt and the pauses between them; no attempt starts after it.
+// An unforced testcontainers pull first asks Docker for the image and returns if it is there,
+// so that check is part of each bounded attempt.
 export async function pullImage(
   puller: ImagePuller,
   { timeoutMs, retryPauseMs }: { timeoutMs: number; retryPauseMs: number },
   timers: PullTimers = systemTimers,
 ): Promise<void> {
   const image = ImageName.fromString(OPENSSH_IMAGE);
-  if (await puller.exists(image)) {
-    return;
-  }
   const deadline = timers.now() + timeoutMs;
   let lastFailure: string | undefined;
   for (let remaining = timeoutMs; remaining > 0; remaining = deadline - timers.now()) {
