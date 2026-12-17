@@ -389,7 +389,10 @@ describe("My access: How to connect on a database grant", () => {
     expect(section.queryByRole("button", { name: "Copy sign-in command" })).toBeNull();
     expect(section.queryByRole("button", { name: "Copy connect command" })).toBeNull();
     expect(section.getAllByText(UNAVAILABLE)).toHaveLength(2);
+    expect(section.getByText(`c-${CLUSTER_ID}.rw.mdb.yandexcloud.net`)).toBeDefined();
     expect(section.getByText("6432")).toBeDefined();
+    expect(section.getByText("verify-full")).toBeDefined();
+    expect(section.getByRole("link", { name: "CA certificate" }).getAttribute("href")).toBe(CA_URL);
     expect(section.getByText("app_readonly")).toBeDefined();
     expect(section.getByText(LOGIN)).toBeDefined();
     expect(section.getByText("quarterly reports")).toBeDefined();
