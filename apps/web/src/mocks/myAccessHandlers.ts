@@ -655,7 +655,7 @@ export function createMyAccessMock(
         },
         accessVisibility: "all",
         requestVisibility: "all",
-        serviceIdentitiesEnabled: true,
+        serviceIdentitiesEnabled: getDevAdminSettings().settings.serviceIdentitiesEnabled,
         agentsEnabled: getDevAdminSettings().settings.agentsEnabled,
       });
     }),
