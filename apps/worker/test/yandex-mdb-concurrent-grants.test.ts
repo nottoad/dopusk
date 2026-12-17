@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import { loadConfig } from "@dopusk/config";
 import { createPostgresConnector, type PostgresConnectorOptions } from "@dopusk/connector-postgres";
 import { createOutbox, executeSyncGrant, type OutboxTaskFor } from "@dopusk/core";
 import { createApiBoss, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
+import { createWorker } from "../src";
 
 const clusterId = "c9qtestcluster123456";
 const clock = new ManualClock("2026-12-08T10:00:00.000Z");
@@ -436,11 +438,11 @@ test("an account waiting for its lock leaves a target connection available to an
   }
 }, 15_000);
 
-async function waitForAccountWaiter(name: string) {
+async function waitForAccountWaiter(name: string, signal?: AbortSignal) {
   const deadline = performance.now() + 5_000;
   while (performance.now() < deadline) {
     if ((await accountLockPid(name, false)) !== undefined) return;
-    await delay(10);
+    await delay(10, undefined, { signal });
   }
   throw new Error("Second mutation did not wait for the account advisory lock");
 }
@@ -503,3 +505,126 @@ test("losing the account lock after reading the user stops the grant before PATC
   });
   expect(patches).toEqual([]);
 }, 10_000);
+
+test("the worker uses its database URL to serialize grants across target URLs", async () => {
+  const login = "worker-lock";
+  const tasks = await seedSyncTasks(login, "pending", "pending");
+  const { subjectId, identitySystem } = tasks;
+  const config = loadConfig(
+    {
+      DOPUSK_DATABASE_URL: tdb.appUrl,
+      DOPUSK_OIDC_CLIENT_SECRET: "oidc-fixture",
+      KC_SECRET: "keycloak-fixture",
+      PG_APP_URL: targetUrl("app"),
+      PG_BI_URL: targetUrl("bi"),
+      YANDEX_SA_KEY_JSON: keyJson,
+    },
+    {
+      profile: "worker",
+      yaml: JSON.stringify({
+        app: { baseUrl: "https://dopusk.example.com" },
+        auth: {
+          identitySystem,
+          providers: [
+            {
+              id: "keycloak",
+              name: "Keycloak",
+              type: "oidc",
+              issuer: "https://idp.example.com/realms/main",
+              clientId: "dopusk",
+              clientSecretEnv: "DOPUSK_OIDC_CLIENT_SECRET",
+            },
+          ],
+        },
+        systems: [
+          {
+            code: identitySystem,
+            name: "Identity",
+            type: "keycloak",
+            connection: { baseUrl: "https://idp.example.com", realm: "main", clientId: "worker" },
+            secrets: { clientSecretEnv: "KC_SECRET" },
+          },
+          ...systems.map((target) => ({
+            code: `${login}-${target}`,
+            name: target,
+            type: "postgres",
+            connection: { roles: [`ro_${target}`], auth: { provider: "yandex_mdb", clusterId } },
+            secrets: {
+              urlEnv: `PG_${target.toUpperCase()}_URL`,
+              yandexSaKeyJsonEnv: "YANDEX_SA_KEY_JSON",
+            },
+          })),
+        ],
+      }),
+    },
+  );
+  const worker = createWorker({ config, db: tdb.appDb, clock, boss });
+  const handler = worker.registry.getInternal("sync_grant");
+  if (!handler) throw new Error("Expected worker sync_grant handler");
+  const loadTask = (id: string) =>
+    tdb.appDb.selectFrom("outbox_task").selectAll().where("id", "=", id).executeTakeFirstOrThrow();
+  const [app, bi] = await Promise.all([loadTask(tasks.appTask.id), loadTask(tasks.biTask.id)]);
+
+  const firstRead = Promise.withResolvers<void>();
+  const releaseFirstRead = Promise.withResolvers<void>();
+  const secondRead = Promise.withResolvers<void>();
+  let reads = 0;
+  let grants: string[] = [];
+  const fetchYandex = stubYandex(async (request, init) => {
+    const path = new URL(request).pathname;
+    if (path === userPath(subjectId) && init?.method === "GET") {
+      const snapshot = Response.json({
+        name: subjectId,
+        login: true,
+        authMethod: "AUTH_METHOD_IAM",
+        grants,
+      });
+      reads += 1;
+      if (reads === 1) {
+        firstRead.resolve();
+        await releaseFirstRead.promise;
+      } else {
+        secondRead.resolve();
+      }
+      return snapshot;
+    }
+    if (path === userPath(subjectId) && init?.method === "PATCH") {
+      const patch = JSON.parse(String(init.body)) as Pick<UserAccess, "grants">;
+      grants = patch.grants;
+      return Response.json({ id: "update-user", done: true });
+    }
+    throw new Error(`Unexpected Yandex API request: ${init?.method} ${path}`);
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    (request: RequestInfo | URL, init?: RequestInit) => fetchYandex(String(request), init),
+    { preconnect: originalFetch.preconnect },
+  );
+  const first = handler.execute(app, syncContext());
+  try {
+    await Promise.race([firstRead.promise, first]);
+    const second = handler.execute(bi, syncContext());
+    const stopWaiting = new AbortController();
+    try {
+      expect(
+        await Promise.race([
+          waitForAccountWaiter(subjectId, stopWaiting.signal).then(() => "waiting"),
+          secondRead.promise.then(() => "read the user"),
+          second.then(() => "finished"),
+        ]),
+      ).toBe("waiting");
+    } finally {
+      stopWaiting.abort();
+      releaseFirstRead.resolve();
+      await Promise.allSettled([second]);
+    }
+    expect(await second).toEqual({ status: "active", result: "changed" });
+    expect(await first).toEqual({ status: "active", result: "changed" });
+    expect(grants).toEqual(["ro_app", "ro_bi"]);
+  } finally {
+    releaseFirstRead.resolve();
+    await Promise.allSettled([first]);
+    globalThis.fetch = originalFetch;
+  }
+}, 15_000);

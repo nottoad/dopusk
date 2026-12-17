@@ -511,19 +511,6 @@ async function withAccountLock<T>(
   }
 }
 
-async function withAccountSessionLock<T>(
-  client: PoolClient,
-  name: string,
-  action: () => Promise<T>,
-): Promise<T> {
-  await client.query(`SELECT pg_advisory_lock(${ACCOUNT_LOCK_KEY})`, [name]);
-  try {
-    return await action();
-  } finally {
-    await client.query(`SELECT pg_advisory_unlock(${ACCOUNT_LOCK_KEY})`, [name]).catch(() => {});
-  }
-}
-
 interface Revocation {
   result: MutationResult["result"];
   endSessions?: true;
@@ -580,6 +567,20 @@ class PostgresConnector implements Connector {
     options?: PostgresConnectorOptions,
   ) {
     this.config = config;
+    if (config.auth?.provider === "yandex_mdb") {
+      if (!options?.yandexMdbLockUrl) {
+        throw new ConnectorError(
+          "permanent",
+          "system_unavailable",
+          "Yandex Managed PostgreSQL requires the dopusk database URL for account locks",
+        );
+      }
+      this.yandexMdbLock = {
+        connectionString: options.yandexMdbLockUrl,
+        clusterId: config.auth.clusterId,
+        timeoutMs: options.yandexMdbLockTimeoutMs ?? YANDEX_MDB_LOCK_TIMEOUT_MS,
+      };
+    }
     const {
       pool,
       tokenProvider,
@@ -593,13 +594,6 @@ class PostgresConnector implements Connector {
     this.tokenProvider = tokenProvider;
     this.yandexMdbClient = yandexMdbClient;
     this.yandexFederationClient = yandexFederationClient;
-    if (config.auth?.provider === "yandex_mdb" && options?.yandexMdbLockUrl) {
-      this.yandexMdbLock = {
-        connectionString: options.yandexMdbLockUrl,
-        clusterId: config.auth.clusterId,
-        timeoutMs: options.yandexMdbLockTimeoutMs ?? YANDEX_MDB_LOCK_TIMEOUT_MS,
-      };
-    }
     this.usesYandexIamSqlPassword = usesYandexIamSqlPassword;
     this.mdbPermissions =
       config.auth?.provider === "yandex_mdb"
@@ -666,10 +660,7 @@ class PostgresConnector implements Connector {
     missing: MissingReason = "role_missing",
   ): Promise<T> {
     if (!this.yandexMdbLock) {
-      return this.withClient(
-        (client) => withAccountSessionLock(client, name, () => action(client, () => {})),
-        missing,
-      );
+      throw new Error("Yandex Managed PostgreSQL account lock is required");
     }
 
     const { connectionString, clusterId, timeoutMs } = this.yandexMdbLock;
