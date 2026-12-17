@@ -311,7 +311,12 @@ function createConnector(
         yandexSaKeyJsonEnv: SA_KEY_JSON,
       },
     },
-    { clock, fetch: stub.fetch, yandexMdb: { pollIntervalMs: 1, sleep: async () => {} } },
+    {
+      clock,
+      fetch: stub.fetch,
+      yandexMdbLockUrl: "postgresql://127.0.0.1:1/dopusk",
+      yandexMdb: { pollIntervalMs: 1, sleep: async () => {} },
+    },
   );
 }
 

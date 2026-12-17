@@ -61,6 +61,7 @@ describe("Yandex Managed PostgreSQL database configuration", () => {
 describe("Yandex Managed PostgreSQL database permissions", () => {
   let target: Awaited<ReturnType<typeof startPostgres>>;
   let urlEnv: string;
+  let yandexMdbLockUrl: string;
   let saKeyJson: string;
 
   beforeAll(async () => {
@@ -68,6 +69,7 @@ describe("Yandex Managed PostgreSQL database permissions", () => {
     const admin = new Client({ connectionString: target.url });
     try {
       await admin.connect();
+      await admin.query("CREATE DATABASE dopusk");
       await admin.query(`
         CREATE ROLE app_ro NOLOGIN;
         CREATE ROLE dopusk_conn LOGIN PASSWORD 'connector-fixture';
@@ -80,6 +82,8 @@ describe("Yandex Managed PostgreSQL database permissions", () => {
     url.username = "dopusk_conn";
     url.password = "connector-fixture";
     urlEnv = url.href;
+    url.pathname = "/dopusk";
+    yandexMdbLockUrl = url.href;
     const { privateKey } = generateKeyPairSync("rsa", {
       modulusLength: 2048,
       privateKeyEncoding: { type: "pkcs8", format: "pem" },
@@ -125,6 +129,7 @@ describe("Yandex Managed PostgreSQL database permissions", () => {
         },
         {
           clock,
+          yandexMdbLockUrl,
           fetch: async (url, init) => {
             const path = new URL(url).pathname;
             if (path === "/iam/v1/tokens" && init?.method === "POST") {

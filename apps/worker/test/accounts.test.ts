@@ -4548,7 +4548,12 @@ describe("worker ensure_account and disable_account handlers", () => {
             }),
           },
         },
-        { clock, fetch: yandexApi, yandexMdb: { pollIntervalMs: 1, sleep: async () => {} } },
+        {
+          clock,
+          fetch: yandexApi,
+          yandexMdbLockUrl: tdb.appUrl,
+          yandexMdb: { pollIntervalMs: 1, sleep: async () => {} },
+        },
       );
     }, 60_000);
 
