@@ -226,7 +226,10 @@ export function createWorker(deps: WorkerDeps): WorkerRuntime {
   const hostname = deps.hostname ?? DEFAULT_HOSTNAME;
   const secretValues = collectConfigSecretValues(deps.config);
   const connectorRegistry =
-    deps.connectorRegistry ?? createDefaultConnectorRegistry(deps.clock, deps.config.version);
+    deps.connectorRegistry ??
+    createDefaultConnectorRegistry(deps.clock, deps.config.version, {
+      yandexMdbLockUrl: deps.config.secrets.dbUrl,
+    });
   validateConfiguredNotifyRoutes(deps.config, secretValues);
   if (!deps.registry && !deps.resolveConnector) {
     validateConfiguredConnectorTypes(deps.config, connectorRegistry);
