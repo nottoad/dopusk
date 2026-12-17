@@ -35,7 +35,7 @@ afterAll(() => {
   mockServer.close();
 });
 
-interface HeldPut {
+interface HeldRequest {
   phase: "before" | "after";
   arrived: () => void;
   gate: Promise<void>;
@@ -47,17 +47,39 @@ function openSettings(initial: Partial<AdminSettings>) {
     revision: 7,
   };
   const sent: UpdateAdminSettingsBody[] = [];
-  let held: HeldPut | null = null;
+  let heldPut: HeldRequest | null = null;
+  let heldGet: HeldRequest | null = null;
+  const saveElsewhere = (change: Partial<AdminSettings>) => {
+    server.settings = { ...server.settings, ...change };
+    server.revision += 1;
+  };
+  const readSettings = () =>
+    createAdminSettingsResponse({
+      ...server,
+      updatedAt: "2026-01-02T00:00:00.000Z",
+      updatedBy: { id: 2, login: "editor", fullName: `Settings editor ${server.revision}` },
+    });
   mockServer.use(
     http.get("*/api/me", () => HttpResponse.json(createMeResponse({ role: "admin" }))),
-    http.get("*/api/admin/settings", () =>
-      HttpResponse.json(createAdminSettingsResponse({ ...server })),
-    ),
+    http.get("*/api/admin/settings", async () => {
+      const hold = heldGet;
+      heldGet = null;
+      if (hold?.phase === "before") {
+        hold.arrived();
+        await hold.gate;
+      }
+      const snapshot = readSettings();
+      if (hold?.phase === "after") {
+        hold.arrived();
+        await hold.gate;
+      }
+      return HttpResponse.json(snapshot);
+    }),
     http.put("*/api/admin/settings", async ({ request }) => {
       const body = (await request.json()) as UpdateAdminSettingsBody;
       sent.push(body);
-      const hold = held;
-      held = null;
+      const hold = heldPut;
+      heldPut = null;
       if (hold?.phase === "before") {
         hold.arrived();
         await hold.gate;
@@ -99,16 +121,15 @@ function openSettings(initial: Partial<AdminSettings>) {
 
   return {
     sent,
+    saveElsewhere,
+    startBackgroundRefetch: () => queryClient.invalidateQueries({ queryKey: settingsKeys.admin }),
     // The settings key is what the telemetry save invalidates; every query is what a decision in
     // the approvals block of the page invalidates.
     async refetchInBackground(
       change?: Partial<AdminSettings>,
       scope: "settings" | "every query" = "settings",
     ) {
-      if (change) {
-        server.settings = { ...server.settings, ...change };
-        server.revision += 1;
-      }
+      if (change) saveElsewhere(change);
       await act(async () => {
         await queryClient.invalidateQueries(
           scope === "settings" ? { queryKey: settingsKeys.admin } : undefined,
@@ -118,17 +139,17 @@ function openSettings(initial: Partial<AdminSettings>) {
     },
     // Holds the next save: "before" until the server has seen the request, "after" until it has
     // committed the change, so the response reaches the browser later than any read.
-    holdNextPut(phase: HeldPut["phase"]) {
-      let release = () => {};
-      let arrived = () => {};
-      const gate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      const reached = new Promise<void>((resolve) => {
-        arrived = resolve;
-      });
-      held = { phase, arrived, gate };
-      return { reached, release };
+    holdNextPut(phase: HeldRequest["phase"]) {
+      const gate = Promise.withResolvers<void>();
+      const reached = Promise.withResolvers<void>();
+      heldPut = { phase, arrived: reached.resolve, gate: gate.promise };
+      return { reached: reached.promise, release: gate.resolve };
+    },
+    holdNextGet(phase: HeldRequest["phase"]) {
+      const gate = Promise.withResolvers<void>();
+      const reached = Promise.withResolvers<void>();
+      heldGet = { phase, arrived: reached.resolve, gate: gate.promise };
+      return { reached: reached.promise, release: gate.resolve };
     },
   };
 }
@@ -457,5 +478,86 @@ describe("Settings: background refetch after the edit is undone", () => {
     expect(await save()).toEqual(["Allow agents"]);
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toEqual({ revision: 8, settings: { agentsEnabled: true } });
+  });
+});
+
+describe("Settings: a read that finishes after the form base has changed", () => {
+  it.each([
+    ["undo", "before"],
+    ["undo", "after"],
+    ["reset", "before"],
+    ["reset", "after"],
+  ] as const)(
+    "keeps the newest server value after %s and a new edit %s the Reload response",
+    async (discard, editTiming) => {
+      const { sent, refetchInBackground, holdNextGet, saveElsewhere } = openSettings({
+        agentsEnabled: false,
+        extensionWindowDays: 7,
+      });
+      await waitForSettings(AGENTS, false);
+      await waitFor(() => expect(field("Extension window").value).toBe("7"));
+
+      toggle(AGENTS);
+      await refetchInBackground({ extensionWindowDays: 8 });
+      await screen.findByText(CONFLICT_BANNER);
+      const read = holdNextGet("before");
+      try {
+        fireEvent.click(unsavedBar(1).getByRole("button", { name: "Reload" }));
+        await read.reached;
+
+        if (discard === "reset") {
+          fireEvent.click(unsavedBar(1).getByRole("button", { name: "Reset" }));
+        } else {
+          toggle(AGENTS);
+        }
+        await waitFor(() => expect(field("Extension window").value).toBe("8"));
+        expect(isChecked(AGENTS)).toBe(false);
+        expect(screen.queryByText(CONFLICT_BANNER)).toBeNull();
+
+        if (editTiming === "before") toggle(AGENTS);
+        saveElsewhere({ extensionWindowDays: 9 });
+      } finally {
+        read.release();
+      }
+
+      await screen.findByRole("link", { name: "Settings editor 9" });
+      if (editTiming === "after") toggle(AGENTS);
+
+      await save();
+      await waitFor(() => expect(sent).toHaveLength(1));
+      expect(sent[0]).toEqual({ revision: 9, settings: { agentsEnabled: true } });
+      expect(field("Extension window").value).toBe("9");
+    },
+  );
+
+  it("keeps the confirmed revision when an older background response arrives after PUT", async () => {
+    const { sent, startBackgroundRefetch, holdNextGet } = openSettings({
+      agentsEnabled: false,
+      serviceIdentitiesEnabled: false,
+    });
+    await waitForSettings(AGENTS, false);
+
+    toggle(AGENTS);
+    const read = holdNextGet("after");
+    const background = startBackgroundRefetch();
+    try {
+      await read.reached;
+      await save();
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(isChecked(AGENTS)).toBe(true);
+    } finally {
+      await act(async () => {
+        read.release();
+        await background;
+      });
+    }
+
+    await screen.findByRole("link", { name: "Settings editor 7" });
+    toggle(IDENTITIES);
+    await save();
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toEqual({ revision: 8, settings: { serviceIdentitiesEnabled: true } });
+    expect(isChecked(AGENTS)).toBe(true);
+    expect(screen.queryByText(CONFLICT_BANNER)).toBeNull();
   });
 });

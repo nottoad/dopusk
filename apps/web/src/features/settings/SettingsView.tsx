@@ -28,10 +28,9 @@ import {
   TextField,
   useToast,
 } from "@dopusk/ui";
-import { useForm, useStore } from "@tanstack/react-form";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useBlocker } from "@tanstack/react-router";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import {
@@ -52,8 +51,8 @@ import {
   useSettingsWarningText,
   useSignInLabels,
 } from "./SignInGroup";
+import { createSettingsFormState, reduceSettingsForm } from "./settingsFormSync";
 import {
-  adminSettingsToFormValues,
   buildUpdateSettingsBody,
   DEFAULT_ADMIN_SETTINGS,
   getModifiedFieldSet,
@@ -61,7 +60,6 @@ import {
   parseNonNegativeInt,
   parsePositiveInt,
   parseReminderDays,
-  rebaseFormValues,
   type SettingsDiffEntry,
   type SettingsFieldId,
   type SettingsFormValues,
@@ -69,11 +67,6 @@ import {
   validateSettingsForm,
 } from "./settingsModel";
 import { telemetryChoiceKey, UsageStatisticsPanel } from "./UsageStatisticsPanel";
-
-interface ConflictBannerState {
-  person?: string;
-  at?: string;
-}
 
 export function SettingsView() {
   const { t, locale } = useI18n();
@@ -92,12 +85,8 @@ export function SettingsView() {
   const updateMutation = useMutation(updateAdminSettingsMutationOptions());
 
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [submitAttempted, setSubmitAttempted] = useState(false);
   const [roleLevelsDirty, setRoleLevelsDirty] = useState(false);
   const [dialogError, setDialogError] = useState<string | undefined>(undefined);
-  const [conflictState, setConflictState] = useState<ConflictBannerState | null>(null);
-  const [showServerComparison, setShowServerComparison] = useState(false);
-  const [previousServerSettings, setPreviousServerSettings] = useState<AdminSettings | null>(null);
   const domainDraft = useDomainDraft();
   const [serverDomainError, setServerDomainError] = useState<ServerDomainError | undefined>(
     undefined,
@@ -106,17 +95,32 @@ export function SettingsView() {
   const allowNextNavigationRef = useRef(false);
 
   const serverData = settingsQuery.data;
-  // Settings the form is based on. They stay behind serverData while a background refetch brings a
-  // new revision and the form holds edits, so the edits are diffed against what they started from.
-  const [syncedData, setSyncedData] = useState<AdminSettingsResponse | null>(null);
-  const baselineData = syncedData ?? serverData;
+  const [settingsForm, dispatchForm] = useReducer(
+    reduceSettingsForm,
+    serverData,
+    createSettingsFormState,
+  );
+  const {
+    pair,
+    saving: savePending,
+    conflict: conflictState,
+    previousServerSettings,
+    submitAttempted,
+  } = settingsForm;
+  const { base: baselineData, values } = pair;
   const serverSettings = baselineData?.settings ?? DEFAULT_ADMIN_SETTINGS;
+  const showServerComparison = previousServerSettings !== null;
 
-  const form = useForm({
-    defaultValues: adminSettingsToFormValues(serverSettings),
-  });
+  useEffect(() => {
+    if (serverData) dispatchForm({ type: "received", snapshot: serverData });
+  }, [serverData]);
 
-  const values = useStore(form.store, (state) => state.values);
+  const setFieldValue = <K extends keyof SettingsFormValues>(
+    key: K,
+    value: SettingsFormValues[K],
+  ) => {
+    dispatchForm({ type: "edited", update: (current) => ({ ...current, [key]: value }) });
+  };
 
   const body = useMemo(
     () =>
@@ -130,25 +134,6 @@ export function SettingsView() {
         : new Set<SettingsFieldId>(),
     [baselineData, values],
   );
-
-  const hasDraft = modifiedFields.size > 0;
-  const savePending = updateMutation.isPending;
-
-  // A form without edits follows the server. With edits, a newer revision is a conflict. While the
-  // own save is in flight the newer revision may be that very save, so its response decides.
-  useEffect(() => {
-    if (!serverData || savePending || syncedData?.revision === serverData.revision) return;
-    if (syncedData && hasDraft) {
-      setConflictState((current) => current ?? {});
-      return;
-    }
-    setSyncedData(serverData);
-    form.reset(adminSettingsToFormValues(serverData.settings));
-    setSubmitAttempted(false);
-    setConflictState(null);
-    setShowServerComparison(false);
-    setPreviousServerSettings(null);
-  }, [form, serverData, syncedData, hasDraft, savePending]);
 
   const validationErrors: SettingsValidationErrors = useMemo(
     () => validateSettingsForm(values),
@@ -588,7 +573,7 @@ export function SettingsView() {
   };
 
   const handleOpenSaveDialog = () => {
-    setSubmitAttempted(true);
+    dispatchForm({ type: "submitAttempted" });
     setDialogError(undefined);
     const errorKeys = Object.keys(validationErrors) as Array<keyof SettingsValidationErrors>;
     if (errorKeys.length > 0) {
@@ -602,65 +587,49 @@ export function SettingsView() {
   };
 
   const handleReset = () => {
-    if (serverData) setSyncedData(serverData);
-    form.reset(adminSettingsToFormValues(serverData?.settings ?? serverSettings));
+    dispatchForm({ type: "reset" });
     domainDraft.reset();
     setServerDomainError(undefined);
-    setSubmitAttempted(false);
     setDialogError(undefined);
-    setConflictState(null);
-    setShowServerComparison(false);
-    setPreviousServerSettings(null);
   };
 
   const handleReloadAfterConflict = async () => {
-    const prevSnapshot = serverSettings;
+    if (savePending) return;
+    const request = { generation: pair };
+    dispatchForm({ type: "reloadStarted", request });
     const result = await settingsQuery.refetch();
-    if (result.isSuccess && result.data) {
-      const rebased = rebaseFormValues(prevSnapshot, result.data.settings, form.state.values);
-      setSyncedData(result.data);
-      // Not form.reset: an untouched form would be overwritten by defaultValues on the next render.
-      for (const key of Object.keys(rebased) as (keyof SettingsFormValues)[]) {
-        form.setFieldValue(key, rebased[key]);
-      }
-      setPreviousServerSettings(prevSnapshot);
-      setConflictState(null);
-      setShowServerComparison(true);
-    }
+    dispatchForm({
+      type: "reloadFinished",
+      request,
+      snapshot: result.isSuccess ? result.data : undefined,
+    });
   };
 
   const handleConfirmSave = () => {
-    if (!body || dirtyCount === 0) return;
+    if (!baselineData || !body || dirtyCount === 0 || savePending) return;
     setDialogError(undefined);
     const savedCount = diffEntries.length;
 
+    dispatchForm({ type: "saveStarted" });
     updateMutation.mutate(body, {
       onSuccess: (updated) => {
         setConfirmOpen(false);
-        setConflictState(null);
-        setShowServerComparison(false);
-        setPreviousServerSettings(null);
-        setSubmitAttempted(false);
         const current = queryClient.getQueryData<AdminSettingsResponse>(settingsKeys.admin);
-        if (current) {
-          const saved: AdminSettingsResponse = {
-            ...current,
-            settings: updated.settings,
-            revision: updated.revision,
-            updatedAt: updated.updatedAt ?? current.updatedAt,
-            updatedBy: updated.updatedBy ?? current.updatedBy,
-          };
-          setSyncedData(saved);
-          // A read already past this save comes from another administrator: keep it for the form.
-          if (current.revision <= saved.revision) {
-            queryClient.setQueryData<AdminSettingsResponse>(settingsKeys.admin, saved);
-          }
-        }
+        const metadata = current ?? baselineData;
+        const saved: AdminSettingsResponse = {
+          ...metadata,
+          settings: updated.settings,
+          revision: updated.revision,
+          updatedAt: updated.updatedAt ?? metadata.updatedAt,
+          updatedBy: updated.updatedBy ?? metadata.updatedBy,
+        };
+        const latest = current && current.revision > saved.revision ? current : saved;
+        dispatchForm({ type: "saveSucceeded", snapshot: latest });
+        if (latest === saved) queryClient.setQueryData(settingsKeys.admin, saved);
         void queryClient.invalidateQueries({ queryKey: settingsKeys.effective });
         if (body.settings.telemetry) {
           void queryClient.invalidateQueries({ queryKey: settingsKeys.admin });
         }
-        form.reset(adminSettingsToFormValues(updated.settings));
         setServerDomainError(undefined);
         toast.showSuccess(t("settings.toastSaved", { count: savedCount }));
       },
@@ -670,6 +639,7 @@ export function SettingsView() {
             item.path.startsWith("settings.registration.allowedDomains"),
           );
           if (issue) {
+            dispatchForm({ type: "saveFailed" });
             setConfirmOpen(false);
             setServerDomainError(
               issue.path === "settings.registration.allowedDomains"
@@ -693,9 +663,10 @@ export function SettingsView() {
               : typeof rawAt === "string" && rawAt.length > 0
                 ? rawAt
                 : undefined;
-          setConflictState({ person, at });
+          dispatchForm({ type: "saveFailed", conflict: { person, at } });
           return;
         }
+        dispatchForm({ type: "saveFailed" });
         setDialogError(getErrorDisplay(err, locale).description);
       },
     });
@@ -828,6 +799,12 @@ export function SettingsView() {
     defaultSummary: string,
   ) => {
     const formTerm = values[prefix];
+    const changeTerm = <K extends keyof typeof formTerm>(key: K, value: (typeof formTerm)[K]) => {
+      dispatchForm({
+        type: "edited",
+        update: (current) => ({ ...current, [prefix]: { ...current[prefix], [key]: value } }),
+      });
+    };
     const defaultErr = submitAttempted
       ? validationMessage(validationErrors[`${prefix}.defaultDays`])
       : undefined;
@@ -911,65 +888,90 @@ export function SettingsView() {
         </div>
 
         <div className="col setting-ctl gap-ui-12">
-          <form.Field name={`${prefix}.perpetualDefault`}>
-            {(field) => (
-              <Checkbox
-                id={`${baseId}-${prefix}-perpetual`}
-                label={t("settings.terms.perpetualDefault")}
-                checked={field.state.value}
-                onCheckedChange={(checked) => field.handleChange(checked)}
-              />
-            )}
-          </form.Field>
+          <Checkbox
+            id={`${baseId}-${prefix}-perpetual`}
+            label={t("settings.terms.perpetualDefault")}
+            checked={formTerm.perpetualDefault}
+            onCheckedChange={(checked) => changeTerm("perpetualDefault", checked)}
+          />
 
-          <form.Field name={`${prefix}.defaultDays`}>
-            {(field) => (
-              <TextField
-                id={defaultId}
-                compact
-                inputMode="numeric"
-                label={t("settings.terms.defaultDays")}
-                value={field.state.value}
-                readOnly={formTerm.perpetualDefault}
-                disabled={formTerm.perpetualDefault}
-                error={defaultErr}
-                onChange={(e) => field.handleChange(e.target.value)}
-              />
-            )}
-          </form.Field>
+          <TextField
+            id={defaultId}
+            compact
+            inputMode="numeric"
+            label={t("settings.terms.defaultDays")}
+            value={formTerm.defaultDays}
+            readOnly={formTerm.perpetualDefault}
+            disabled={formTerm.perpetualDefault}
+            error={defaultErr}
+            onChange={(e) => changeTerm("defaultDays", e.target.value)}
+          />
 
-          <form.Field name={`${prefix}.maxDays`}>
-            {(field) => (
-              <TextField
-                id={maxId}
-                compact
-                inputMode="numeric"
-                label={t("settings.terms.maxDays")}
-                value={field.state.value}
-                placeholder={t("common.noExpiry")}
-                error={maxErr}
-                onChange={(e) => field.handleChange(e.target.value)}
-              />
-            )}
-          </form.Field>
+          <TextField
+            id={maxId}
+            compact
+            inputMode="numeric"
+            label={t("settings.terms.maxDays")}
+            value={formTerm.maxDays}
+            placeholder={t("common.noExpiry")}
+            error={maxErr}
+            onChange={(e) => changeTerm("maxDays", e.target.value)}
+          />
 
-          <form.Field name={`${prefix}.reminderDays`}>
-            {(field) => (
-              <TextField
-                id={remId}
-                compact
-                label={t("settings.terms.reminders")}
-                hint={t("settings.terms.remindersHint")}
-                value={field.state.value}
-                error={remErr}
-                onChange={(e) => field.handleChange(e.target.value)}
-              />
-            )}
-          </form.Field>
+          <TextField
+            id={remId}
+            compact
+            label={t("settings.terms.reminders")}
+            hint={t("settings.terms.remindersHint")}
+            value={formTerm.reminderDays}
+            error={remErr}
+            onChange={(e) => changeTerm("reminderDays", e.target.value)}
+          />
         </div>
       </div>
     );
   };
+
+  const parsedWindow = parsePositiveInt(values.extensionWindowDays);
+  const windowErr = submitAttempted
+    ? validationMessage(validationErrors.extensionWindowDays)
+    : undefined;
+  const windowHint =
+    parsedWindow !== null && !windowErr
+      ? t("settings.extensionWindow.hint", {
+          days: formatUnitDays(parsedWindow, locale),
+        })
+      : undefined;
+  const parsedAuto = parseNonNegativeInt(values.autoCancelDays);
+  const autoHint =
+    parsedAuto === 0
+      ? t("settings.autoCancel.off")
+      : parsedAuto !== null
+        ? t("settings.autoCancel.afterDays", {
+            days: formatUnitDays(parsedAuto, locale),
+          })
+        : undefined;
+  const autoErr = submitAttempted ? validationMessage(validationErrors.autoCancelDays) : undefined;
+  const parsedPeriod = parsePositiveInt(values.recertificationPeriodDays);
+  const periodErr = submitAttempted
+    ? validationMessage(validationErrors.recertificationPeriodDays)
+    : undefined;
+  const periodHint =
+    parsedPeriod !== null && !periodErr
+      ? t("settings.recertification.period.hint", {
+          days: formatUnitDays(parsedPeriod, locale),
+        })
+      : undefined;
+  const parsedDue = parsePositiveInt(values.recertificationDueDays);
+  const dueErr = submitAttempted
+    ? validationMessage(validationErrors.recertificationDueDays)
+    : undefined;
+  const dueHint =
+    parsedDue !== null && !dueErr
+      ? t("settings.recertification.due.hint", {
+          days: formatUnitDays(parsedDue, locale),
+        })
+      : undefined;
 
   return (
     <div className="stack">
@@ -1020,8 +1022,8 @@ export function SettingsView() {
             domainInputId={fieldElementId("allowedDomains")}
             mode={values.registrationMode}
             domains={values.allowedDomains}
-            onModeChange={(next) => form.setFieldValue("registrationMode", next)}
-            onDomainsChange={(next) => form.setFieldValue("allowedDomains", next)}
+            onModeChange={(next) => setFieldValue("registrationMode", next)}
+            onDomainsChange={(next) => setFieldValue("allowedDomains", next)}
             modeModified={modifiedFields.has("registrationMode")}
             domainsModified={modifiedFields.has("allowedDomains")}
             modeMeta={renderFieldMeta(
@@ -1049,98 +1051,86 @@ export function SettingsView() {
           <Panel>
             <PanelHeader title={t("settings.section.peopleImport")} />
             <PanelBody pad>
-              <form.Field name="peopleImportAuto">
-                {(field) => (
-                  <SettingRow
-                    label={t("settings.peopleImportAuto.label")}
-                    description={t("settings.peopleImportAuto.desc", {
-                      system: identitySystemName,
-                    })}
-                    modified={modifiedFields.has("peopleImportAuto")}
-                    meta={renderFieldMeta(
-                      "peopleImportAuto",
-                      peopleImportAutoLabel(serverSettings.peopleImportAuto),
-                      previousServerSettings
-                        ? peopleImportAutoLabel(previousServerSettings.peopleImportAuto)
-                        : undefined,
-                    )}
-                  >
-                    <Checkbox
-                      label={t("settings.peopleImportAuto.enable")}
-                      checked={field.state.value}
-                      onCheckedChange={(checked) => field.handleChange(checked)}
-                    />
-                  </SettingRow>
+              <SettingRow
+                label={t("settings.peopleImportAuto.label")}
+                description={t("settings.peopleImportAuto.desc", {
+                  system: identitySystemName,
+                })}
+                modified={modifiedFields.has("peopleImportAuto")}
+                meta={renderFieldMeta(
+                  "peopleImportAuto",
+                  peopleImportAutoLabel(serverSettings.peopleImportAuto),
+                  previousServerSettings
+                    ? peopleImportAutoLabel(previousServerSettings.peopleImportAuto)
+                    : undefined,
                 )}
-              </form.Field>
+              >
+                <Checkbox
+                  label={t("settings.peopleImportAuto.enable")}
+                  checked={values.peopleImportAuto}
+                  onCheckedChange={(checked) => setFieldValue("peopleImportAuto", checked)}
+                />
+              </SettingRow>
             </PanelBody>
           </Panel>
 
           <Panel>
             <PanelHeader title={t("settings.section.visibility")} />
             <PanelBody pad>
-              <form.Field name="accessVisibility">
-                {(field) => (
-                  <SettingRow
-                    label={t("settings.accessVisibility.label")}
-                    htmlFor={`${baseId}-access-vis`}
-                    description={t("settings.accessVisibility.desc")}
-                    modified={modifiedFields.has("accessVisibility")}
-                    controlClassName="setting-ctl"
-                    meta={renderFieldMeta(
-                      "accessVisibility",
-                      accessScopeLabel(serverSettings.accessVisibility),
-                      previousServerSettings
-                        ? accessScopeLabel(previousServerSettings.accessVisibility)
-                        : undefined,
-                    )}
-                  >
-                    <InlineSelect<AccessVisibility>
-                      id={`${baseId}-access-vis`}
-                      ariaLabel={t("settings.accessVisibility.label")}
-                      className="w-full"
-                      value={field.state.value}
-                      onValueChange={(next) => field.handleChange(next)}
-                      options={[
-                        { value: "all", label: t("settings.scope.all") },
-                        { value: "owners_admins", label: t("settings.scope.ownersAdmins") },
-                        { value: "admins", label: t("settings.scope.admins") },
-                      ]}
-                    />
-                  </SettingRow>
+              <SettingRow
+                label={t("settings.accessVisibility.label")}
+                htmlFor={`${baseId}-access-vis`}
+                description={t("settings.accessVisibility.desc")}
+                modified={modifiedFields.has("accessVisibility")}
+                controlClassName="setting-ctl"
+                meta={renderFieldMeta(
+                  "accessVisibility",
+                  accessScopeLabel(serverSettings.accessVisibility),
+                  previousServerSettings
+                    ? accessScopeLabel(previousServerSettings.accessVisibility)
+                    : undefined,
                 )}
-              </form.Field>
+              >
+                <InlineSelect<AccessVisibility>
+                  id={`${baseId}-access-vis`}
+                  ariaLabel={t("settings.accessVisibility.label")}
+                  className="w-full"
+                  value={values.accessVisibility}
+                  onValueChange={(next) => setFieldValue("accessVisibility", next)}
+                  options={[
+                    { value: "all", label: t("settings.scope.all") },
+                    { value: "owners_admins", label: t("settings.scope.ownersAdmins") },
+                    { value: "admins", label: t("settings.scope.admins") },
+                  ]}
+                />
+              </SettingRow>
 
-              <form.Field name="requestVisibility">
-                {(field) => (
-                  <SettingRow
-                    label={t("settings.requestVisibility.label")}
-                    htmlFor={`${baseId}-request-vis`}
-                    description={t("settings.requestVisibility.desc")}
-                    modified={modifiedFields.has("requestVisibility")}
-                    controlClassName="setting-ctl"
-                    meta={renderFieldMeta(
-                      "requestVisibility",
-                      requestScopeLabel(serverSettings.requestVisibility),
-                      previousServerSettings
-                        ? requestScopeLabel(previousServerSettings.requestVisibility)
-                        : undefined,
-                    )}
-                  >
-                    <InlineSelect<RequestVisibility>
-                      id={`${baseId}-request-vis`}
-                      ariaLabel={t("settings.requestVisibility.label")}
-                      className="w-full"
-                      value={field.state.value}
-                      onValueChange={(next) => field.handleChange(next)}
-                      options={[
-                        { value: "all", label: t("settings.scope.all") },
-                        { value: "participants", label: t("settings.scope.participants") },
-                      ]}
-                    />
-                  </SettingRow>
+              <SettingRow
+                label={t("settings.requestVisibility.label")}
+                htmlFor={`${baseId}-request-vis`}
+                description={t("settings.requestVisibility.desc")}
+                modified={modifiedFields.has("requestVisibility")}
+                controlClassName="setting-ctl"
+                meta={renderFieldMeta(
+                  "requestVisibility",
+                  requestScopeLabel(serverSettings.requestVisibility),
+                  previousServerSettings
+                    ? requestScopeLabel(previousServerSettings.requestVisibility)
+                    : undefined,
                 )}
-              </form.Field>
+              >
+                <InlineSelect<RequestVisibility>
+                  id={`${baseId}-request-vis`}
+                  ariaLabel={t("settings.requestVisibility.label")}
+                  className="w-full"
+                  value={values.requestVisibility}
+                  onValueChange={(next) => setFieldValue("requestVisibility", next)}
+                  options={[
+                    { value: "all", label: t("settings.scope.all") },
+                    { value: "participants", label: t("settings.scope.participants") },
+                  ]}
+                />
+              </SettingRow>
             </PanelBody>
             <PanelFooter
               note={t("settings.visibility.preview", {
@@ -1160,122 +1150,106 @@ export function SettingsView() {
                 <span className="sm mu">{t("settings.approvals.standardCount.value")}</span>
               </SettingRow>
 
-              <form.Field name="privilegedRequired">
-                {(field) => (
-                  <SettingRow
-                    label={t("settings.approvals.privilegedCount.label")}
-                    description={t("settings.approvals.privilegedCount.desc")}
-                    modified={modifiedFields.has("privilegedRequired")}
-                    meta={renderFieldMeta(
-                      "privilegedRequired",
-                      privilegedCountLabel(serverSettings.approvals.privilegedRequired),
-                      previousServerSettings
-                        ? privilegedCountLabel(previousServerSettings.approvals.privilegedRequired)
-                        : undefined,
-                    )}
-                  >
-                    <PillGroup<"1" | "2">
-                      label={t("settings.approvals.privilegedCount.label")}
-                      value={field.state.value}
-                      onValueChange={(next) => field.handleChange(next)}
-                      options={[
-                        { value: "1", label: t("settings.approvals.one") },
-                        { value: "2", label: t("settings.approvals.two") },
-                      ]}
-                    />
-                  </SettingRow>
+              <SettingRow
+                label={t("settings.approvals.privilegedCount.label")}
+                description={t("settings.approvals.privilegedCount.desc")}
+                modified={modifiedFields.has("privilegedRequired")}
+                meta={renderFieldMeta(
+                  "privilegedRequired",
+                  privilegedCountLabel(serverSettings.approvals.privilegedRequired),
+                  previousServerSettings
+                    ? privilegedCountLabel(previousServerSettings.approvals.privilegedRequired)
+                    : undefined,
                 )}
-              </form.Field>
+              >
+                <PillGroup<"1" | "2">
+                  label={t("settings.approvals.privilegedCount.label")}
+                  value={values.privilegedRequired}
+                  onValueChange={(next) => setFieldValue("privilegedRequired", next)}
+                  options={[
+                    { value: "1", label: t("settings.approvals.one") },
+                    { value: "2", label: t("settings.approvals.two") },
+                  ]}
+                />
+              </SettingRow>
 
-              <form.Field name="standardMode">
-                {(field) => (
-                  <SettingRow
-                    label={t("settings.approvals.standardMode.label")}
-                    htmlFor={`${baseId}-standard-mode`}
-                    description={t("settings.approvals.standardMode.desc")}
-                    modified={modifiedFields.has("standardMode")}
-                    controlClassName="setting-ctl"
-                    meta={renderFieldMeta(
-                      "standardMode",
-                      standardModeLabel(serverSettings.approvals.standardMode),
-                      previousServerSettings
-                        ? standardModeLabel(previousServerSettings.approvals.standardMode)
-                        : undefined,
-                    )}
-                  >
-                    <InlineSelect<StandardApproverMode>
-                      id={`${baseId}-standard-mode`}
-                      ariaLabel={t("settings.approvals.standardMode.label")}
-                      className="w-full"
-                      value={field.state.value}
-                      onValueChange={(next) => field.handleChange(next)}
-                      options={[
-                        {
-                          value: "owner_or_admin",
-                          label: t("settings.approvals.mode.ownerOrAdmin"),
-                        },
-                        { value: "owner_only", label: t("settings.approvals.mode.ownerOnly") },
-                        {
-                          value: "owner_then_admin",
-                          label: t("settings.approvals.mode.ownerThenAdmin"),
-                        },
-                      ]}
-                    />
-                  </SettingRow>
+              <SettingRow
+                label={t("settings.approvals.standardMode.label")}
+                htmlFor={`${baseId}-standard-mode`}
+                description={t("settings.approvals.standardMode.desc")}
+                modified={modifiedFields.has("standardMode")}
+                controlClassName="setting-ctl"
+                meta={renderFieldMeta(
+                  "standardMode",
+                  standardModeLabel(serverSettings.approvals.standardMode),
+                  previousServerSettings
+                    ? standardModeLabel(previousServerSettings.approvals.standardMode)
+                    : undefined,
                 )}
-              </form.Field>
+              >
+                <InlineSelect<StandardApproverMode>
+                  id={`${baseId}-standard-mode`}
+                  ariaLabel={t("settings.approvals.standardMode.label")}
+                  className="w-full"
+                  value={values.standardMode}
+                  onValueChange={(next) => setFieldValue("standardMode", next)}
+                  options={[
+                    {
+                      value: "owner_or_admin",
+                      label: t("settings.approvals.mode.ownerOrAdmin"),
+                    },
+                    { value: "owner_only", label: t("settings.approvals.mode.ownerOnly") },
+                    {
+                      value: "owner_then_admin",
+                      label: t("settings.approvals.mode.ownerThenAdmin"),
+                    },
+                  ]}
+                />
+              </SettingRow>
 
-              <form.Field name="autoApproveOwnerRequests">
-                {(field) => (
-                  <SettingRow
-                    label={t("settings.approvals.ownerAutoApproval.label")}
-                    description={t("settings.approvals.ownerAutoApproval.desc")}
-                    modified={modifiedFields.has("autoApproveOwnerRequests")}
-                    meta={renderFieldMeta(
-                      "autoApproveOwnerRequests",
-                      ownerAutoApprovalLabel(serverSettings.approvals.autoApproveOwnerRequests),
-                      previousServerSettings
-                        ? ownerAutoApprovalLabel(
-                            previousServerSettings.approvals.autoApproveOwnerRequests,
-                          )
-                        : undefined,
-                    )}
-                  >
-                    <Checkbox
-                      label={t("settings.approvals.ownerAutoApproval.enable")}
-                      checked={field.state.value}
-                      onCheckedChange={(checked) => field.handleChange(checked)}
-                    />
-                  </SettingRow>
+              <SettingRow
+                label={t("settings.approvals.ownerAutoApproval.label")}
+                description={t("settings.approvals.ownerAutoApproval.desc")}
+                modified={modifiedFields.has("autoApproveOwnerRequests")}
+                meta={renderFieldMeta(
+                  "autoApproveOwnerRequests",
+                  ownerAutoApprovalLabel(serverSettings.approvals.autoApproveOwnerRequests),
+                  previousServerSettings
+                    ? ownerAutoApprovalLabel(
+                        previousServerSettings.approvals.autoApproveOwnerRequests,
+                      )
+                    : undefined,
                 )}
-              </form.Field>
+              >
+                <Checkbox
+                  label={t("settings.approvals.ownerAutoApproval.enable")}
+                  checked={values.autoApproveOwnerRequests}
+                  onCheckedChange={(checked) => setFieldValue("autoApproveOwnerRequests", checked)}
+                />
+              </SettingRow>
 
-              <form.Field name="justification">
-                {(field) => (
-                  <SettingRow
-                    label={t("settings.justification.label")}
-                    description={t("settings.justification.desc")}
-                    modified={modifiedFields.has("justification")}
-                    meta={renderFieldMeta(
-                      "justification",
-                      justificationLabel(serverSettings.justification),
-                      previousServerSettings
-                        ? justificationLabel(previousServerSettings.justification)
-                        : undefined,
-                    )}
-                  >
-                    <PillGroup<JustificationPolicy>
-                      label={t("settings.justification.label")}
-                      value={field.state.value}
-                      onValueChange={(next) => field.handleChange(next)}
-                      options={[
-                        { value: "always", label: t("settings.justification.always") },
-                        { value: "privileged", label: t("settings.justification.privileged") },
-                      ]}
-                    />
-                  </SettingRow>
+              <SettingRow
+                label={t("settings.justification.label")}
+                description={t("settings.justification.desc")}
+                modified={modifiedFields.has("justification")}
+                meta={renderFieldMeta(
+                  "justification",
+                  justificationLabel(serverSettings.justification),
+                  previousServerSettings
+                    ? justificationLabel(previousServerSettings.justification)
+                    : undefined,
                 )}
-              </form.Field>
+              >
+                <PillGroup<JustificationPolicy>
+                  label={t("settings.justification.label")}
+                  value={values.justification}
+                  onValueChange={(next) => setFieldValue("justification", next)}
+                  options={[
+                    { value: "always", label: t("settings.justification.always") },
+                    { value: "privileged", label: t("settings.justification.privileged") },
+                  ]}
+                />
+              </SettingRow>
             </PanelBody>
           </Panel>
 
@@ -1296,50 +1270,34 @@ export function SettingsView() {
                 t("common.privileged"),
                 formatUnitDays(30, locale),
               )}
-              <form.Field name="extensionWindowDays">
-                {(field) => {
-                  const parsedWindow = parsePositiveInt(field.state.value);
-                  const windowErr = submitAttempted
-                    ? validationMessage(validationErrors.extensionWindowDays)
-                    : undefined;
-                  const windowHint =
-                    parsedWindow !== null && !windowErr
-                      ? t("settings.extensionWindow.hint", {
-                          days: formatUnitDays(parsedWindow, locale),
-                        })
-                      : undefined;
-                  return (
-                    <SettingRow
-                      label={t("settings.extensionWindow.label")}
-                      htmlFor={fieldElementId("extensionWindowDays")}
-                      description={t("settings.extensionWindow.desc")}
-                      modified={modifiedFields.has("extensionWindowDays")}
-                      error={windowErr}
-                      controlClassName="setting-ctl"
-                      meta={renderFieldMeta(
-                        "extensionWindowDays",
-                        formatUnitDays(serverSettings.extensionWindowDays, locale),
-                        previousServerSettings
-                          ? formatUnitDays(previousServerSettings.extensionWindowDays, locale)
-                          : undefined,
-                      )}
-                    >
-                      <div className="col w-full setting-stack-tight">
-                        <div className={windowErr ? "fld c bad" : "fld c"}>
-                          <input
-                            id={fieldElementId("extensionWindowDays")}
-                            inputMode="numeric"
-                            aria-label={t("settings.extensionWindow.label")}
-                            value={field.state.value}
-                            onChange={(e) => field.handleChange(e.target.value)}
-                          />
-                        </div>
-                        {windowHint ? <span className="hint">{windowHint}</span> : null}
-                      </div>
-                    </SettingRow>
-                  );
-                }}
-              </form.Field>
+              <SettingRow
+                label={t("settings.extensionWindow.label")}
+                htmlFor={fieldElementId("extensionWindowDays")}
+                description={t("settings.extensionWindow.desc")}
+                modified={modifiedFields.has("extensionWindowDays")}
+                error={windowErr}
+                controlClassName="setting-ctl"
+                meta={renderFieldMeta(
+                  "extensionWindowDays",
+                  formatUnitDays(serverSettings.extensionWindowDays, locale),
+                  previousServerSettings
+                    ? formatUnitDays(previousServerSettings.extensionWindowDays, locale)
+                    : undefined,
+                )}
+              >
+                <div className="col w-full setting-stack-tight">
+                  <div className={windowErr ? "fld c bad" : "fld c"}>
+                    <input
+                      id={fieldElementId("extensionWindowDays")}
+                      inputMode="numeric"
+                      aria-label={t("settings.extensionWindow.label")}
+                      value={values.extensionWindowDays}
+                      onChange={(e) => setFieldValue("extensionWindowDays", e.target.value)}
+                    />
+                  </div>
+                  {windowHint ? <span className="hint">{windowHint}</span> : null}
+                </div>
+              </SettingRow>
             </PanelBody>
             <PanelFooter note={t("settings.terms.note")} />
           </Panel>
@@ -1347,112 +1305,86 @@ export function SettingsView() {
           <Panel>
             <PanelHeader title={t("settings.section.requests")} />
             <PanelBody pad>
-              <form.Field name="requestForOthers">
-                {(field) => (
-                  <SettingRow
-                    label={t("settings.requestForOthers.label")}
-                    htmlFor={`${baseId}-request-others`}
-                    description={t("settings.requestForOthers.desc")}
-                    modified={modifiedFields.has("requestForOthers")}
-                    controlClassName="setting-ctl"
-                    meta={renderFieldMeta(
-                      "requestForOthers",
-                      requestForOthersLabel(serverSettings.requestForOthers),
-                      previousServerSettings
-                        ? requestForOthersLabel(previousServerSettings.requestForOthers)
-                        : undefined,
-                    )}
-                  >
-                    <InlineSelect<RequestForOthersPolicy>
-                      id={`${baseId}-request-others`}
-                      ariaLabel={t("settings.requestForOthers.label")}
-                      className="w-full"
-                      value={field.state.value}
-                      onValueChange={(next) => field.handleChange(next)}
-                      options={[
-                        { value: "all", label: t("settings.scope.all") },
-                        { value: "owners_admins", label: t("settings.scope.ownersAdmins") },
-                        { value: "admins", label: t("settings.scope.admins") },
-                      ]}
-                    />
-                  </SettingRow>
+              <SettingRow
+                label={t("settings.requestForOthers.label")}
+                htmlFor={`${baseId}-request-others`}
+                description={t("settings.requestForOthers.desc")}
+                modified={modifiedFields.has("requestForOthers")}
+                controlClassName="setting-ctl"
+                meta={renderFieldMeta(
+                  "requestForOthers",
+                  requestForOthersLabel(serverSettings.requestForOthers),
+                  previousServerSettings
+                    ? requestForOthersLabel(previousServerSettings.requestForOthers)
+                    : undefined,
                 )}
-              </form.Field>
+              >
+                <InlineSelect<RequestForOthersPolicy>
+                  id={`${baseId}-request-others`}
+                  ariaLabel={t("settings.requestForOthers.label")}
+                  className="w-full"
+                  value={values.requestForOthers}
+                  onValueChange={(next) => setFieldValue("requestForOthers", next)}
+                  options={[
+                    { value: "all", label: t("settings.scope.all") },
+                    { value: "owners_admins", label: t("settings.scope.ownersAdmins") },
+                    { value: "admins", label: t("settings.scope.admins") },
+                  ]}
+                />
+              </SettingRow>
 
-              <form.Field name="autoCancelDays">
-                {(field) => {
-                  const parsedAuto = parseNonNegativeInt(field.state.value);
-                  const autoHint =
-                    parsedAuto === 0
-                      ? t("settings.autoCancel.off")
-                      : parsedAuto !== null
-                        ? t("settings.autoCancel.afterDays", {
-                            days: formatUnitDays(parsedAuto, locale),
-                          })
-                        : undefined;
-                  const autoErr = submitAttempted
-                    ? validationMessage(validationErrors.autoCancelDays)
-                    : undefined;
-                  return (
-                    <SettingRow
-                      label={t("settings.autoCancel.label")}
-                      htmlFor={fieldElementId("autoCancelDays")}
-                      description={t("settings.autoCancel.desc")}
-                      modified={modifiedFields.has("autoCancelDays")}
-                      error={autoErr}
-                      controlClassName="setting-ctl"
-                      meta={renderFieldMeta(
-                        "autoCancelDays",
-                        formatAutoCancelValue(serverSettings.autoCancelDays),
-                        previousServerSettings
-                          ? formatAutoCancelValue(previousServerSettings.autoCancelDays)
-                          : undefined,
-                      )}
-                    >
-                      <div className="col w-full gap-ui-4">
-                        <div className={autoErr ? "fld c bad" : "fld c"}>
-                          <input
-                            id={fieldElementId("autoCancelDays")}
-                            inputMode="numeric"
-                            aria-label={t("settings.autoCancel.label")}
-                            value={field.state.value}
-                            onChange={(e) => field.handleChange(e.target.value)}
-                          />
-                        </div>
-                        {autoHint ? <span className="hint">{autoHint}</span> : null}
-                      </div>
-                    </SettingRow>
-                  );
-                }}
-              </form.Field>
+              <SettingRow
+                label={t("settings.autoCancel.label")}
+                htmlFor={fieldElementId("autoCancelDays")}
+                description={t("settings.autoCancel.desc")}
+                modified={modifiedFields.has("autoCancelDays")}
+                error={autoErr}
+                controlClassName="setting-ctl"
+                meta={renderFieldMeta(
+                  "autoCancelDays",
+                  formatAutoCancelValue(serverSettings.autoCancelDays),
+                  previousServerSettings
+                    ? formatAutoCancelValue(previousServerSettings.autoCancelDays)
+                    : undefined,
+                )}
+              >
+                <div className="col w-full gap-ui-4">
+                  <div className={autoErr ? "fld c bad" : "fld c"}>
+                    <input
+                      id={fieldElementId("autoCancelDays")}
+                      inputMode="numeric"
+                      aria-label={t("settings.autoCancel.label")}
+                      value={values.autoCancelDays}
+                      onChange={(e) => setFieldValue("autoCancelDays", e.target.value)}
+                    />
+                  </div>
+                  {autoHint ? <span className="hint">{autoHint}</span> : null}
+                </div>
+              </SettingRow>
             </PanelBody>
           </Panel>
 
           <Panel>
             <PanelHeader title={t("settings.section.catalog")} />
             <PanelBody pad>
-              <form.Field name="leadsManagementEnabled">
-                {(field) => (
-                  <SettingRow
-                    label={t("settings.leadsManagement.label")}
-                    description={t("settings.leadsManagement.desc")}
-                    modified={modifiedFields.has("leadsManagementEnabled")}
-                    meta={renderFieldMeta(
-                      "leadsManagementEnabled",
-                      leadsManagementLabel(serverSettings.leadsManagementEnabled),
-                      previousServerSettings
-                        ? leadsManagementLabel(previousServerSettings.leadsManagementEnabled)
-                        : undefined,
-                    )}
-                  >
-                    <Checkbox
-                      label={t("settings.leadsManagement.enable")}
-                      checked={field.state.value}
-                      onCheckedChange={(checked) => field.handleChange(checked)}
-                    />
-                  </SettingRow>
+              <SettingRow
+                label={t("settings.leadsManagement.label")}
+                description={t("settings.leadsManagement.desc")}
+                modified={modifiedFields.has("leadsManagementEnabled")}
+                meta={renderFieldMeta(
+                  "leadsManagementEnabled",
+                  leadsManagementLabel(serverSettings.leadsManagementEnabled),
+                  previousServerSettings
+                    ? leadsManagementLabel(previousServerSettings.leadsManagementEnabled)
+                    : undefined,
                 )}
-              </form.Field>
+              >
+                <Checkbox
+                  label={t("settings.leadsManagement.enable")}
+                  checked={values.leadsManagementEnabled}
+                  onCheckedChange={(checked) => setFieldValue("leadsManagementEnabled", checked)}
+                />
+              </SettingRow>
             </PanelBody>
           </Panel>
 
@@ -1462,278 +1394,220 @@ export function SettingsView() {
               {meQuery.data?.adminCount !== undefined && meQuery.data.adminCount < 2 ? (
                 <Banner tone="warn">{t("governance.settings.needAdmins")}</Banner>
               ) : null}
-              <form.Field name="reconcileModeRequiresApproval">
-                {(field) => (
-                  <SettingRow
-                    label={t("governance.mode.label")}
-                    description={t("governance.mode.desc")}
-                    modified={modifiedFields.has("reconcileModeRequiresApproval")}
-                  >
-                    <Checkbox
-                      label={t("governance.mode.enable")}
-                      checked={field.state.value}
-                      onCheckedChange={(checked) => field.handleChange(checked)}
-                    />
-                  </SettingRow>
-                )}
-              </form.Field>
-              <form.Field name="memberImportApproval">
-                {(field) => (
-                  <SettingRow
-                    label={t("governance.import.label")}
-                    description={t("governance.import.desc")}
-                    modified={modifiedFields.has("memberImportApproval")}
-                  >
-                    <InlineSelect<AdminSettings["memberImportApproval"]>
-                      ariaLabel={t("governance.import.label")}
-                      value={field.state.value}
-                      onValueChange={(next) => field.handleChange(next)}
-                      options={[
-                        { value: "off", label: t("governance.import.off") },
-                        { value: "own_account", label: t("governance.import.own") },
-                        { value: "all", label: t("governance.import.all") },
-                      ]}
-                    />
-                  </SettingRow>
-                )}
-              </form.Field>
+              <SettingRow
+                label={t("governance.mode.label")}
+                description={t("governance.mode.desc")}
+                modified={modifiedFields.has("reconcileModeRequiresApproval")}
+              >
+                <Checkbox
+                  label={t("governance.mode.enable")}
+                  checked={values.reconcileModeRequiresApproval}
+                  onCheckedChange={(checked) =>
+                    setFieldValue("reconcileModeRequiresApproval", checked)
+                  }
+                />
+              </SettingRow>
+              <SettingRow
+                label={t("governance.import.label")}
+                description={t("governance.import.desc")}
+                modified={modifiedFields.has("memberImportApproval")}
+              >
+                <InlineSelect<AdminSettings["memberImportApproval"]>
+                  ariaLabel={t("governance.import.label")}
+                  value={values.memberImportApproval}
+                  onValueChange={(next) => setFieldValue("memberImportApproval", next)}
+                  options={[
+                    { value: "off", label: t("governance.import.off") },
+                    { value: "own_account", label: t("governance.import.own") },
+                    { value: "all", label: t("governance.import.all") },
+                  ]}
+                />
+              </SettingRow>
             </PanelBody>
           </Panel>
 
           <Panel>
             <PanelHeader title={t("settings.section.offboarding")} />
             <PanelBody pad>
-              <form.Field name="offboardingRequiresApproval">
-                {(field) => (
-                  <SettingRow
-                    label={t("settings.offboardingApproval.label")}
-                    description={t("settings.offboardingApproval.desc")}
-                    modified={modifiedFields.has("offboardingRequiresApproval")}
-                    meta={renderFieldMeta(
-                      "offboardingRequiresApproval",
-                      offboardingApprovalLabel(serverSettings.offboardingRequiresApproval),
-                      previousServerSettings
-                        ? offboardingApprovalLabel(
-                            previousServerSettings.offboardingRequiresApproval,
-                          )
-                        : undefined,
-                    )}
-                  >
-                    <Checkbox
-                      label={t("settings.offboardingApproval.enable")}
-                      checked={field.state.value}
-                      onCheckedChange={(checked) => field.handleChange(checked)}
-                    />
-                  </SettingRow>
+              <SettingRow
+                label={t("settings.offboardingApproval.label")}
+                description={t("settings.offboardingApproval.desc")}
+                modified={modifiedFields.has("offboardingRequiresApproval")}
+                meta={renderFieldMeta(
+                  "offboardingRequiresApproval",
+                  offboardingApprovalLabel(serverSettings.offboardingRequiresApproval),
+                  previousServerSettings
+                    ? offboardingApprovalLabel(previousServerSettings.offboardingRequiresApproval)
+                    : undefined,
                 )}
-              </form.Field>
+              >
+                <Checkbox
+                  label={t("settings.offboardingApproval.enable")}
+                  checked={values.offboardingRequiresApproval}
+                  onCheckedChange={(checked) =>
+                    setFieldValue("offboardingRequiresApproval", checked)
+                  }
+                />
+              </SettingRow>
             </PanelBody>
           </Panel>
 
           <Panel>
             <PanelHeader title={t("settings.section.serviceIdentities")} />
             <PanelBody pad>
-              <form.Field name="serviceIdentitiesEnabled">
-                {(field) => (
-                  <SettingRow
-                    label={t("settings.serviceIdentities.label")}
-                    description={t("settings.serviceIdentities.desc")}
-                    modified={modifiedFields.has("serviceIdentitiesEnabled")}
-                    meta={renderFieldMeta(
-                      "serviceIdentitiesEnabled",
-                      serviceIdentitiesLabel(serverSettings.serviceIdentitiesEnabled),
-                      previousServerSettings
-                        ? serviceIdentitiesLabel(previousServerSettings.serviceIdentitiesEnabled)
-                        : undefined,
-                    )}
-                  >
-                    <Checkbox
-                      label={t("settings.serviceIdentities.enable")}
-                      checked={field.state.value}
-                      onCheckedChange={(checked) => field.handleChange(checked)}
-                    />
-                  </SettingRow>
+              <SettingRow
+                label={t("settings.serviceIdentities.label")}
+                description={t("settings.serviceIdentities.desc")}
+                modified={modifiedFields.has("serviceIdentitiesEnabled")}
+                meta={renderFieldMeta(
+                  "serviceIdentitiesEnabled",
+                  serviceIdentitiesLabel(serverSettings.serviceIdentitiesEnabled),
+                  previousServerSettings
+                    ? serviceIdentitiesLabel(previousServerSettings.serviceIdentitiesEnabled)
+                    : undefined,
                 )}
-              </form.Field>
+              >
+                <Checkbox
+                  label={t("settings.serviceIdentities.enable")}
+                  checked={values.serviceIdentitiesEnabled}
+                  onCheckedChange={(checked) => setFieldValue("serviceIdentitiesEnabled", checked)}
+                />
+              </SettingRow>
             </PanelBody>
           </Panel>
 
           <Panel>
             <PanelHeader title={t("settings.section.agents")} />
             <PanelBody pad>
-              <form.Field name="agentsEnabled">
-                {(field) => (
-                  <SettingRow
-                    label={t("settings.agents.label")}
-                    description={t("settings.agents.desc")}
-                    modified={modifiedFields.has("agentsEnabled")}
-                    meta={renderFieldMeta(
-                      "agentsEnabled",
-                      agentsLabel(serverSettings.agentsEnabled),
-                      previousServerSettings
-                        ? agentsLabel(previousServerSettings.agentsEnabled)
-                        : undefined,
-                    )}
-                  >
-                    <Checkbox
-                      label={t("settings.agents.enable")}
-                      checked={field.state.value}
-                      onCheckedChange={(checked) => field.handleChange(checked)}
-                    />
-                  </SettingRow>
+              <SettingRow
+                label={t("settings.agents.label")}
+                description={t("settings.agents.desc")}
+                modified={modifiedFields.has("agentsEnabled")}
+                meta={renderFieldMeta(
+                  "agentsEnabled",
+                  agentsLabel(serverSettings.agentsEnabled),
+                  previousServerSettings
+                    ? agentsLabel(previousServerSettings.agentsEnabled)
+                    : undefined,
                 )}
-              </form.Field>
+              >
+                <Checkbox
+                  label={t("settings.agents.enable")}
+                  checked={values.agentsEnabled}
+                  onCheckedChange={(checked) => setFieldValue("agentsEnabled", checked)}
+                />
+              </SettingRow>
             </PanelBody>
           </Panel>
 
           <Panel>
             <PanelHeader title={t("settings.section.recertification")} />
             <PanelBody pad>
-              <form.Field name="recertificationEnabled">
-                {(field) => (
-                  <SettingRow
-                    label={t("settings.recertification.label")}
-                    description={t("settings.recertification.desc")}
-                    modified={modifiedFields.has("recertificationEnabled")}
-                    meta={renderFieldMeta(
-                      "recertificationEnabled",
-                      recertificationLabel(serverSettings.recertificationEnabled),
-                      previousServerSettings
-                        ? recertificationLabel(previousServerSettings.recertificationEnabled)
-                        : undefined,
-                    )}
-                  >
-                    <Checkbox
-                      label={t("settings.recertification.enable")}
-                      checked={field.state.value}
-                      onCheckedChange={(checked) => field.handleChange(checked)}
-                    />
-                  </SettingRow>
+              <SettingRow
+                label={t("settings.recertification.label")}
+                description={t("settings.recertification.desc")}
+                modified={modifiedFields.has("recertificationEnabled")}
+                meta={renderFieldMeta(
+                  "recertificationEnabled",
+                  recertificationLabel(serverSettings.recertificationEnabled),
+                  previousServerSettings
+                    ? recertificationLabel(previousServerSettings.recertificationEnabled)
+                    : undefined,
                 )}
-              </form.Field>
+              >
+                <Checkbox
+                  label={t("settings.recertification.enable")}
+                  checked={values.recertificationEnabled}
+                  onCheckedChange={(checked) => setFieldValue("recertificationEnabled", checked)}
+                />
+              </SettingRow>
 
-              <form.Field name="recertificationPeriodDays">
-                {(field) => {
-                  const parsedPeriod = parsePositiveInt(field.state.value);
-                  const periodErr = submitAttempted
-                    ? validationMessage(validationErrors.recertificationPeriodDays)
-                    : undefined;
-                  const periodHint =
-                    parsedPeriod !== null && !periodErr
-                      ? t("settings.recertification.period.hint", {
-                          days: formatUnitDays(parsedPeriod, locale),
-                        })
-                      : undefined;
-                  return (
-                    <SettingRow
-                      label={t("settings.recertification.period.label")}
-                      htmlFor={fieldElementId("recertificationPeriodDays")}
-                      description={t("settings.recertification.period.desc")}
-                      modified={modifiedFields.has("recertificationPeriodDays")}
-                      error={periodErr}
-                      controlClassName="setting-ctl"
-                      meta={renderFieldMeta(
-                        "recertificationPeriodDays",
-                        formatUnitDays(serverSettings.recertificationPeriodDays, locale),
-                        previousServerSettings
-                          ? formatUnitDays(previousServerSettings.recertificationPeriodDays, locale)
-                          : undefined,
-                      )}
-                    >
-                      <div className="col w-full gap-ui-4">
-                        <div className={periodErr ? "fld c bad" : "fld c"}>
-                          <input
-                            id={fieldElementId("recertificationPeriodDays")}
-                            inputMode="numeric"
-                            aria-label={t("settings.recertification.period.label")}
-                            value={field.state.value}
-                            onChange={(e) => field.handleChange(e.target.value)}
-                          />
-                        </div>
-                        {periodHint ? <span className="hint">{periodHint}</span> : null}
-                      </div>
-                    </SettingRow>
-                  );
-                }}
-              </form.Field>
+              <SettingRow
+                label={t("settings.recertification.period.label")}
+                htmlFor={fieldElementId("recertificationPeriodDays")}
+                description={t("settings.recertification.period.desc")}
+                modified={modifiedFields.has("recertificationPeriodDays")}
+                error={periodErr}
+                controlClassName="setting-ctl"
+                meta={renderFieldMeta(
+                  "recertificationPeriodDays",
+                  formatUnitDays(serverSettings.recertificationPeriodDays, locale),
+                  previousServerSettings
+                    ? formatUnitDays(previousServerSettings.recertificationPeriodDays, locale)
+                    : undefined,
+                )}
+              >
+                <div className="col w-full gap-ui-4">
+                  <div className={periodErr ? "fld c bad" : "fld c"}>
+                    <input
+                      id={fieldElementId("recertificationPeriodDays")}
+                      inputMode="numeric"
+                      aria-label={t("settings.recertification.period.label")}
+                      value={values.recertificationPeriodDays}
+                      onChange={(e) => setFieldValue("recertificationPeriodDays", e.target.value)}
+                    />
+                  </div>
+                  {periodHint ? <span className="hint">{periodHint}</span> : null}
+                </div>
+              </SettingRow>
 
-              <form.Field name="recertificationDueDays">
-                {(field) => {
-                  const parsedDue = parsePositiveInt(field.state.value);
-                  const dueErr = submitAttempted
-                    ? validationMessage(validationErrors.recertificationDueDays)
-                    : undefined;
-                  const dueHint =
-                    parsedDue !== null && !dueErr
-                      ? t("settings.recertification.due.hint", {
-                          days: formatUnitDays(parsedDue, locale),
-                        })
-                      : undefined;
-                  return (
-                    <SettingRow
-                      label={t("settings.recertification.due.label")}
-                      htmlFor={fieldElementId("recertificationDueDays")}
-                      description={t("settings.recertification.due.desc")}
-                      modified={modifiedFields.has("recertificationDueDays")}
-                      error={dueErr}
-                      controlClassName="setting-ctl"
-                      meta={renderFieldMeta(
-                        "recertificationDueDays",
-                        formatUnitDays(serverSettings.recertificationDueDays, locale),
-                        previousServerSettings
-                          ? formatUnitDays(previousServerSettings.recertificationDueDays, locale)
-                          : undefined,
-                      )}
-                    >
-                      <div className="col w-full gap-ui-4">
-                        <div className={dueErr ? "fld c bad" : "fld c"}>
-                          <input
-                            id={fieldElementId("recertificationDueDays")}
-                            inputMode="numeric"
-                            aria-label={t("settings.recertification.due.label")}
-                            value={field.state.value}
-                            onChange={(e) => field.handleChange(e.target.value)}
-                          />
-                        </div>
-                        {dueHint ? <span className="hint">{dueHint}</span> : null}
-                      </div>
-                    </SettingRow>
-                  );
-                }}
-              </form.Field>
+              <SettingRow
+                label={t("settings.recertification.due.label")}
+                htmlFor={fieldElementId("recertificationDueDays")}
+                description={t("settings.recertification.due.desc")}
+                modified={modifiedFields.has("recertificationDueDays")}
+                error={dueErr}
+                controlClassName="setting-ctl"
+                meta={renderFieldMeta(
+                  "recertificationDueDays",
+                  formatUnitDays(serverSettings.recertificationDueDays, locale),
+                  previousServerSettings
+                    ? formatUnitDays(previousServerSettings.recertificationDueDays, locale)
+                    : undefined,
+                )}
+              >
+                <div className="col w-full gap-ui-4">
+                  <div className={dueErr ? "fld c bad" : "fld c"}>
+                    <input
+                      id={fieldElementId("recertificationDueDays")}
+                      inputMode="numeric"
+                      aria-label={t("settings.recertification.due.label")}
+                      value={values.recertificationDueDays}
+                      onChange={(e) => setFieldValue("recertificationDueDays", e.target.value)}
+                    />
+                  </div>
+                  {dueHint ? <span className="hint">{dueHint}</span> : null}
+                </div>
+              </SettingRow>
             </PanelBody>
           </Panel>
 
           <Panel>
             <PanelHeader title={t("settings.section.language")} />
             <PanelBody pad>
-              <form.Field name="defaultLanguage">
-                {(field) => (
-                  <SettingRow
-                    label={t("settings.language.label")}
-                    htmlFor={`${baseId}-language`}
-                    description={t("settings.language.desc")}
-                    modified={modifiedFields.has("defaultLanguage")}
-                    controlClassName="setting-ctl"
-                    meta={renderFieldMeta(
-                      "defaultLanguage",
-                      languageLabel(serverSettings.defaultLanguage),
-                      previousServerSettings
-                        ? languageLabel(previousServerSettings.defaultLanguage)
-                        : undefined,
-                    )}
-                  >
-                    <InlineSelect<Locale>
-                      id={`${baseId}-language`}
-                      ariaLabel={t("settings.language.label")}
-                      className="w-full"
-                      value={field.state.value}
-                      onValueChange={(next) => field.handleChange(next)}
-                      options={languageOptions}
-                    />
-                  </SettingRow>
+              <SettingRow
+                label={t("settings.language.label")}
+                htmlFor={`${baseId}-language`}
+                description={t("settings.language.desc")}
+                modified={modifiedFields.has("defaultLanguage")}
+                controlClassName="setting-ctl"
+                meta={renderFieldMeta(
+                  "defaultLanguage",
+                  languageLabel(serverSettings.defaultLanguage),
+                  previousServerSettings
+                    ? languageLabel(previousServerSettings.defaultLanguage)
+                    : undefined,
                 )}
-              </form.Field>
+              >
+                <InlineSelect<Locale>
+                  id={`${baseId}-language`}
+                  ariaLabel={t("settings.language.label")}
+                  className="w-full"
+                  value={values.defaultLanguage}
+                  onValueChange={(next) => setFieldValue("defaultLanguage", next)}
+                  options={languageOptions}
+                />
+              </SettingRow>
             </PanelBody>
           </Panel>
 
@@ -1742,7 +1616,7 @@ export function SettingsView() {
               telemetry={serverData.telemetry}
               enabled={values.telemetryEnabled}
               modified={modifiedFields.has("telemetryEnabled")}
-              onChange={(enabled) => form.setFieldValue("telemetryEnabled", enabled)}
+              onChange={(enabled) => setFieldValue("telemetryEnabled", enabled)}
             />
           ) : null}
 
@@ -1873,7 +1747,7 @@ export function SettingsView() {
         description={t("settings.saveChangesBody")}
         confirmLabel={t("settings.saveChangesConfirm")}
         cancelLabel={t("common.back")}
-        busy={updateMutation.isPending}
+        busy={savePending}
         busyLabel={t("common.sending")}
         error={dialogError}
         onConfirm={handleConfirmSave}
