@@ -3,7 +3,7 @@ import { createMeResponse, createMyGrant } from "@dopusk/contract/testing";
 import { ThemeProvider, ToastProvider } from "@dopusk/ui";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../src/lib/i18n";
@@ -69,6 +69,22 @@ function plainGrant(overrides: Partial<MyGrant> = {}): MyGrant {
   };
 }
 
+function fillerGrants(count: number, firstId = 800): MyGrant[] {
+  return Array.from({ length: count }, (_, index) => {
+    const base = createMyGrant({ id: firstId + index, expiresAt: undefined });
+    return {
+      ...base,
+      entitlement: {
+        ...base.entitlement,
+        id: 80 + firstId + index,
+        code: `filler-${firstId + index}`,
+        name: `Filler ${firstId + index}`,
+      },
+      system: { ...base.system, code: `sys-${firstId + index}`, name: `System ${firstId + index}` },
+    };
+  });
+}
+
 beforeAll(() => {
   mockServer.listen({ onUnhandledFrame: "error" });
 });
@@ -126,6 +142,24 @@ async function openSection() {
   if (!details) throw new Error("How to connect is not a details element");
   fireEvent.click(summary);
   return within(details);
+}
+
+async function refresh(queryClient: {
+  invalidateQueries: () => Promise<void>;
+  isFetching: () => number;
+}) {
+  await queryClient.invalidateQueries();
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+}
+
+function groupTitles() {
+  return Array.from(document.querySelectorAll("tr.grp-row"), (row) => row.textContent ?? "");
+}
+
+async function currentSection() {
+  const details = (await screen.findByText("How to connect")).closest("details");
+  if (!details) throw new Error("How to connect is not a details element");
+  return { details, section: within(details) };
 }
 
 describe("My access: How to connect on a database grant", () => {
@@ -399,5 +433,127 @@ describe("My access: How to connect on a database grant", () => {
     fireEvent.click(within(choice).getByRole("radio", { name: "quarterly reports" }));
     expect(section.queryByText(/--db=/)).toBeNull();
     expect(section.getByText(UNAVAILABLE)).toBeDefined();
+  });
+
+  it("keeps the section open and the chosen database when a refresh adds the group headers", async () => {
+    let items = [mdbGrant(), ...fillerGrants(5)];
+    const { queryClient } = renderMyAccess(() => items);
+    const opened = await openSection();
+    fireEvent.click(opened.getByRole("radio", { name: "billing" }));
+    expect(groupTitles()).toEqual([]);
+
+    items = [...items, ...fillerGrants(1, 820)];
+    await refresh(queryClient);
+
+    await waitFor(() => expect(groupTitles()).toHaveLength(1));
+    const { details, section } = await currentSection();
+    expect(details.open).toBe(true);
+    expect(section.getByRole("radio", { name: "billing" }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+    expect(
+      section.getByText(`yc managed-postgresql connect --id ${CLUSTER_ID} --db=billing`),
+    ).toBeDefined();
+  });
+
+  it("keeps the section open and the chosen database when the grant moves to another group", async () => {
+    let items = [mdbGrant(), ...fillerGrants(6)];
+    const { queryClient } = renderMyAccess(() => items);
+    const opened = await openSection();
+    fireEvent.click(opened.getByRole("radio", { name: "billing" }));
+    await waitFor(() => expect(groupTitles()).toHaveLength(1));
+    expect(groupTitles()[0]).toContain("No expiry");
+
+    items = [mdbGrant({ expiresAt: "2027-06-01T00:00:00Z" }), ...fillerGrants(6)];
+    await refresh(queryClient);
+
+    await waitFor(() => expect(groupTitles()).toHaveLength(2));
+    expect(groupTitles()[0]).toContain("With an expiry date");
+    const { details, section } = await currentSection();
+    expect(details.open).toBe(true);
+    expect(section.getByRole("radio", { name: "billing" }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+    expect(
+      section.getByText(`yc managed-postgresql connect --id ${CLUSTER_ID} --db=billing`),
+    ).toBeDefined();
+  });
+
+  it("falls back to the first database when the chosen one is no longer listed", async () => {
+    let items = [mdbGrant()];
+    const { queryClient } = renderMyAccess(() => items);
+    const opened = await openSection();
+    fireEvent.click(opened.getByRole("radio", { name: "billing" }));
+
+    items = [mdbGrant({ databaseConnection: connection({ databases: ["orders", "reports"] }) })];
+    await refresh(queryClient);
+
+    const { details, section } = await currentSection();
+    expect(details.open).toBe(true);
+    expect(section.getByRole("radio", { name: "orders" }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+    expect(
+      section.getByText(`yc managed-postgresql connect --id ${CLUSTER_ID} --db=orders`),
+    ).toBeDefined();
+  });
+
+  it("drops the copied status when a refresh changes the command", async () => {
+    stubClipboard(vi.fn().mockResolvedValue(undefined));
+    let items = [mdbGrant({ databaseConnection: connection({ databases: ["orders"] }) })];
+    const { queryClient } = renderMyAccess(() => items);
+    const opened = await openSection();
+    fireEvent.click(opened.getByRole("button", { name: "Copy sign-in command" }));
+    fireEvent.click(opened.getByRole("button", { name: "Copy connect command" }));
+    await waitFor(() => expect(opened.getAllByText("Command copied")).toHaveLength(2));
+
+    const clusterId = "c9q00000000000000001";
+    items = [
+      mdbGrant({
+        databaseConnection: connection({
+          clusterId,
+          databases: ["orders"],
+          auth: { method: "iam", login: LOGIN, federationId: "bpf00000000000000001" },
+        }),
+      }),
+    ];
+    await refresh(queryClient);
+
+    const { section } = await currentSection();
+    await section.findByText(`yc managed-postgresql connect --id ${clusterId} --db=orders`);
+    expect(section.queryByText("Command copied")).toBeNull();
+
+    fireEvent.click(section.getByRole("button", { name: "Copy connect command" }));
+    expect((await section.findByRole("status")).textContent).toBe("Command copied");
+  });
+
+  it("does not show a late copy result for a command that has changed", async () => {
+    let finishCopy: () => void = () => undefined;
+    const writeText = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishCopy = resolve;
+        }),
+    );
+    stubClipboard(writeText);
+    let items = [mdbGrant({ databaseConnection: connection({ databases: ["orders"] }) })];
+    const { queryClient } = renderMyAccess(() => items);
+    const opened = await openSection();
+    fireEvent.click(opened.getByRole("button", { name: "Copy connect command" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+
+    const clusterId = "c9q00000000000000001";
+    items = [mdbGrant({ databaseConnection: connection({ clusterId, databases: ["orders"] }) })];
+    await refresh(queryClient);
+    const { section } = await currentSection();
+    await section.findByText(`yc managed-postgresql connect --id ${clusterId} --db=orders`);
+
+    await act(async () => {
+      finishCopy();
+      await Promise.resolve();
+    });
+
+    expect(section.queryByText("Command copied")).toBeNull();
+    expect(section.queryByRole("status")).toBeNull();
   });
 });

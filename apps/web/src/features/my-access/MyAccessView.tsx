@@ -45,7 +45,7 @@ import { accessLevelLabel } from "../request-form/accessLevel";
 import { RetryRevokeButton } from "../resource-card/RetryRevokeButton";
 import { BlockErrorState, LostConnectionBanner } from "../shell/StateScreens";
 import { ChangeGrantLevelDialog } from "./ChangeGrantLevelDialog";
-import { DatabaseConnectionSection } from "./DatabaseConnectionSection";
+import { DatabaseConnectionSection, type DatabaseConnectionUi } from "./DatabaseConnectionSection";
 import { ExtendGrantDialog } from "./ExtendGrantDialog";
 import { GiveUpGrantDialog } from "./GiveUpGrantDialog";
 import {
@@ -171,6 +171,7 @@ export function MyAccessView({
   const [levelTarget, setLevelTarget] = useState<MyGrant | null>(null);
   const [giveUpGrant, setGiveUpGrant] = useState<MyGrant | null>(null);
   const [vpnGrantId, setVpnGrantId] = useState<number | null>(null);
+  const [connectionUi, setConnectionUi] = useState<Record<number, DatabaseConnectionUi>>({});
   const closeVpnProfile = useCallback(() => setVpnGrantId(null), []);
 
   const serverTimeMs = parseServerTimeMs(
@@ -302,9 +303,16 @@ export function MyAccessView({
 
   // Rendered beside the table cell, not inside its renderer: the renderer is a new component on
   // every render of this view, so state kept in it (open section, chosen database) would reset.
+  // The state is held here by grant ID because a row changes its parent when the grouping changes.
   const renderGrantConnection = (grant: MyGrant) =>
     grant.status === "active" && grant.databaseConnection ? (
-      <DatabaseConnectionSection connection={grant.databaseConnection} />
+      <DatabaseConnectionSection
+        connection={grant.databaseConnection}
+        ui={connectionUi[grant.id]}
+        onUiChange={(patch) =>
+          setConnectionUi((all) => ({ ...all, [grant.id]: { ...all[grant.id], ...patch } }))
+        }
+      />
     ) : null;
 
   const activeColumns = [

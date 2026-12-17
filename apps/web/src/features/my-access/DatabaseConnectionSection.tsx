@@ -6,17 +6,24 @@ import { useI18n } from "../../lib/i18n";
 
 type DatabaseConnection = NonNullable<MyGrant["databaseConnection"]>;
 
+export interface DatabaseConnectionUi {
+  open?: boolean;
+  database?: string;
+}
+
 function CommandBlock({ command, copyLabel }: { command: string; copyLabel: string }) {
   const { t } = useI18n();
-  const [status, setStatus] = useState<"copied" | "copyFailed">();
+  const [result, setResult] = useState<{ command: string; kind: "copied" | "copyFailed" }>();
+  const status = result?.command === command ? result.kind : undefined;
 
   async function copy() {
+    let kind: "copied" | "copyFailed" = "copied";
     try {
       await navigator.clipboard.writeText(command);
-      setStatus("copied");
     } catch {
-      setStatus("copyFailed");
+      kind = "copyFailed";
     }
+    setResult({ command, kind });
   }
 
   return (
@@ -36,11 +43,20 @@ function CommandBlock({ command, copyLabel }: { command: string; copyLabel: stri
   );
 }
 
-export function DatabaseConnectionSection({ connection }: { connection: DatabaseConnection }) {
+// The open state and the chosen database live with the caller, keyed by grant: the row can move to
+// another group when the list refreshes, which remounts this section.
+export function DatabaseConnectionSection({
+  connection,
+  ui,
+  onUiChange,
+}: {
+  connection: DatabaseConnection;
+  ui: DatabaseConnectionUi | undefined;
+  onUiChange: (patch: DatabaseConnectionUi) => void;
+}) {
   const { t } = useI18n();
-  const [chosen, setChosen] = useState<string>();
   const { clusterId, host, port, directTls, databases, role, auth } = connection;
-  const databaseIndex = Math.max(0, databases?.indexOf(chosen ?? "") ?? 0);
+  const databaseIndex = Math.max(0, databases?.indexOf(ui?.database ?? "") ?? 0);
   const database = databases?.[databaseIndex];
   const signInCommand =
     auth.federationId && YANDEX_CLUSTER_ID_RE.test(auth.federationId)
@@ -57,7 +73,15 @@ export function DatabaseConnectionSection({ connection }: { connection: Database
   );
 
   return (
-    <details className="sunk mt-ui-8 p-ui-12 min-w-0">
+    <details
+      open={ui?.open ?? false}
+      onToggle={(event) => {
+        if (event.currentTarget.open !== (ui?.open ?? false)) {
+          onUiChange({ open: event.currentTarget.open });
+        }
+      }}
+      className="sunk mt-ui-8 p-ui-12 min-w-0"
+    >
       <summary className="b cursor-pointer app-mobile:-my-ui-12 app-mobile:py-ui-12">
         {t("myAccess.connection.title")}
       </summary>
@@ -135,13 +159,12 @@ export function DatabaseConnectionSection({ connection }: { connection: Database
                 <RadioGroup
                   label={t("myAccess.connection.databaseChoice")}
                   value={String(databaseIndex)}
-                  onValueChange={(next) => setChosen(databases[Number(next)])}
+                  onValueChange={(next) => onUiChange({ database: databases[Number(next)] })}
                   options={databases.map((name, index) => ({ value: String(index), label: name }))}
                 />
               ) : null}
               {connectCommand ? (
                 <CommandBlock
-                  key={database}
                   command={connectCommand}
                   copyLabel={t("myAccess.connection.copyConnectAria")}
                 />
