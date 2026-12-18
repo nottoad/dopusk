@@ -330,6 +330,8 @@ export function MyAccessView({
     grant.status === "active" && grant.databaseConnection ? (
       <DatabaseConnectionSection
         connection={grant.databaseConnection}
+        grantId={grant.id}
+        personId={me?.person.id}
         ui={connectionUi[grant.id]}
         onUiChange={(patch) =>
           setConnectionUi((all) => ({ ...all, [grant.id]: { ...all[grant.id], ...patch } }))

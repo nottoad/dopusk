@@ -1,0 +1,17 @@
+export const databasePassword = {
+  "myAccess.databasePassword.title": "获取密码",
+  "myAccess.databasePassword.lastDelivered": "上次领取：{date}",
+  "myAccess.databasePassword.neverDelivered": "尚未领取密码。",
+  "myAccess.databasePassword.unavailable": "目前无法获取新密码。",
+  "myAccess.databasePassword.warning": "获取新密码会替换旧密码。现有连接可能在重新连接前继续有效。",
+  "myAccess.databasePassword.unsupported": "此浏览器无法安全接收密码。请使用受支持的浏览器。",
+  "myAccess.databasePassword.confirm": "获取密码",
+  "myAccess.databasePassword.busy": "正在获取密码…",
+  "myAccess.databasePassword.once": "请立即复制密码。密码不会再次显示。",
+  "myAccess.databasePassword.copy": "复制密码",
+  "myAccess.databasePassword.copied": "已复制",
+  "myAccess.databasePassword.copyError": "无法使用剪贴板。请选中并复制密码。",
+  "myAccess.databasePassword.error": "无法获取密码。请重试。",
+  "myAccess.databasePassword.pickupError": "无法打开密码。请申请新密码。",
+  "myAccess.databasePassword.expired": "此密码已不可用。请申请新密码。",
+} as const;

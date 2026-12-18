@@ -149,6 +149,37 @@ async function openSection(scope: ReturnType<typeof within> = screen) {
   return within(details);
 }
 
+it("shows password availability without the IAM sign-in instructions", async () => {
+  renderMyAccess([
+    mdbGrant({
+      databaseConnection: {
+        ...connection(),
+        auth: {
+          method: "password",
+          login: "dopusk_example",
+          canOrder: false,
+          lastDeliveredAt: "2026-12-01T10:00:00Z",
+        },
+      },
+    }),
+  ]);
+  const section = await openSection();
+  expect(section.getByText("dopusk_example")).toBeTruthy();
+  expect(section.getByText(/Last received:/)).toBeTruthy();
+  expect(section.getByRole("button", { name: "Get password" }).hasAttribute("disabled")).toBe(true);
+  expect(section.getByText("A new password isn’t available right now.")).toBeTruthy();
+  expect(section.queryByText("Sign in to Yandex Cloud once:")).toBeNull();
+  expect(section.queryByText(/The way checked for IAM/)).toBeNull();
+});
+
+it("keeps IAM connection instructions without a password action", async () => {
+  renderMyAccess([mdbGrant()]);
+  const section = await openSection();
+  expect(section.getByText("Sign in to Yandex Cloud once:")).toBeTruthy();
+  expect(section.getByText(/The way checked for IAM/)).toBeTruthy();
+  expect(section.queryByRole("button", { name: "Get password" })).toBeNull();
+});
+
 async function openTwoConnectionSections() {
   renderMyAccess([
     mdbGrant(),
