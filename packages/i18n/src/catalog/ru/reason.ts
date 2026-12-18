@@ -105,6 +105,18 @@ export const reason = {
   "reason.connector.yandex_mdb_iam_subject_conflict": "привязка IAM расходится",
   "reason.connector.yandex_mdb_iam_subject_conflict.action":
     "Проверьте владельца ID субъекта IAM и\u00a0пользователя кластера с\u00a0этим именем, перенесите старую учётную запись, затем повторите",
+  "reason.connector.yandex_mdb_user_conflict":
+    "не\u00a0удалось подтвердить принадлежность пользователя кластера",
+  "reason.connector.yandex_mdb_user_conflict.action":
+    "Попросите администратора кластера проверить пользователя, затем повторите",
+  "reason.connector.yandex_mdb_auth_method_mismatch":
+    "у\u00a0пользователя кластера другой способ входа",
+  "reason.connector.yandex_mdb_auth_method_mismatch.action":
+    "Перенесите человека в\u00a0систему с\u00a0подходящим способом входа",
+  "reason.connector.yandex_mdb_user_name_invalid":
+    "логин не\u00a0подходит для имени пользователя кластера",
+  "reason.connector.yandex_mdb_user_name_invalid.action":
+    "Укажите логин длиной до\u00a056\u00a0символов из\u00a0латинских букв, цифр, точек, дефисов, подчёркиваний или @, затем повторите",
   "reason.connector.system_unavailable": "система недоступна",
   "reason.connector.system_unavailable.action": "Повторите позже",
   "reason.connector.ssh_grant_inactive": "выбранный SSH-доступ больше не\u00a0действует",

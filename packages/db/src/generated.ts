@@ -5,6 +5,11 @@
 
 import type { ColumnType } from "kysely";
 
+export type ArrayType<T> = ArrayTypeImpl<T> extends (infer U)[] ? U[] : ArrayTypeImpl<T>;
+
+export type ArrayTypeImpl<T> =
+  T extends ColumnType<infer S, infer I, infer U> ? ColumnType<S[], I[], U[]> : T[];
+
 export type Generated<T> =
   T extends ColumnType<infer S, infer I, infer U>
     ? ColumnType<S, I | undefined, U>
@@ -549,6 +554,30 @@ export interface VpnProfilePickup {
   sealed: Buffer;
 }
 
+export interface YandexMdbCreationClaim {
+  attempt_key: string;
+  name: string;
+  person_id: Int8;
+  system_id: Int8;
+}
+
+export interface YandexMdbPasswordState {
+  access_period: Generated<Int8>;
+  cluster_id: string;
+  deferred_entitlement_ids: Generated<ArrayType<Int8>>;
+  end_requested: Generated<boolean>;
+  end_role: string | null;
+  external_account_id: Int8;
+  name: string;
+  operation_id: string | null;
+  role_oid: Int8 | null;
+  sessions_ended: Generated<boolean>;
+  write_key: string | null;
+  write_kind: string | null;
+  write_login: boolean | null;
+  write_outcome: string | null;
+}
+
 export interface DB {
   access_bundle: AccessBundle;
   access_bundle_item: AccessBundleItem;
@@ -591,4 +620,6 @@ export interface DB {
   target_system: TargetSystem;
   vpn_device: VpnDevice;
   vpn_profile_pickup: VpnProfilePickup;
+  yandex_mdb_creation_claim: YandexMdbCreationClaim;
+  yandex_mdb_password_state: YandexMdbPasswordState;
 }

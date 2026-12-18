@@ -1129,13 +1129,14 @@ describe("Yandex Managed PostgreSQL provider mode", () => {
       personalConnector.grant(account("yandex_session_user"), { object: "outside_role" }),
     ).rejects.toMatchObject(permanent("role_missing"));
     const adoptingConnector = makeYandexConnector({ adoptExisting: true });
-    const conflict = permanent("yandex_mdb_iam_subject_conflict");
+    await expect(
+      adoptingConnector.ensureAccount(iamPerson("mdb_existing_pw")),
+    ).rejects.toMatchObject(permanent("yandex_mdb_iam_subject_conflict"));
     for (const rejected of [
-      () => adoptingConnector.ensureAccount(iamPerson("mdb_existing_pw")),
       () => adoptingConnector.grant(account("mdb_existing_pw"), role),
       () => adoptingConnector.enableAccount?.(account("mdb_existing_pw")),
     ]) {
-      await expect(rejected()).rejects.toMatchObject(conflict);
+      await expect(rejected()).rejects.toMatchObject(permanent("yandex_mdb_auth_method_mismatch"));
     }
     await expect(personalConnector.ensureAccount(person("yandex.noid"))).rejects.toMatchObject(
       permanent("yandex_mdb_iam_subject_missing"),

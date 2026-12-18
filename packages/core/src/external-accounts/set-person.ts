@@ -2,12 +2,29 @@ import type { DB } from "@dopusk/db";
 import type { Transaction } from "kysely";
 import { AppError } from "../errors";
 
+export async function clearPasswordAccountInstance(
+  trx: Transaction<DB>,
+  accountId: string,
+): Promise<void> {
+  await trx
+    .updateTable("yandex_mdb_password_state")
+    .set({ role_oid: null })
+    .where("external_account_id", "=", accountId)
+    .execute();
+}
+
 export async function setExternalAccountPerson(
   trx: Transaction<DB>,
   accountId: string,
   personId: string | null,
 ): Promise<void> {
   try {
+    const account = await trx
+      .selectFrom("external_account")
+      .select("person_id")
+      .where("id", "=", accountId)
+      .forUpdate()
+      .executeTakeFirst();
     await trx
       .updateTable("external_account")
       .set(
@@ -15,6 +32,8 @@ export async function setExternalAccountPerson(
       )
       .where("id", "=", accountId)
       .execute();
+    if (account && account.person_id !== personId)
+      await clearPasswordAccountInstance(trx, accountId);
   } catch (error) {
     if (
       typeof error === "object" &&

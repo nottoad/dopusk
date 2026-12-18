@@ -8,6 +8,7 @@ import {
 } from "@dopusk/connector-kit";
 import type { DB } from "@dopusk/db";
 import type { Transaction } from "kysely";
+import { clearPasswordAccountInstance } from "../external-accounts/set-person";
 import { TaskError } from "../outbox";
 
 export interface SyncServiceCredentialInput {
@@ -145,6 +146,7 @@ export async function syncServiceCredentialGrant(
       .set({ person_id: null })
       .where("id", "=", existingAccount.id)
       .execute();
+    await clearPasswordAccountInstance(trx, existingAccount.id);
   }
 
   const targetAccount = await trx
@@ -174,6 +176,8 @@ export async function syncServiceCredentialGrant(
       })
       .where("id", "=", targetAccount.id)
       .execute();
+    if (targetAccount.person_id !== person.id)
+      await clearPasswordAccountInstance(trx, targetAccount.id);
     externalAccountId = targetAccount.id;
   } else {
     const inserted = await trx

@@ -5,6 +5,7 @@ import { sql, type Transaction } from "kysely";
 import { type AuditLogger, discardTransactionAuditLogs, flushTransactionAuditLogs } from "../audit";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
+import { clearPasswordAccountInstance } from "../external-accounts/set-person";
 import {
   composeFullName,
   type LockedSyncPerson,
@@ -593,6 +594,7 @@ async function reconcileSnapshotAccounts(
           .execute();
       }
       if (newPersonId !== null) {
+        await clearPasswordAccountInstance(trx, existing.id);
         accountsLinked += 1;
       }
     } else {

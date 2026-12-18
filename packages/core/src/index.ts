@@ -169,6 +169,7 @@ export {
   sendExpiryReminders,
 } from "./extension";
 export { changeManualAccountLink, lookupExternalAccounts } from "./external-accounts/service";
+export { clearPasswordAccountInstance } from "./external-accounts/set-person";
 export {
   decideGovernanceRequest,
   type GovernanceOptions,
@@ -344,6 +345,7 @@ export {
   matchesAccountIdentifierSet,
   normalizeAccountIdentifiers,
   parseDriftDetails,
+  passwordRecoveryTargets,
   recordStartupReconcileCeilings,
   resolveDirectRoleEffectiveMode,
   resolveEffectiveReconcileMode,

@@ -133,18 +133,34 @@ export interface YandexMdbCluster {
   readonly health?: string;
 }
 
-export interface YandexMdbCreateUserSpec {
+export type YandexMdbCreateUserSpec = {
   readonly name: string;
   readonly login: boolean;
   readonly grants?: readonly string[];
   readonly permissions?: readonly { readonly databaseName: string }[];
-  readonly authMethod?: "AUTH_METHOD_IAM" | "AUTH_METHOD_PASSWORD";
-}
+} & (
+  | { readonly authMethod?: "AUTH_METHOD_IAM" }
+  | {
+      readonly authMethod: "AUTH_METHOD_PASSWORD";
+      readonly login: false;
+      readonly password: string;
+      readonly idempotencyKey: string;
+    }
+);
 
 export interface YandexMdbUpdateUserPatch {
   readonly login?: boolean;
   readonly grants?: readonly string[];
   readonly permissions?: readonly { readonly databaseName: string }[];
+  readonly password?: string;
+}
+
+export type YandexMdbOperation = z.output<typeof yandexOperationSchema>;
+
+export interface YandexMdbUpdateOptions {
+  readonly idempotencyKey?: string;
+  readonly onOperation?: (operation: YandexMdbOperation) => Promise<void>;
+  readonly onTerminal?: (operation: YandexMdbOperation) => Promise<void>;
 }
 
 export type YandexFetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -185,7 +201,13 @@ export interface YandexMdbClient {
   listUsers(): Promise<readonly YandexMdbUser[]>;
   getUser(name: string): Promise<YandexMdbUser | null>;
   createUser(spec: YandexMdbCreateUserSpec): Promise<void>;
-  updateUser(name: string, patch: YandexMdbUpdateUserPatch): Promise<void>;
+  updateUser(
+    name: string,
+    patch: YandexMdbUpdateUserPatch,
+    options?: YandexMdbUpdateOptions,
+  ): Promise<void>;
+  waitPasswordOperation(operation: YandexMdbOperation): Promise<YandexMdbOperation>;
+  getPasswordOperation(id: string): Promise<YandexMdbOperation>;
   deleteUser(name: string): Promise<void>;
   scrubbedSecrets(): readonly string[];
 }
@@ -542,13 +564,19 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
 
   async function requestJson<T>(
     url: string,
-    init: { readonly method: "GET" | "POST" | "PATCH" | "DELETE"; readonly body?: unknown },
+    init: {
+      readonly method: "GET" | "POST" | "PATCH" | "DELETE";
+      readonly body?: unknown;
+      readonly idempotencyKey?: string;
+    },
     schema: z.ZodType<T>,
     opts: {
       readonly notFoundAsNull?: boolean;
       readonly notFoundReason?: ConnectorErrorReason;
       readonly conflictAsAlreadyExists?: boolean;
+      readonly conflictAsRetryable?: boolean;
       readonly detectConnectionBudget?: boolean;
+      readonly requestTimeoutMs?: number;
     } = {},
   ): Promise<T | null> {
     const execute = async (token: string): Promise<Response> => {
@@ -558,10 +586,13 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
           headers: {
             authorization: `Bearer ${token}`,
             ...(init.body !== undefined ? { "content-type": "application/json" } : {}),
+            ...(init.idempotencyKey !== undefined
+              ? { "Idempotency-Key": init.idempotencyKey }
+              : {}),
           },
           ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
           redirect: "manual",
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: AbortSignal.timeout(opts.requestTimeoutMs ?? timeoutMs),
         });
       } catch {
         throw new ConnectorError(
@@ -606,6 +637,13 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
       }
       if (response.status === 409 && opts.conflictAsAlreadyExists) {
         throw new YandexMdbUserAlreadyExistsError();
+      }
+      if (response.status === 409 && opts.conflictAsRetryable) {
+        throw new ConnectorError(
+          "retryable",
+          "system_unavailable",
+          "Yandex Managed PostgreSQL has another operation in progress",
+        );
       }
       if (response.status === 429 || response.status >= 500) {
         throw new ConnectorError(
@@ -685,7 +723,69 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
     }
   }
 
+  async function getPasswordOperation(
+    id: string,
+    remainingMs?: number,
+  ): Promise<YandexMdbOperation> {
+    const operation = await requestJson(
+      `${operationEndpoint}/operations/${encodeURIComponent(id)}`,
+      { method: "GET" },
+      yandexOperationSchema,
+      {
+        notFoundAsNull: true,
+        ...(remainingMs !== undefined
+          ? { requestTimeoutMs: Math.max(1, Math.min(timeoutMs, remainingMs)) }
+          : {}),
+      },
+    );
+    if (!operation)
+      throw new ConnectorError(
+        "retryable",
+        "system_unavailable",
+        "Yandex Managed PostgreSQL operation status is unavailable",
+      );
+    if (operation.id !== id)
+      throw new ConnectorError(
+        "retryable",
+        "system_unavailable",
+        "Yandex Managed PostgreSQL returned another operation",
+      );
+    return operation;
+  }
+
+  async function waitPasswordOperation(initial: YandexMdbOperation): Promise<YandexMdbOperation> {
+    let operation = initial;
+    const startedAtMs = options.clock.now().getTime();
+    let attempts = 0;
+    while (!operation.done) {
+      if (
+        attempts >= maxPollAttempts ||
+        options.clock.now().getTime() - startedAtMs >= operationTimeoutMs
+      ) {
+        throw new ConnectorError(
+          "retryable",
+          "system_unavailable",
+          "Yandex Managed PostgreSQL operation timed out",
+        );
+      }
+      await sleep(pollIntervalMs);
+      attempts += 1;
+      const remainingMs = operationTimeoutMs - (options.clock.now().getTime() - startedAtMs);
+      if (remainingMs <= 0) {
+        throw new ConnectorError(
+          "retryable",
+          "system_unavailable",
+          "Yandex Managed PostgreSQL operation timed out",
+        );
+      }
+      operation = await getPasswordOperation(operation.id, remainingMs);
+    }
+    return operation;
+  }
+
   return {
+    getPasswordOperation,
+    waitPasswordOperation,
     getIamToken(): Promise<string> {
       return tokenProvider.getToken();
     },
@@ -760,12 +860,21 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
         usersUrl,
         {
           method: "POST",
+          ...(spec.authMethod === "AUTH_METHOD_PASSWORD"
+            ? { idempotencyKey: spec.idempotencyKey }
+            : {}),
           body: {
             userSpec: {
               name: spec.name,
               login: spec.login,
               connLimit: String(options.connLimit),
               authMethod: spec.authMethod ?? "AUTH_METHOD_IAM",
+              ...(spec.authMethod === "AUTH_METHOD_PASSWORD"
+                ? {
+                    password: spec.password,
+                    userPasswordEncryption: "USER_PASSWORD_ENCRYPTION_SCRAM_SHA_256",
+                  }
+                : {}),
               ...(spec.grants && spec.grants.length > 0 ? { grants: [...spec.grants] } : {}),
               ...(spec.permissions && spec.permissions.length > 0
                 ? { permissions: [...spec.permissions] }
@@ -789,9 +898,29 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
       }
       await pollOperation(op, "system_unavailable", true);
     },
-    async updateUser(name: string, patch: YandexMdbUpdateUserPatch): Promise<void> {
+    async updateUser(
+      name: string,
+      patch: YandexMdbUpdateUserPatch,
+      updateOptions: YandexMdbUpdateOptions = {},
+    ): Promise<void> {
       const maskFields: string[] = [];
       const body: Record<string, unknown> = {};
+      if (patch.password !== undefined) {
+        if (
+          !updateOptions.idempotencyKey ||
+          patch.grants !== undefined ||
+          patch.permissions !== undefined
+        ) {
+          throw new ConnectorError(
+            "permanent",
+            "system_denied",
+            "A password write requires a key and cannot change grants or permissions",
+          );
+        }
+        maskFields.push("password", "userPasswordEncryption");
+        body.password = patch.password;
+        body.userPasswordEncryption = "USER_PASSWORD_ENCRYPTION_SCRAM_SHA_256";
+      }
       if (patch.login !== undefined) {
         maskFields.push("login");
         body.login = patch.login;
@@ -808,9 +937,13 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
       body.updateMask = maskFields.join(",");
       const op = await requestJson(
         `${usersUrl}/${encodeURIComponent(name)}`,
-        { method: "PATCH", body },
+        {
+          method: "PATCH",
+          body,
+          ...(updateOptions.idempotencyKey ? { idempotencyKey: updateOptions.idempotencyKey } : {}),
+        },
         yandexOperationSchema,
-        { notFoundReason: "account_missing" },
+        { notFoundReason: "account_missing", conflictAsRetryable: true },
       );
       if (!op) {
         throw new ConnectorError(
@@ -819,7 +952,21 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
           "Yandex Managed PostgreSQL user was not found",
         );
       }
-      await pollOperation(op, "account_missing");
+      if (patch.password !== undefined) {
+        if (op.id.includes(patch.password)) {
+          throw new ConnectorError(
+            "retryable",
+            "system_unavailable",
+            "Yandex Managed PostgreSQL returned an invalid operation ID",
+          );
+        }
+        await updateOptions.onOperation?.(op);
+        const terminal = await waitPasswordOperation(op);
+        await updateOptions.onTerminal?.(terminal);
+        if (terminal.error) mapOperationError(terminal.error, "account_missing", false);
+      } else {
+        await pollOperation(op, "account_missing");
+      }
     },
     async deleteUser(name: string): Promise<void> {
       const op = await requestJson(

@@ -1459,7 +1459,9 @@
                 "operationEndpoint": {
                   "type": "string",
                   "pattern": "^https://[^\\s/@?#]+/?$"
-                }
+                },
+                "method": { "type": "string", "enum": ["iam", "password"] },
+                "reissue": { "type": "string", "enum": ["repeatable", "once"] }
               }
             }
           ]

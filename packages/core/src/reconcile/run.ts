@@ -37,6 +37,7 @@ import {
 import { groupEnforceBlock } from "./group-membership";
 import { normalizeReconcileMode, resolveEffectiveReconcileMode } from "./mode";
 import { type ObjectDriftDetails, type ObjectObservations, observeObjectDrift } from "./object";
+import { passwordRecoveryTargets } from "./password-recovery";
 
 export interface ReconcileNotifierEvent {
   event: "drift.detected";
@@ -1645,6 +1646,31 @@ export async function runSystemReconcile(
           );
         }
         if (options.ceiling === "enforce") {
+          const passwordAccounts = await trx
+            .selectFrom("yandex_mdb_password_state as state")
+            .innerJoin("external_account as account", "account.id", "state.external_account_id")
+            .select(["account.id", "state.access_period"])
+            .where("account.system_id", "=", systemId)
+            .where("state.role_oid", "is not", null)
+            .execute();
+          for (const account of passwordAccounts) {
+            const targets = await passwordRecoveryTargets(trx, {
+              accountId: account.id,
+              systemId,
+              ceiling: options.ceiling,
+              now,
+            });
+            if (targets.length === 0) continue;
+            await options.outbox.enqueue(trx, {
+              operation: "remove_account_access",
+              systemId,
+              externalAccountId: account.id,
+              idempotencyKey: `yandex_password_end:${account.id}:${account.access_period}`,
+              payload: { mdbEndRecovery: true },
+              requestedBy: null,
+            });
+            enforced += 1;
+          }
           enforced += await enqueueAccountEnforceTasks(trx, {
             outbox: options.outbox,
             system,
