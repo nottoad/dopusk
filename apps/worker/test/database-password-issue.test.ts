@@ -3,7 +3,14 @@ import { loadConfig } from "@dopusk/config";
 import { openForRecipient, type SealedRecipient } from "@dopusk/connector-kit";
 import type { PasswordIssuanceConnector } from "@dopusk/connector-postgres";
 import { createPostgresConnectorSchema } from "@dopusk/connector-postgres/schema";
-import { createOutboxRegistry } from "@dopusk/core";
+import {
+  createOutbox,
+  createOutboxRegistry,
+  expireGrants,
+  offboardPerson,
+  pickupDatabasePassword,
+  revokeGrant,
+} from "@dopusk/core";
 import { createApiBoss, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
 import { createNotifier } from "@dopusk/notify";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
@@ -563,3 +570,247 @@ test("worker seals the last password and enqueues one email in the same commit",
       .execute(),
   ).toHaveLength(0);
 });
+
+test("access endings before, during, and after a password write prevent pickup", async () => {
+  const db = database.appDb;
+  const key = await recipient();
+  for (const ending of ["revoke", "clock", "observe", "off", "offboarding"] as const) {
+    for (const phase of ["before", "during", "after"] as const) {
+      const label = `${ending}-${phase}`;
+      const clock = new ManualClock("2026-02-01T00:00:00Z");
+      const person = await db
+        .insertInto("person")
+        .values({ login: `holder-${label}`, full_name: "Holder", email: `${label}@example.com` })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const adminRow = await db
+        .insertInto("person")
+        .values({ login: `admin-${label}`, full_name: "Admin" })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const holder = {
+        kind: "user" as const,
+        userId: label,
+        personId: Number(person.id),
+        login: `holder-${label}`,
+        role: "user" as const,
+      };
+      const admin = {
+        kind: "user" as const,
+        userId: `admin-${label}`,
+        personId: Number(adminRow.id),
+        login: `admin-${label}`,
+        role: "admin" as const,
+      };
+      const system = await db
+        .insertInto("target_system")
+        .values({ code: `db-${label}`, name: "Database", connector_type: "postgres", mark: 0 })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const account = await db
+        .insertInto("external_account")
+        .values({
+          system_id: system.id,
+          person_id: person.id,
+          external_id: `dopusk_${label.replaceAll("-", "_")}`,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const entitlement = await db
+        .insertInto("entitlement")
+        .values({
+          system_id: system.id,
+          code: "read",
+          name: "Read",
+          reconcile_mode: ending === "off" ? "off" : ending === "observe" ? "observe" : "enforce",
+          external_ref: JSON.stringify({ object: "app_ro" }),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const expiresAt = new Date(clock.now().getTime() + 1000);
+      const grant = await db
+        .insertInto("access_grant")
+        .values({
+          person_id: person.id,
+          entitlement_id: entitlement.id,
+          origin: "import",
+          status: "active",
+          valid_from: clock.now(),
+          expires_at: expiresAt,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto("access_grant_source")
+        .values({ grant_id: grant.id, created_at: clock.now(), expires_at: expiresAt })
+        .execute();
+      await db
+        .insertInto("yandex_mdb_password_state")
+        .values({
+          external_account_id: account.id,
+          cluster_id: `cluster-${label}`,
+          name: `dopusk_${label.replaceAll("-", "_")}`,
+          role_oid: 12345,
+          access_period: 1,
+        })
+        .execute();
+      const task = await db
+        .insertInto("outbox_task")
+        .values({
+          operation: "issue_database_password",
+          grant_id: grant.id,
+          requested_by: person.id,
+          payload: JSON.stringify({ recipientKey: key.key }),
+          idempotency_key: `password-${label}`,
+        })
+        .returningAll()
+        .executeTakeFirstOrThrow();
+      const order = await db
+        .insertInto("database_password_order")
+        .values({
+          external_account_id: account.id,
+          person_id: person.id,
+          grant_id: grant.id,
+          task_id: task.id,
+          access_period: 1,
+          ordered_at: clock.now(),
+          reason: "password_first",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const connection = {
+        accounts: "jit",
+        roles: ["app_ro"],
+        auth: { provider: "yandex_mdb", clusterId: `cluster-${label}`, method: "password" },
+      };
+      const config = loadConfig(
+        { DOPUSK_ENV: "test" },
+        {
+          yaml: JSON.stringify({
+            app: { baseUrl: "https://dopusk.example.com" },
+            auth: {
+              identitySystem: `db-${label}`,
+              providers: [
+                {
+                  id: "keycloak",
+                  name: "Keycloak",
+                  type: "oidc",
+                  issuer: "https://idp.example.com/realms/main",
+                  clientId: "dopusk-web",
+                  clientSecretEnv: "DOPUSK_OIDC_CLIENT_SECRET",
+                },
+              ],
+            },
+            systems: [
+              {
+                code: `db-${label}`,
+                name: "Database",
+                type: "postgres",
+                reconcileCeiling: "enforce",
+                connection,
+              },
+            ],
+            notify: {
+              email: {
+                enabled: true,
+                from: "dopusk@example.com",
+                smtp: { host: "smtp.example.com" },
+              },
+            },
+          }),
+        },
+      );
+      const outbox = createOutbox({ boss });
+      const endAccess = async () => {
+        if (ending === "revoke")
+          await revokeGrant(
+            db,
+            admin,
+            Number(grant.id),
+            { comment: "Access ended" },
+            { clock, outbox, systems: config.systems, notify: async () => {} },
+          );
+        else if (ending === "offboarding")
+          await offboardPerson(
+            db,
+            admin,
+            Number(person.id),
+            { justification: "Contract ended" },
+            { clock, outbox, connectorSchemas: {} },
+          );
+        else {
+          clock.advanceBy(2000);
+          if (ending !== "clock")
+            await expireGrants(db, { clock, outbox, reconcileConfig: config });
+        }
+      };
+      let writes = 0;
+      const connector: PasswordIssuanceConnector = {
+        describe: () => createPostgresConnectorSchema(connection),
+        check: async () => ({ reachable: true, warnings: [], missingPermissions: [] }),
+        listObjects: async () => [],
+        listMembers: async () => [],
+        grant: async () => ({ result: "already" }),
+        revoke: async () => ({ result: "already" }),
+        ensurePasswordAccount: async () => {
+          throw new Error("Unexpected ensure");
+        },
+        issuePassword: async ({ beforeWrite, onPasswordGenerated }) => {
+          const refusal = await beforeWrite();
+          if (refusal) return { refused: refusal };
+          writes += 1;
+          const password = "FixturePassword0123456789abcdefgh";
+          const writeKey = crypto.randomUUID();
+          onPasswordGenerated(password);
+          await db
+            .updateTable("yandex_mdb_password_state")
+            .set({
+              write_key: writeKey,
+              write_kind: "issue",
+              write_outcome: "succeeded",
+              operation_id: "fixture-operation",
+            })
+            .where("external_account_id", "=", account.id)
+            .execute();
+          if (phase === "during") await endAccess();
+          return { password, writeKey };
+        },
+      };
+      const registry = createOutboxRegistry();
+      registerDatabasePasswordHandler(registry, {
+        config,
+        notifier: createNotifier({ boss, config }),
+        resolveConnector: () => connector,
+        onSecretRejected: async () => {},
+      });
+      const handler = registry.getInternal("issue_database_password");
+      if (!handler) throw new Error("Missing handler");
+      const ctx = {
+        db,
+        clock,
+        signal: new AbortController().signal,
+        attempt: 1,
+        retryCount: 0,
+        retryLimit: 2,
+      };
+      if (phase === "before") await endAccess();
+      if (phase === "after") {
+        await handler.execute(task, ctx);
+        await endAccess();
+      } else {
+        await expect(handler.execute(task, ctx)).rejects.toMatchObject({ kind: "permanent" });
+      }
+      expect(writes).toBe(phase === "before" ? 0 : 1);
+      await expect(
+        pickupDatabasePassword(db, holder, Number(order.id), { clock, systems: config.systems }),
+      ).rejects.toMatchObject({ code: "not_found" });
+      const delivered = await db
+        .selectFrom("database_password_order")
+        .select(["closed_at", "delivered_at"])
+        .where("id", "=", order.id)
+        .executeTakeFirstOrThrow();
+      expect(delivered.closed_at).not.toBeNull();
+      expect(delivered.delivered_at).toBeNull();
+    }
+  }
+}, 60_000);
