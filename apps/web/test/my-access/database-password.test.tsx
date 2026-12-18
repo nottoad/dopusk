@@ -67,14 +67,12 @@ it("sends only the tab public key, opens the pickup once and clears it on close"
   const secret = "fictional-password-for-test";
   let sealed = "";
   let pickups = 0;
-  const requests: unknown[] = [];
+  const requests: { recipientKey: string }[] = [];
   mockServer.use(
     http.post("*/api/grants/42/database-password", async ({ request }) => {
       const body = (await request.json()) as { recipientKey: string };
       requests.push(body);
-      expect(Object.keys(body)).toEqual(["recipientKey"]);
       const publicKey = Buffer.from(body.recipientKey, "base64url");
-      expect(publicKey.length).toBe(1216);
       sealed = Buffer.from(
         await sealForRecipient(secret, publicKey, "dopusk/database-password/v1", [
           "81",
@@ -107,6 +105,11 @@ it("sends only the tab public key, opens the pickup once and clears it on close"
   });
   const queryClient = renderDialog();
   await submit();
+  await waitFor(() => expect(requests).toHaveLength(1));
+  const request = requests[0];
+  expect(request).toBeDefined();
+  expect(Object.keys(request ?? {})).toEqual(["recipientKey"]);
+  expect(Buffer.from(request?.recipientKey ?? "", "base64url").length).toBe(1216);
   await screen.findByText(secret);
   fireEvent.click(screen.getByRole("button", { name: "Copy password" }));
   await waitFor(() => expect(clipboard).toHaveBeenCalledWith(secret));
