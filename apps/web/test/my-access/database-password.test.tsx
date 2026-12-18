@@ -4,7 +4,7 @@ import { sealForRecipient } from "@dopusk/connector-kit";
 import { createErrorEnvelope } from "@dopusk/contract/testing";
 import { ThemeProvider } from "@dopusk/ui";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { useState } from "react";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
@@ -68,7 +68,9 @@ async function submit() {
   fireEvent.click(button);
 }
 
-it("sends only the tab public key, opens the pickup once and clears it on close", async () => {
+const closeMethods = ["close button", "pagehide"] as const;
+
+it.each(closeMethods)("picks up once with the tab key and clears on %s", async (method) => {
   const secret = "fictional-password-for-test";
   let sealed = "";
   let pickups = 0;
@@ -128,10 +130,20 @@ it("sends only the tab public key, opens the pickup once and clears it on close"
   ).not.toContain(secret);
   expect(window.localStorage.length).toBe(0);
   expect(window.sessionStorage.length).toBe(0);
-  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+  if (method === "pagehide") {
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+  } else {
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+  }
   expect(screen.queryByText(secret)).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
   expect(screen.queryByText(secret)).toBeNull();
+  expect(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Get password" }),
+  ).toBeDefined();
   expect(pickups).toBe(1);
   expect(requests).toHaveLength(1);
 });
