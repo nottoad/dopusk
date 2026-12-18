@@ -405,7 +405,7 @@ test("pending and revoking grants hold password recovery back", async () => {
       entitlement_id: entitlement.id,
       origin: "import",
       status: "pending",
-      valid_from: clock.now(),
+      valid_from: new Date(clock.now().getTime() + 60_000),
     })
     .returning("id")
     .executeTakeFirstOrThrow();
@@ -413,7 +413,12 @@ test("pending and revoking grants hold password recovery back", async () => {
 
   await db
     .updateTable("access_grant")
-    .set({ status: "revoking", revoke_reason: "manual" })
+    .set({
+      status: "revoking",
+      revoke_reason: "expired",
+      valid_from: new Date(clock.now().getTime() - 60_000),
+      expires_at: clock.now(),
+    })
     .where("id", "=", grant.id)
     .execute();
   expect(await getTargets()).toEqual([]);
