@@ -1,6 +1,6 @@
 import { type AppConfig, type ReconcileMode, type SystemConfig, systemClock } from "@dopusk/config";
 import type { DB, DopuskDatabase } from "@dopusk/db";
-import type { Selectable, Transaction } from "kysely";
+import { type Selectable, sql, type Transaction } from "kysely";
 import type { Actor } from "../actor";
 import {
   AUDIT_ACTION,
@@ -100,6 +100,19 @@ export async function transitionExpiredGrant(
     .execute();
   if (status === "revoked") {
     await revokeGrantDevices(trx, grant.id, options.now);
+    await sql`
+      UPDATE yandex_mdb_password_state AS state
+         SET deferred_entitlement_ids = array_append(state.deferred_entitlement_ids, ${entitlement.id}::bigint)
+        FROM external_account AS account, entitlement AS target
+       WHERE account.id = state.external_account_id
+         AND account.person_id = ${grant.person_id}::bigint
+         AND target.id = ${entitlement.id}::bigint
+         AND target.system_id = account.system_id
+         AND state.role_oid IS NOT NULL
+         AND (state.access_period > 0 OR (state.write_kind = 'enable' AND state.write_outcome = 'pending'))
+         AND NOT COALESCE(state.write_kind = 'end' AND state.write_outcome = 'succeeded' AND state.sessions_ended, false)
+         AND NOT (state.deferred_entitlement_ids @> ARRAY[${entitlement.id}::bigint])
+    `.execute(trx);
   }
 
   await audit(

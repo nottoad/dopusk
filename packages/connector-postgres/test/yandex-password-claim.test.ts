@@ -43,6 +43,8 @@ test("an interrupted creation is confirmed with its claim key before the instanc
   let created = false;
   let firstKey: string | null = null;
   let creates = 0;
+  let userReads = 0;
+  let polls = 0;
   let userLogin = false;
   let userGrants: string[] = [];
   let userPermissions = [{ databaseName: dbName }];
@@ -68,7 +70,12 @@ test("an interrupted creation is confirmed with its claim key before the instanc
       fetch: async (url, init) => {
         if (url.endsWith("/iam/v1/tokens"))
           return Response.json({ iamToken: "fixture-token", expiresAt: "2027-01-01T00:00:00Z" });
+        if (url.endsWith("/operations/pending")) {
+          polls += 1;
+          return Response.json({ id: "pending", done: true });
+        }
         if (init?.method === "GET" && url.endsWith("/users/dopusk_jane")) {
+          userReads += 1;
           return created
             ? Response.json({
                 name: "dopusk_jane",
@@ -137,4 +144,49 @@ test("an interrupted creation is confirmed with its claim key before the instanc
   await database.ownerPool.query("DROP TABLE user_object");
   firstKey = "another-attempt";
   await expect(repeat()).rejects.toMatchObject(conflict);
+
+  const account = await database.ownerDb
+    .insertInto("external_account")
+    .values({
+      system_id: system.id,
+      person_id: person.id,
+      external_id: "dopusk_jane",
+      login: "dopusk_jane",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await database.ownerDb
+    .insertInto("yandex_mdb_password_state")
+    .values({
+      external_account_id: account.id,
+      cluster_id: "cluster1",
+      name: "dopusk_jane",
+      role_oid: null,
+      write_key: crypto.randomUUID(),
+      write_kind: "enable",
+      write_login: true,
+      write_outcome: "pending",
+    })
+    .execute();
+  const readsBeforeUnconfirmed = userReads;
+  const createsBeforeUnconfirmed = creates;
+  await expect(repeat()).rejects.toMatchObject(conflict);
+  expect(userReads).toBe(readsBeforeUnconfirmed);
+  expect(creates).toBe(createsBeforeUnconfirmed);
+  await database.ownerDb
+    .updateTable("yandex_mdb_password_state")
+    .set({ operation_id: "pending" })
+    .where("external_account_id", "=", account.id)
+    .execute();
+  await expect(repeat()).rejects.toMatchObject(conflict);
+  expect(polls).toBe(1);
+  expect(
+    (
+      await database.ownerDb
+        .selectFrom("yandex_mdb_password_state")
+        .select("write_outcome")
+        .where("external_account_id", "=", account.id)
+        .executeTakeFirstOrThrow()
+    ).write_outcome,
+  ).toBe("succeeded");
 });

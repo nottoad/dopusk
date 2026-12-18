@@ -345,6 +345,7 @@ export {
   matchesAccountIdentifierSet,
   normalizeAccountIdentifiers,
   parseDriftDetails,
+  passwordRecoveryTargets,
   recordStartupReconcileCeilings,
   resolveDirectRoleEffectiveMode,
   resolveEffectiveReconcileMode,

@@ -14,6 +14,7 @@ export {
   type EffectiveReconcileMode,
   resolveEffectiveReconcileMode,
 } from "./mode";
+export { passwordRecoveryTargets } from "./password-recovery";
 export {
   parseDriftDetails,
   type ReconcileNotifierEvent,

@@ -4,7 +4,7 @@ import { yandexMdbPasswordUserName } from "../src/schema";
 import { createYandexMdbClient } from "../src/yandex-mdb";
 
 test("password account names follow the login and fail closed before a cluster call", () => {
-  expect(yandexMdbPasswordUserName("Jane.DOE@example.test")).toBe("dopusk_jane.doe@example.test");
+  expect(yandexMdbPasswordUserName("Jane.DOE@example.com")).toBe("dopusk_jane.doe@example.com");
   expect(yandexMdbPasswordUserName("A".repeat(56))).toBe(`dopusk_${"a".repeat(56)}`);
   for (const login of ["", "a".repeat(57), "a/b", "a b", "á"]) {
     expect(yandexMdbPasswordUserName(login)).toBeNull();

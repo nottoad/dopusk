@@ -187,7 +187,11 @@ async function skipAutomaticMissingSyncIfNotEnforced(
   return skipped;
 }
 
-function wrapGrantConnector(systemCode: string, connector: Connector): Connector {
+function wrapGrantConnector(
+  systemCode: string,
+  connector: Connector,
+  endAlreadyDecided: () => Promise<boolean>,
+): Connector {
   return new Proxy(connector, {
     get(target, prop, receiver) {
       if (prop === "grant") {
@@ -210,6 +214,13 @@ function wrapGrantConnector(systemCode: string, connector: Connector): Connector
           ref: Parameters<Connector["revoke"]>[1],
         ) => {
           try {
+            if (
+              "revokePasswordAfterDecision" in target &&
+              typeof target.revokePasswordAfterDecision === "function" &&
+              (await endAlreadyDecided())
+            ) {
+              return await target.revokePasswordAfterDecision(account, ref);
+            }
             return await target.revoke(account, ref);
           } catch (error) {
             recordConnectorError(systemCode, classifyConnectorFailureKind(error));
@@ -263,9 +274,22 @@ export function registerGrantHandlers(
         return skipped;
       }
 
+      const endAlreadyDecided = async () => {
+        const grant = await ctx.db
+          .selectFrom("access_grant")
+          .select(["status", "revoke_reason"])
+          .where("id", "=", task.grantId)
+          .executeTakeFirst();
+        return (
+          grant?.status === "revoking" &&
+          grant.revoke_reason !== null &&
+          grant.revoke_reason !== "expired"
+        );
+      };
+
       const outcome = await executeSyncGrant(ctx, task, {
         resolveConnector: (systemCode) =>
-          wrapGrantConnector(systemCode, deps.resolveConnector(systemCode)),
+          wrapGrantConnector(systemCode, deps.resolveConnector(systemCode), endAlreadyDecided),
         outbox,
         reconcileConfig: deps.config,
         notify: (trx, event) => notifier.notify(trx, event),

@@ -1,4 +1,10 @@
-import { type AppConfig, normalizeEmail, redactSecrets, type SystemConfig } from "@dopusk/config";
+import {
+  type AppConfig,
+  getEffectiveSystemCeiling,
+  normalizeEmail,
+  redactSecrets,
+  type SystemConfig,
+} from "@dopusk/config";
 import { GITLAB_CONNECTOR_TYPE } from "@dopusk/connector-gitlab/schema";
 import {
   KEYCLOAK_CONNECTOR_TYPE,
@@ -46,6 +52,7 @@ import {
   type OutboxHandlerContext,
   type OutboxRegistry,
   type OutboxTaskFor,
+  passwordRecoveryTargets,
   removeAccountSnapshotMemberships,
   requireIamSubject,
   resolveEffectiveReconcileMode,
@@ -267,6 +274,10 @@ async function ensurePasswordAccount(
           name: prepared.name,
           role_oid: proof.roleOid,
           access_period: 0,
+          sessions_ended: true,
+          deferred_entitlement_ids: [],
+          end_requested: false,
+          end_role: null,
           write_key: null,
           operation_id: null,
           write_kind: null,
@@ -2312,6 +2323,67 @@ export function registerAccountHandlers(
         deps,
       );
       const systemConfig = deps.config.systems.find((entry) => entry.code === systemCode);
+      if (isPlainRecord(task.payload) && task.payload.mdbEndRecovery === true) {
+        if (!systemConfig) return { result: "already" };
+        let committedTrx: DbTransaction | undefined;
+        const result = await ctx.db.transaction().execute(async (trx) => {
+          committedTrx = trx;
+          const account = await trx
+            .selectFrom("external_account")
+            .select(["id", "external_id", "login"])
+            .where("id", "=", externalAccountId)
+            .where("system_id", "=", systemId)
+            .forUpdate()
+            .executeTakeFirst();
+          if (!account) return { result: "already" as const };
+          const targets = await passwordRecoveryTargets(trx, {
+            accountId: account.id,
+            systemId,
+            ceiling: getEffectiveSystemCeiling(
+              systemConfig.reconcileCeiling,
+              deps.config.reconcileCeiling,
+            ),
+            now: ctx.clock.now(),
+          });
+          let changed = false;
+          for (const target of targets) {
+            try {
+              const mutation = await connector.revoke(
+                {
+                  externalId: account.external_id,
+                  ...(account.login !== null ? { login: account.login } : {}),
+                },
+                target,
+              );
+              changed ||= mutation.result === "changed";
+            } catch (error) {
+              await deps.onSecretRejected(systemCode, error);
+              toTaskError(error, secretValues, systemCode);
+            }
+          }
+          if (targets.length > 0) {
+            await audit(
+              trx,
+              SYSTEM_ACTOR,
+              {
+                action: AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP,
+                objectType: AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT,
+                objectId: Number(account.id),
+                details: {
+                  operation: "password_end_recovery",
+                  result: changed ? "changed" : "already",
+                  systemCode,
+                  accountId: Number(account.id),
+                },
+              },
+              { clock: ctx.clock, secretValues },
+            );
+          }
+          return { result: changed ? ("changed" as const) : ("already" as const) };
+        });
+        if (committedTrx) flushTransactionAuditLogs(committedTrx, deps.logger);
+        return result;
+      }
       const connection = systemConfig?.connection;
       const schema =
         connector.describe() ??
@@ -2657,6 +2729,7 @@ export function registerAccountHandlers(
       return outcome.taskResult;
     },
     onFailure: async (trx, task, error) => {
+      if (isPlainRecord(task.payload) && task.payload.mdbEndRecovery === true) return;
       const externalAccountId = extractExternalAccountId(task);
       if (externalAccountId === null) {
         return;

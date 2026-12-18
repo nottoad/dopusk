@@ -1445,6 +1445,10 @@ CREATE TABLE public.yandex_mdb_password_state (
     name text NOT NULL,
     role_oid bigint,
     access_period bigint DEFAULT 0 NOT NULL,
+    sessions_ended boolean DEFAULT true NOT NULL,
+    deferred_entitlement_ids bigint[] DEFAULT '{}'::bigint[] NOT NULL,
+    end_requested boolean DEFAULT false NOT NULL,
+    end_role text,
     write_key uuid,
     operation_id text,
     write_kind text,
@@ -1452,6 +1456,7 @@ CREATE TABLE public.yandex_mdb_password_state (
     write_outcome text,
     CONSTRAINT yandex_mdb_password_state_access_period_check CHECK ((access_period >= 0)),
     CONSTRAINT yandex_mdb_password_state_check CHECK ((((write_key IS NULL) AND (operation_id IS NULL) AND (write_kind IS NULL) AND (write_login IS NULL) AND (write_outcome IS NULL)) OR ((write_key IS NOT NULL) AND (write_kind IS NOT NULL) AND (write_outcome IS NOT NULL) AND (((write_kind = 'issue'::text) AND (write_login IS NULL)) OR ((write_kind = 'enable'::text) AND (write_login IS TRUE)) OR ((write_kind = 'end'::text) AND (write_login IS FALSE)))))),
+    CONSTRAINT yandex_mdb_password_state_deferred_entitlement_ids_check CHECK ((array_position(deferred_entitlement_ids, NULL::bigint) IS NULL)),
     CONSTRAINT yandex_mdb_password_state_role_oid_check CHECK (((role_oid >= 1) AND (role_oid <= '4294967295'::bigint))),
     CONSTRAINT yandex_mdb_password_state_write_kind_check CHECK ((write_kind = ANY (ARRAY['enable'::text, 'end'::text, 'issue'::text]))),
     CONSTRAINT yandex_mdb_password_state_write_outcome_check CHECK ((write_outcome = ANY (ARRAY['pending'::text, 'succeeded'::text, 'failed'::text])))

@@ -20,6 +20,11 @@ export async function up<T>(db: Kysely<T>): Promise<void> {
       name text NOT NULL,
       role_oid bigint CHECK (role_oid BETWEEN 1 AND 4294967295),
       access_period bigint NOT NULL DEFAULT 0 CHECK (access_period >= 0),
+      sessions_ended boolean NOT NULL DEFAULT true,
+      deferred_entitlement_ids bigint[] NOT NULL DEFAULT '{}'
+        CHECK (array_position(deferred_entitlement_ids, NULL) IS NULL),
+      end_requested boolean NOT NULL DEFAULT false,
+      end_role text,
       write_key uuid,
       operation_id text,
       write_kind text CHECK (write_kind IN ('enable', 'end', 'issue')),

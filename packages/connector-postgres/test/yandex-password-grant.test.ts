@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { DB_APP_ROLE } from "@dopusk/config";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
+import { Client } from "pg";
 import { createPostgresConnector } from "../src/index";
 import type { YandexFetch } from "../src/yandex-mdb";
 
@@ -176,6 +177,71 @@ test("a grant turns sign-in on with a fresh password after the previous password
   expect(login).toBe(true);
   expect(passwordWrites).toBe(2);
   replayKey = null;
+  await database.ownerPool.query(
+    "ALTER ROLE dopusk_jane LOGIN PASSWORD 'fixture-session-password'",
+  );
+  const sessionUrl = new URL(database.url);
+  sessionUrl.username = "dopusk_jane";
+  sessionUrl.password = "fixture-session-password";
+  const session = new Client({ connectionString: sessionUrl.href });
+  session.on("error", () => {});
+  await session.connect();
+  try {
+    await database.ownerPool.query(`REVOKE pg_signal_backend FROM ${DB_APP_ROLE}`);
+    await expect(
+      connector.revoke({ externalId: "dopusk_jane" }, { object: "app_ro" }),
+    ).rejects.toMatchObject({ kind: "retryable" });
+    expect(login).toBe(false);
+    expect(passwordWrites).toBe(3);
+    await database.ownerPool.query(`GRANT pg_signal_backend TO ${DB_APP_ROLE}`);
+    await connector.revoke({ externalId: "dopusk_jane" }, { object: "app_ro" });
+    expect(passwordWrites).toBe(3);
+    const remaining = await database.ownerPool.query<{ count: string }>(
+      "SELECT count(*)::text AS count FROM pg_stat_activity WHERE usename = $1",
+      ["dopusk_jane"],
+    );
+    expect(remaining.rows[0]?.count).toBe("0");
+  } finally {
+    await database.ownerPool.query(`GRANT pg_signal_backend TO ${DB_APP_ROLE}`);
+    await session.end().catch(() => {});
+  }
+  grants = ["app_ro"];
+  login = false;
+  await database.appDb
+    .updateTable("yandex_mdb_password_state")
+    .set({
+      write_key: crypto.randomUUID(),
+      operation_id: "old-enable",
+      write_kind: "enable",
+      write_login: true,
+      write_outcome: "succeeded",
+    })
+    .where("external_account_id", "=", account.id)
+    .execute();
+  await connector.revoke({ externalId: "dopusk_jane" }, { object: "app_ro" });
+  expect(passwordWrites).toBe(4);
+  expect(login).toBe(false);
+  grants = ["app_ro"];
+  login = true;
+  await database.appDb
+    .updateTable("yandex_mdb_password_state")
+    .set({
+      write_key: crypto.randomUUID(),
+      operation_id: "old-enable-2",
+      write_kind: "enable",
+      write_login: true,
+      write_outcome: "succeeded",
+    })
+    .where("external_account_id", "=", account.id)
+    .execute();
+  await expect(connector.disableAccount({ externalId: "dopusk_jane" })).resolves.toEqual({
+    result: "changed",
+  });
+  expect(passwordWrites).toBe(5);
+  expect(grants).toEqual([]);
+  expect(login).toBe(false);
+  login = true;
+  grants = ["app_ro"];
   events.length = 0;
   await database.appDb
     .updateTable("yandex_mdb_password_state")
@@ -277,4 +343,116 @@ test("a grant turns sign-in on with a fresh password after the previous password
     kind: "retryable",
   });
   expect(events).toEqual(["previous-pending", "previous-pending"]);
+  const unavailableUrl = new URL(database.appUrl);
+  unavailableUrl.port = "1";
+  let unreachableWrites = 0;
+  const unreachable = createPostgresConnector(
+    {
+      connection: {
+        accounts: "jit",
+        roles: ["app_ro"],
+        auth: { provider: "yandex_mdb", clusterId: "cluster1", method: "password" },
+      },
+      secrets: { ...secrets, urlEnv: unavailableUrl.href },
+    },
+    {
+      ...options,
+      fetch: async () => {
+        unreachableWrites += 1;
+        return Response.json({}, { status: 500 });
+      },
+    },
+  );
+  await expect(
+    unreachable.revoke({ externalId: "dopusk_jane" }, { object: "app_ro" }),
+  ).rejects.toMatchObject({ kind: "retryable" });
+  expect(unreachableWrites).toBe(0);
+
+  const deferred = await database.appDb
+    .insertInto("entitlement")
+    .values({
+      system_id: system.id,
+      code: "observe-role",
+      name: "Observe role",
+      external_ref: { object: "observe_role" },
+      reconcile_mode: "observe",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const current = await database.appDb
+    .insertInto("entitlement")
+    .values({
+      system_id: system.id,
+      code: "app-role",
+      name: "App role",
+      external_ref: { object: "app_ro" },
+      reconcile_mode: "enforce",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await database.appDb
+    .updateTable("yandex_mdb_password_state")
+    .set({
+      role_oid: oid,
+      deferred_entitlement_ids: [deferred.id],
+      end_requested: false,
+      end_role: null,
+      write_key: crypto.randomUUID(),
+      operation_id: "old-enable-3",
+      write_kind: "enable",
+      write_login: true,
+      write_outcome: "succeeded",
+      sessions_ended: false,
+    })
+    .where("external_account_id", "=", account.id)
+    .execute();
+  login = true;
+  grants = ["app_ro"];
+  const writesBeforeDeferredEnd = passwordWrites;
+  await connector.revoke({ externalId: "dopusk_jane" }, { object: "app_ro" });
+  expect(grants).toEqual([]);
+  expect(login).toBe(true);
+  expect(passwordWrites).toBe(writesBeforeDeferredEnd);
+  const waiting = await database.appDb
+    .selectFrom("yandex_mdb_password_state")
+    .select("deferred_entitlement_ids")
+    .where("external_account_id", "=", account.id)
+    .executeTakeFirstOrThrow();
+  expect(waiting.deferred_entitlement_ids).toEqual([deferred.id, current.id]);
+  await database.appDb
+    .updateTable("entitlement")
+    .set({ reconcile_mode: "enforce" })
+    .where("id", "=", deferred.id)
+    .execute();
+  await connector.revoke({ externalId: "dopusk_jane" }, { object: "app_ro" });
+  expect(login).toBe(false);
+  expect(passwordWrites).toBe(writesBeforeDeferredEnd + 1);
+
+  await database.appDb
+    .updateTable("entitlement")
+    .set({ reconcile_mode: "observe" })
+    .where("id", "=", deferred.id)
+    .execute();
+  await database.appDb
+    .updateTable("yandex_mdb_password_state")
+    .set({
+      deferred_entitlement_ids: [deferred.id],
+      write_key: crypto.randomUUID(),
+      write_kind: "enable",
+      write_login: true,
+      write_outcome: "succeeded",
+      sessions_ended: false,
+    })
+    .where("external_account_id", "=", account.id)
+    .execute();
+  login = true;
+  grants = ["app_ro"];
+  if (
+    !("revokePasswordAfterDecision" in connector) ||
+    typeof connector.revokePasswordAfterDecision !== "function"
+  )
+    throw new Error("missing decided revocation");
+  await connector.revokePasswordAfterDecision({ externalId: "dopusk_jane" }, { object: "app_ro" });
+  expect(login).toBe(false);
+  expect(passwordWrites).toBe(writesBeforeDeferredEnd + 2);
 });
