@@ -5,7 +5,9 @@ import { createPostgresConnectorSchema } from "@dopusk/connector-postgres/schema
 import {
   createOutbox,
   createOutboxRegistry,
+  expireGrants,
   mergePersons,
+  offboardPerson,
   pickupDatabasePassword,
   requestDatabasePassword,
   revokeGrant,
@@ -913,4 +915,72 @@ test("merge and order finish in either arrival order", async () => {
       });
     }
   }
+});
+
+test("offboarding and enforce expiry of a grant with an open order finish without a lock cycle", async () => {
+  const db = database.appDb;
+  const row = await fixture("offboard-expiry", {
+    expiresAt: new Date(clock.now().getTime() + 1000),
+  });
+  await db
+    .updateTable("entitlement")
+    .set({ reconcile_mode: "enforce" })
+    .where("id", "=", row.entitlement.id)
+    .execute();
+  const pending = await passwordOrder(row, "offboard-expiry", row.grant.id, { issued: false });
+  await db
+    .insertInto("auth_user")
+    .values({
+      id: "offboard-expiry",
+      name: "Holder",
+      email: "offboard-expiry@example.com",
+      person_id: row.person.id,
+      locale: "en",
+    })
+    .execute();
+  await db
+    .insertInto("auth_session")
+    .values({
+      id: "offboard-expiry",
+      user_id: "offboard-expiry",
+      token: "offboard-expiry",
+      expires_at: new Date(clock.now().getTime() + 3_600_000),
+    })
+    .execute();
+  clock.advanceBy(2000);
+  const admin = await adminActor("offboard-expiry");
+  const outbox = createOutbox({ boss });
+  const blocker = await holdRow(
+    "SELECT id FROM auth_session WHERE user_id = $1 FOR UPDATE",
+    "offboard-expiry",
+  );
+  let offboarded: Promise<unknown> | undefined;
+  let expired: Promise<unknown> | undefined;
+  try {
+    offboarded = offboardPerson(
+      db,
+      admin,
+      Number(row.person.id),
+      { justification: "Contract ended" },
+      { clock, outbox, connectorSchemas: {} },
+    );
+    await waitForLockCount(1);
+    expired = expireGrants(db, {
+      clock,
+      outbox,
+      reconcileConfig: { systems: [{ code: "db-locks", reconcileCeiling: "enforce" }] },
+    });
+    await Promise.race([waitForLockCount(2).catch(() => {}), expired.catch(() => {})]);
+  } finally {
+    await blocker.release();
+  }
+  const [offboarding, expiry] = await settleWithoutCycle([offboarded, expired]);
+  expect(offboarding.status).toBe("fulfilled");
+  expect(expiry.status).toBe("fulfilled");
+  const order = await db
+    .selectFrom("database_password_order")
+    .select("closed_at")
+    .where("id", "=", pending.order.id)
+    .executeTakeFirstOrThrow();
+  expect(order.closed_at).not.toBeNull();
 });

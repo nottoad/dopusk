@@ -1126,7 +1126,6 @@ export async function runOffboarding(
     }
   }
 
-  await closePasswordOrdersForPerson(trx, person.id, now);
   await trx
     .updateTable("person")
     .set({ status: "disabled", disabled_at: now })
@@ -1180,6 +1179,8 @@ export async function runOffboarding(
     "first",
     now,
   );
+  // Expiry and sync_grant also lock grants before closing orders.
+  await closePasswordOrdersForPerson(trx, person.id, now);
 
   const personRequests = await trx
     .selectFrom("request")
