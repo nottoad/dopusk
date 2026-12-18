@@ -109,6 +109,10 @@ test("a grant turns sign-in on with a fresh password after the previous password
         expect(/^[A-Za-z0-9]{32}$/.test(body.password)).toBe(true);
         login = body.login === true;
       }
+      if (typeof body.login === "boolean" && typeof body.password !== "string") {
+        events.push("login-write");
+        login = body.login;
+      }
       if (Array.isArray(body.grants)) {
         events.push("grants-write");
         grants = body.grants;
@@ -308,6 +312,20 @@ test("a grant turns sign-in on with a fresh password after the previous password
     connector.grant({ externalId: "dopusk_jane" }, { object: "app_ro" }),
   ).rejects.toMatchObject({ kind: "permanent", reason: "yandex_mdb_auth_method_mismatch" });
   expect(events).toEqual(["read-user"]);
+  grants = ["app_ro"];
+  login = true;
+  const writesBeforeIamRevoke = passwordWrites;
+  await expect(
+    connector.revoke({ externalId: "dopusk_jane" }, { object: "app_ro" }),
+  ).resolves.toEqual({ result: "changed" });
+  expect(grants).toEqual([]);
+  expect(login).toBe(false);
+  login = true;
+  await expect(connector.disableAccount({ externalId: "dopusk_jane" })).resolves.toEqual({
+    result: "changed",
+  });
+  expect(login).toBe(false);
+  expect(passwordWrites).toBe(writesBeforeIamRevoke);
   authMethod = "AUTH_METHOD_PASSWORD";
   const iamConnector = createPostgresConnector(
     {
@@ -455,4 +473,13 @@ test("a grant turns sign-in on with a fresh password after the previous password
   await connector.revokePasswordAfterDecision({ externalId: "dopusk_jane" }, { object: "app_ro" });
   expect(login).toBe(false);
   expect(passwordWrites).toBe(writesBeforeDeferredEnd + 2);
+
+  await database.ownerPool.query("DROP ROLE dopusk_jane; CREATE ROLE dopusk_jane NOLOGIN");
+  login = false;
+  grants = [];
+  events.length = 0;
+  await expect(
+    connector.grant({ externalId: "dopusk_jane" }, { object: "app_ro" }),
+  ).rejects.toMatchObject({ kind: "permanent", reason: "yandex_mdb_user_conflict" });
+  expect(events).toEqual(["read-user"]);
 });

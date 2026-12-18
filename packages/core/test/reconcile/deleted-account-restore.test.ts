@@ -169,6 +169,15 @@ describe("reconcile auto-restore of deleted external accounts under enforce", ()
     const { personId, accountId, grantId } = await seedPersonWithDeletedAccount({
       login: "alice.restore",
     });
+    await tdb.appDb
+      .insertInto("yandex_mdb_password_state")
+      .values({
+        external_account_id: accountId,
+        cluster_id: "cluster-restore",
+        name: "dopusk_alice",
+        role_oid: 12345,
+      })
+      .execute();
 
     // Seed a prior reconcile run + an open account drift on the stale account AND a stuck account_missing drift on the grant.
     const priorRun = await tdb.ownerDb
@@ -222,6 +231,15 @@ describe("reconcile auto-restore of deleted external accounts under enforce", ()
       .where("id", "=", accountId)
       .executeTakeFirstOrThrow();
     expect(account.person_id).toBeNull();
+    expect(
+      (
+        await tdb.appDb
+          .selectFrom("yandex_mdb_password_state")
+          .select("role_oid")
+          .where("external_account_id", "=", accountId)
+          .executeTakeFirstOrThrow()
+      ).role_oid,
+    ).toBeNull();
 
     const closedAccountDrift = await tdb.appDb
       .selectFrom("drift_event")
