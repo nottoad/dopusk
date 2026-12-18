@@ -4,6 +4,7 @@ import { openForRecipient, type SealedRecipient } from "@dopusk/connector-kit";
 import type { PasswordIssuanceConnector } from "@dopusk/connector-postgres";
 import { createPostgresConnectorSchema } from "@dopusk/connector-postgres/schema";
 import {
+  closePasswordOrdersForOtherMethods,
   createOutbox,
   createOutboxRegistry,
   expireGrants,
@@ -574,7 +575,7 @@ test("worker seals the last password and enqueues one email in the same commit",
 test("access endings before, during, and after a password write prevent pickup", async () => {
   const db = database.appDb;
   const key = await recipient();
-  for (const ending of ["revoke", "clock", "observe", "off", "offboarding"] as const) {
+  for (const ending of ["revoke", "clock", "observe", "off", "offboarding", "method"] as const) {
     for (const phase of ["before", "during", "after"] as const) {
       const label = `${ending}-${phase}`;
       const clock = new ManualClock("2026-02-01T00:00:00Z");
@@ -737,6 +738,15 @@ test("access endings before, during, and after a password write prevent pickup",
             Number(person.id),
             { justification: "Contract ended" },
             { clock, outbox, connectorSchemas: {} },
+          );
+        else if (ending === "method")
+          await closePasswordOrdersForOtherMethods(
+            db,
+            config.systems.map((system) => ({
+              ...system,
+              connection: { ...connection, auth: { ...connection.auth, method: "iam" } },
+            })),
+            clock,
           );
         else {
           clock.advanceBy(2000);
