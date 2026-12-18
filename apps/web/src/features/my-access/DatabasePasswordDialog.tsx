@@ -11,6 +11,7 @@ import {
   type RecipientKeyPair,
   supportsSealedPickup,
 } from "../../lib/recipientKeys";
+import { grantKeys } from "../../services";
 import { orderDatabasePassword, pickupDatabasePassword } from "../../services/databasePassword";
 import { useJobPoll } from "../tasks/useJobPoll";
 
@@ -50,7 +51,7 @@ export function DatabasePasswordDialog({
     }
   }, []);
   const refresh = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: ["grants", "mine"] });
+    void queryClient.invalidateQueries({ queryKey: grantKeys.mine() });
   }, [queryClient]);
   const close = useCallback(() => {
     clearOrder();
