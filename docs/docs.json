@@ -136,7 +136,8 @@
               "adr/0018-people-import",
               "adr/0019-yandex-identity-federation",
               "adr/0020-service-identities",
-              "adr/0021-access-packages-and-grant-sources"
+              "adr/0021-access-packages-and-grant-sources",
+              "adr/0022-yandex-mdb-password-credentials"
             ]
           },
           {
