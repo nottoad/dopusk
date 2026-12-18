@@ -138,6 +138,20 @@ test("worker persists the creation claim before a lost answer and links the conf
     externalId: "dopusk_jane",
   });
   expect(attempts).toBe(2);
+  const account = await database.appDb
+    .selectFrom("external_account")
+    .select("id")
+    .where("system_id", "=", system.id)
+    .where("person_id", "=", person.id)
+    .executeTakeFirstOrThrow();
+  const event = await database.appDb
+    .selectFrom("audit_event")
+    .select("details")
+    .where("object_type", "=", "external_account")
+    .where("object_id", "=", account.id)
+    .where("action", "=", "connector.service_account")
+    .executeTakeFirstOrThrow();
+  expect(event.details).toMatchObject({ operation: "ensure_account", authMethod: "password" });
   expect(
     await database.appDb
       .selectFrom("yandex_mdb_password_state")

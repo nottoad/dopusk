@@ -307,6 +307,7 @@ async function ensurePasswordAccount(
           personId: person.id,
           externalId: prepared.name,
           createdByDopusk: true,
+          authMethod: "password",
         },
       },
       { clock: ctx.clock, secretValues: deps.secretValues ?? [] },
