@@ -2,6 +2,8 @@ import { isSecretKeyName, redactSecrets } from "@dopusk/config";
 import { ConnectorError } from "@dopusk/connector-kit";
 import {
   connectorErrorReasonSchema,
+  type DatabasePasswordOrderBody,
+  databasePasswordOrderBodySchema,
   type IssueServiceCredentialBody,
   type IssueVpnProfilePayload,
   issueServiceCredentialBodySchema,
@@ -90,6 +92,17 @@ type OutboxTaskSubject =
       operation: "issue_credential";
       grantId: DbId;
       payload: IssueServiceCredentialBody;
+      idempotencyKey: string;
+      personId?: never;
+      systemId?: never;
+      entitlementId?: never;
+      notificationId?: never;
+      driftEventId?: never;
+    }
+  | {
+      operation: "issue_database_password";
+      grantId: DbId;
+      payload: DatabasePasswordOrderBody;
       idempotencyKey: string;
       personId?: never;
       systemId?: never;
@@ -254,6 +267,11 @@ interface OutboxTaskByOperation {
     grantId: string;
     payload: IssueServiceCredentialBody | null;
   };
+  issue_database_password: OutboxTaskBase & {
+    operation: "issue_database_password";
+    grantId: string;
+    payload: DatabasePasswordOrderBody | null;
+  };
   ensure_account: OutboxTaskBase & {
     operation: "ensure_account";
     personId: string;
@@ -359,6 +377,8 @@ function deriveIdempotencyKey(task: OutboxTaskInput): string {
       return outboxIdempotencyKey.issueVpnProfile(task.grantId);
     case "issue_credential":
       throw new AppError("validation", "Service credential issuance requires an idempotency key");
+    case "issue_database_password":
+      throw new AppError("validation", "Database password issuance requires an idempotency key");
     case "ensure_account":
       return outboxIdempotencyKey.ensureAccount(task.personId, task.systemId, task.inviteOnly);
     case "disable_account":
@@ -442,6 +462,11 @@ function storedServiceCredentialPayload(payload: Json): IssueServiceCredentialBo
   return parsed.success ? parsed.data : null;
 }
 
+function storedDatabasePasswordPayload(payload: Json): DatabasePasswordOrderBody | null {
+  const parsed = databasePasswordOrderBodySchema.safeParse(payload);
+  return parsed.success ? parsed.data : null;
+}
+
 function mapBaseRow(row: Selectable<OutboxTask>): Omit<OutboxTaskBase, "operation"> {
   const status = row.status as OutboxTaskStatus;
   return {
@@ -483,6 +508,12 @@ const TASK_BUILDERS: {
     operation: "issue_credential",
     grantId: assertSubjectId(row.grant_id, "grant_id", "issue_credential"),
     payload: storedServiceCredentialPayload(row.payload),
+  }),
+  issue_database_password: (row) => ({
+    ...mapBaseRow(row),
+    operation: "issue_database_password",
+    grantId: assertSubjectId(row.grant_id, "grant_id", "issue_database_password"),
+    payload: storedDatabasePasswordPayload(row.payload),
   }),
   ensure_account: (row) => ({
     ...mapBaseRow(row),
@@ -575,6 +606,7 @@ function subjectColumnsForInput(task: OutboxTaskInput): {
     case "sync_grant":
     case "issue_vpn_profile":
     case "issue_credential":
+    case "issue_database_password":
       return { ...base, grant_id: String(task.grantId) };
     case "ensure_account":
     case "disable_account":
@@ -623,6 +655,12 @@ export async function enqueueOutboxTask(
     const parsed = issueServiceCredentialBodySchema.safeParse(task.payload);
     if (!parsed.success) {
       throw new AppError("validation", "Invalid service credential issuance payload");
+    }
+    payload = parsed.data;
+  } else if (task.operation === "issue_database_password") {
+    const parsed = databasePasswordOrderBodySchema.safeParse(task.payload);
+    if (!parsed.success) {
+      throw new AppError("validation", "Invalid database password issuance payload");
     }
     payload = parsed.data;
   } else if (task.operation === "remove_account_access") {

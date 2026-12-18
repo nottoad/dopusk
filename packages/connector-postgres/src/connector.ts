@@ -534,6 +534,7 @@ export interface PostgresConnectorOptions {
   readonly fetch?: YandexFetch;
   readonly yandexMdbLockUrl?: string;
   readonly yandexMdbLockTimeoutMs?: number;
+  readonly clearPasswordPickup?: (client: Client, accountId: string) => Promise<void>;
   readonly yandexMdb?: {
     readonly pollIntervalMs?: number;
     readonly maxPollAttempts?: number;
@@ -572,11 +573,44 @@ export interface PasswordAccountConnector extends Connector {
   ensurePasswordAccount(input: PasswordAccountCreation): Promise<PasswordAccountCreationResult>;
 }
 
+export interface PasswordIssuanceConnector extends PasswordAccountConnector {
+  issuePassword(input: {
+    account: ConnectorAccount;
+    beforeWrite: () => Promise<
+      | "grant_not_active"
+      | "yandex_mdb_auth_method_mismatch"
+      | "mail_not_configured"
+      | "email_missing"
+      | undefined
+    >;
+    onPasswordGenerated: (password: string) => void;
+  }): Promise<
+    | { password: string; writeKey: string }
+    | {
+        refused:
+          | "grant_not_active"
+          | "yandex_mdb_auth_method_mismatch"
+          | "mail_not_configured"
+          | "email_missing";
+      }
+  >;
+}
+
 export function isPasswordAccountConnector(
   connector: Connector,
 ): connector is PasswordAccountConnector {
   return (
     "ensurePasswordAccount" in connector && typeof connector.ensurePasswordAccount === "function"
+  );
+}
+
+export function isPasswordIssuanceConnector(
+  connector: Connector,
+): connector is PasswordIssuanceConnector {
+  return (
+    isPasswordAccountConnector(connector) &&
+    "issuePassword" in connector &&
+    typeof connector.issuePassword === "function"
   );
 }
 
@@ -596,6 +630,7 @@ class PostgresConnector implements Connector {
   private readonly staticSecrets: readonly string[];
   private readonly groups: ReadonlySet<string>;
   private readonly accountRoles: readonly string[];
+  private readonly clearPasswordPickup?: PostgresConnectorOptions["clearPasswordPickup"];
   private readonly protectedAccounts: ReadonlySet<string>;
   private readonly schema;
   readonly enableAccount?: (account: ConnectorAccount) => Promise<MutationResult>;
@@ -607,6 +642,7 @@ class PostgresConnector implements Connector {
     options?: PostgresConnectorOptions,
   ) {
     this.config = config;
+    this.clearPasswordPickup = options?.clearPasswordPickup;
     if (config.auth?.provider === "yandex_mdb") {
       if (!options?.yandexMdbLockUrl) {
         throw new ConnectorError(
@@ -881,9 +917,10 @@ class PostgresConnector implements Connector {
     lockClient: Client,
     name: string,
     state: PasswordState | undefined,
-    kind: "enable" | "end",
+    kind: "enable" | "end" | "issue",
     requireLock: () => void,
-  ): Promise<void> {
+    onPasswordGenerated?: (password: string) => void,
+  ): Promise<{ password: string; writeKey: string }> {
     if (!(await this.hasPasswordInstance(client, name, state)) || !state) {
       throw new ConnectorError(
         "permanent",
@@ -892,26 +929,50 @@ class PostgresConnector implements Connector {
       );
     }
     const key = crypto.randomUUID();
+    if (!this.clearPasswordPickup) {
+      throw new ConnectorError(
+        "retryable",
+        "system_unavailable",
+        "Password pickup cleanup is unavailable",
+      );
+    }
     requireLock();
-    const started = await lockClient.query(
-      `UPDATE yandex_mdb_password_state
+    await lockClient.query("BEGIN");
+    try {
+      const started = await lockClient.query(
+        `UPDATE yandex_mdb_password_state
          SET write_key = $2, operation_id = NULL, write_kind = $3, write_login = $4, write_outcome = 'pending', sessions_ended = false,
              deferred_entitlement_ids = CASE WHEN $3 = 'enable' THEN '{}'::bigint[] ELSE deferred_entitlement_ids END,
              end_requested = CASE WHEN $3 = 'enable' THEN false ELSE end_requested END,
              end_role = CASE WHEN $3 = 'enable' THEN NULL ELSE end_role END
        WHERE external_account_id = $1 AND role_oid = $5 AND (write_outcome IS NULL OR write_outcome <> 'pending')`,
-      [state.external_account_id, key, kind, kind === "enable", state.role_oid],
-    );
-    if (started.rowCount !== 1)
-      throw new ConnectorError(
-        "retryable",
-        "system_unavailable",
-        "The password write state changed",
+        [
+          state.external_account_id,
+          key,
+          kind,
+          kind === "issue" ? null : kind === "enable",
+          state.role_oid,
+        ],
       );
+      if (started.rowCount !== 1)
+        throw new ConnectorError(
+          "retryable",
+          "system_unavailable",
+          "The password write state changed",
+        );
+      await this.clearPasswordPickup(lockClient, state.external_account_id);
+      requireLock();
+      await lockClient.query("COMMIT");
+    } catch (error) {
+      await lockClient.query("ROLLBACK").catch(() => {});
+      throw error;
+    }
     requireLock();
+    const password = generatePassword();
+    onPasswordGenerated?.(password);
     await yandexMdb.updateUser(
       name,
-      { password: generatePassword(), login: kind === "enable" },
+      { password, ...(kind === "issue" ? {} : { login: kind === "enable" }) },
       {
         idempotencyKey: key,
         onOperation: (operation) =>
@@ -934,6 +995,7 @@ class PostgresConnector implements Connector {
           ),
       },
     );
+    return { password, writeKey: key };
   }
 
   private async endPasswordAccess(
@@ -1311,6 +1373,94 @@ class PostgresConnector implements Connector {
       );
     }
     return name.data;
+  }
+
+  async issuePassword(input: {
+    account: ConnectorAccount;
+    beforeWrite: () => Promise<
+      | "grant_not_active"
+      | "yandex_mdb_auth_method_mismatch"
+      | "mail_not_configured"
+      | "email_missing"
+      | undefined
+    >;
+    onPasswordGenerated: (password: string) => void;
+  }): Promise<
+    | { password: string; writeKey: string }
+    | {
+        refused:
+          | "grant_not_active"
+          | "yandex_mdb_auth_method_mismatch"
+          | "mail_not_configured"
+          | "email_missing";
+      }
+  > {
+    const name = this.accountName(input.account.externalId);
+    this.requireAccountTarget(name);
+    const yandexMdb = this.yandexMdbClient;
+    if (
+      !yandexMdb ||
+      this.config.auth?.provider !== "yandex_mdb" ||
+      this.config.auth.method !== "password"
+    ) {
+      throw new ConnectorError(
+        "permanent",
+        "yandex_mdb_auth_method_mismatch",
+        "Password issuance requires the password method",
+      );
+    }
+    return this.withYandexMdbAccountLock(
+      name,
+      async (client, requireLock, lockClient) => {
+        let state = await this.passwordState(lockClient, name);
+        if (state?.write_outcome === "pending") {
+          if (!(await this.hasPasswordInstance(client, name, state))) {
+            throw new ConnectorError(
+              "permanent",
+              "yandex_mdb_user_conflict",
+              "The cluster user instance is not confirmed",
+            );
+          }
+          await this.settlePasswordWrite(yandexMdb, lockClient, name, state, requireLock);
+          state = await this.passwordState(lockClient, name);
+        }
+        requireSupportedYandexServer(await readServer(client));
+        if (!(await this.hasPasswordInstance(client, name, state))) {
+          throw new ConnectorError(
+            "permanent",
+            "yandex_mdb_user_conflict",
+            "The cluster user instance is not confirmed",
+          );
+        }
+        const user = await yandexMdb.getUser(name);
+        if (!user)
+          throw new ConnectorError(
+            "permanent",
+            "account_missing",
+            "The cluster user does not exist",
+          );
+        if (user.authMethod !== "AUTH_METHOD_PASSWORD") {
+          throw new ConnectorError(
+            "permanent",
+            "yandex_mdb_auth_method_mismatch",
+            "The cluster user has a different authentication method",
+          );
+        }
+        const refused = await input.beforeWrite();
+        if (refused) return { refused };
+        return this.writePassword(
+          yandexMdb,
+          client,
+          lockClient,
+          name,
+          state,
+          "issue",
+          requireLock,
+          input.onPasswordGenerated,
+        );
+      },
+      "account_missing",
+    );
   }
 
   async ensurePasswordAccount(

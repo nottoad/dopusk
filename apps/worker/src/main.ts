@@ -1,4 +1,5 @@
 import { ConfigError, createClock, loadConfig } from "@dopusk/config";
+import { closePasswordOrdersForOtherMethods } from "@dopusk/core";
 import { createKysely, createServicePool } from "@dopusk/db";
 import { initObservability, type ObservabilityRuntime } from "@dopusk/observability";
 import { createWorker } from "./index";
@@ -47,6 +48,7 @@ async function main(): Promise<void> {
       observability?.logger.error("Database pool error", err);
     });
     const db = createKysely(pool);
+    await closePasswordOrdersForOtherMethods(db, config.systems, clock);
 
     const worker = createWorker({
       config,

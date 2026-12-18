@@ -84,6 +84,9 @@ export const notify = {
     "System {system} rejected {credentialName} on {date}. Rotate the credential and retry.",
 
   "notify.vpn.device_created.title": "VPN device created: {resource}",
+  "notify.database_password.issued.title": "Database password issued: {system}",
+  "notify.database_password.issued.body":
+    "A password for {username} was issued on {date}. If you did not request it, contact an administrator.",
   "notify.vpn.device_created.body":
     "Device “{deviceName}” was added on {date}. If you don’t recognize it, revoke it in My access.",
 

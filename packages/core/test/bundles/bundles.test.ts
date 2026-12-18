@@ -14,13 +14,17 @@ import {
   activateBundle,
   createBundle,
   createOutbox,
+  createOutboxRegistry,
   deleteBundle,
   deleteEntitlement,
   expireGrants,
+  issueDatabasePassword,
   mergePersons,
   type OutboxService,
   offboardPerson,
+  pickupDatabasePassword,
   previewPersonMerge,
+  reactivatePerson,
   retireBundle,
   revokeBundleGrant,
   updateBundle,
@@ -29,6 +33,14 @@ import { assertSourceInvariants } from "../grants/invariants";
 import { holdTransaction, openNamedDb, waitForLockWait } from "../locks";
 
 type UserActor = Extract<Actor, { kind: "user" }>;
+type KemSubtle = SubtleCrypto & {
+  generateKey(
+    algorithm: "ML-KEM-768",
+    extractable: false,
+    usages: ["decapsulateBits"],
+  ): Promise<CryptoKeyPair>;
+  exportKey(format: "raw-public", key: CryptoKey): Promise<ArrayBuffer>;
+};
 
 const DAY = 86_400_000;
 
@@ -655,6 +667,303 @@ describe("access packages", () => {
       await Promise.all([activatorDb.destroy(), revokerDb.destroy()]);
     }
   }, 60_000);
+
+  it("closes a password order when a package extends an already expired grant", async () => {
+    const holder = await createPerson("expired-password");
+    const personId = String(holder.personId);
+    const grantId = await directGrant(personId, shared);
+    const expired = new Date(clock.now().getTime() - 1000);
+    await tdb.appDb
+      .updateTable("access_grant")
+      .set({ valid_from: new Date(clock.now().getTime() - 60_000), expires_at: expired })
+      .where("id", "=", grantId)
+      .execute();
+    await tdb.appDb
+      .updateTable("access_grant_source")
+      .set({ expires_at: expired })
+      .where("grant_id", "=", grantId)
+      .execute();
+    const account = await tdb.appDb
+      .insertInto("external_account")
+      .values({ system_id: systemId, person_id: personId, external_id: `password-${personId}` })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const task = await tdb.appDb
+      .insertInto("outbox_task")
+      .values({
+        operation: "issue_database_password",
+        grant_id: grantId,
+        requested_by: personId,
+        idempotency_key: `password-${personId}`,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const order = await tdb.appDb
+      .insertInto("database_password_order")
+      .values({
+        external_account_id: account.id,
+        person_id: personId,
+        grant_id: grantId,
+        task_id: task.id,
+        access_period: 1,
+        ordered_at: clock.now(),
+        reason: "password_first",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const bundle = await newBundle([{ entitlementId: Number(shared) }]);
+    const extended = new Date(clock.now().getTime() + 60_000);
+    await grantBundle(personId, bundle, extended);
+    expect(
+      await tdb.appDb
+        .selectFrom("access_grant")
+        .select(["id", "status", "expires_at"])
+        .where("id", "=", grantId)
+        .executeTakeFirstOrThrow(),
+    ).toMatchObject({
+      id: grantId,
+      status: "active",
+      expires_at: extended,
+    });
+    const result = await tdb.appDb
+      .selectFrom("database_password_order")
+      .select("closed_at")
+      .where("id", "=", order.id)
+      .executeTakeFirstOrThrow();
+    expect(result.closed_at).toEqual(clock.now());
+
+    const activeHolder = await createPerson("active-password");
+    const activePersonId = String(activeHolder.personId);
+    const activeGrant = await directGrant(activePersonId, shared);
+    const activeExpiry = new Date(clock.now().getTime() + 30_000);
+    await tdb.appDb
+      .updateTable("access_grant")
+      .set({ expires_at: activeExpiry })
+      .where("id", "=", activeGrant)
+      .execute();
+    await tdb.appDb
+      .updateTable("access_grant_source")
+      .set({ expires_at: activeExpiry })
+      .where("grant_id", "=", activeGrant)
+      .execute();
+    const activeAccount = await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: systemId,
+        person_id: activePersonId,
+        external_id: `password-${activePersonId}`,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const activeTask = await tdb.appDb
+      .insertInto("outbox_task")
+      .values({
+        operation: "issue_database_password",
+        grant_id: activeGrant,
+        requested_by: activePersonId,
+        idempotency_key: `password-${activePersonId}`,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const activeOrder = await tdb.appDb
+      .insertInto("database_password_order")
+      .values({
+        external_account_id: activeAccount.id,
+        person_id: activePersonId,
+        grant_id: activeGrant,
+        task_id: activeTask.id,
+        access_period: 1,
+        ordered_at: clock.now(),
+        reason: "password_first",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await grantBundle(activePersonId, bundle, extended);
+    const stillOpen = await tdb.appDb
+      .selectFrom("database_password_order")
+      .select("closed_at")
+      .where("id", "=", activeOrder.id)
+      .executeTakeFirstOrThrow();
+    expect(stillOpen.closed_at).toBeNull();
+  });
+
+  it("closes a password order on offboarding and leaves it closed after reactivation", async () => {
+    const holder = await createPerson("password-leaver");
+    const personId = String(holder.personId);
+    const database = await tdb.ownerDb
+      .insertInto("target_system")
+      .values({ code: "pkg-db", name: "Package Database", connector_type: "postgres", mark: 0 })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const entitlement = await tdb.ownerDb
+      .insertInto("entitlement")
+      .values({
+        system_id: database.id,
+        code: "pkg-db-read",
+        name: "Package Database Read",
+        reconcile_mode: "enforce",
+        external_ref: JSON.stringify({ object: "app_ro" }),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const grantId = await tdb.appDb.transaction().execute(async (trx) => {
+      const grant = await trx
+        .insertInto("access_grant")
+        .values({
+          person_id: personId,
+          entitlement_id: entitlement.id,
+          origin: "import",
+          status: "active",
+          valid_from: clock.now(),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await insertDirectSource(trx, {
+        grantId: grant.id,
+        requestItemId: null,
+        level: null,
+        expiresAt: null,
+        createdAt: clock.now(),
+      });
+      return grant.id;
+    });
+    const account = await tdb.appDb
+      .insertInto("external_account")
+      .values({ system_id: database.id, person_id: personId, external_id: `password-${personId}` })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await tdb.appDb
+      .insertInto("yandex_mdb_password_state")
+      .values({
+        external_account_id: account.id,
+        cluster_id: "pkg-cluster",
+        name: `password-${personId}`,
+        role_oid: 12345,
+        access_period: 1,
+      })
+      .execute();
+    const subtle = crypto.subtle as KemSubtle;
+    const mlKem = await subtle.generateKey("ML-KEM-768", false, ["decapsulateBits"]);
+    const x25519 = await crypto.subtle.generateKey("X25519", false, ["deriveBits"]);
+    const recipientKey = Buffer.concat([
+      new Uint8Array(await subtle.exportKey("raw-public", mlKem.publicKey)),
+      new Uint8Array(await subtle.exportKey("raw", x25519.publicKey)),
+    ]).toString("base64url");
+    const task = await tdb.appDb
+      .insertInto("outbox_task")
+      .values({
+        operation: "issue_database_password",
+        grant_id: grantId,
+        requested_by: personId,
+        payload: JSON.stringify({ recipientKey }),
+        idempotency_key: `password-${personId}`,
+      })
+      .returningAll()
+      .executeTakeFirstOrThrow();
+    const order = await tdb.appDb
+      .insertInto("database_password_order")
+      .values({
+        external_account_id: account.id,
+        person_id: personId,
+        grant_id: grantId,
+        task_id: task.id,
+        access_period: 1,
+        ordered_at: clock.now(),
+        reason: "password_first",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await offboardPerson(
+      tdb.appDb,
+      admin,
+      holder.personId,
+      { justification: "Contract ended" },
+      { clock, outbox, connectorSchemas: {} },
+    );
+    await reactivatePerson(tdb.appDb, admin, holder.personId, {
+      clock,
+      outbox,
+      connectorSchemas: {},
+    });
+    const result = await tdb.appDb
+      .selectFrom("database_password_order")
+      .select("closed_at")
+      .where("id", "=", order.id)
+      .executeTakeFirstOrThrow();
+    expect(result.closed_at).toEqual(clock.now());
+    const systems = loadConfig(
+      { DOPUSK_ENV: "test" },
+      {
+        yaml: JSON.stringify({
+          app: { baseUrl: "https://dopusk.example.com" },
+          auth: {
+            identitySystem: "pkg-db",
+            providers: [
+              {
+                id: "keycloak",
+                name: "Keycloak",
+                type: "oidc",
+                issuer: "https://idp.example.com/realms/main",
+                clientId: "dopusk-web",
+                clientSecretEnv: "DOPUSK_OIDC_CLIENT_SECRET",
+              },
+            ],
+          },
+          systems: [
+            {
+              code: "pkg-db",
+              name: "Package Database",
+              type: "postgres",
+              connection: {
+                accounts: "jit",
+                roles: ["app_ro"],
+                auth: { provider: "yandex_mdb", clusterId: "pkg-cluster", method: "password" },
+              },
+            },
+          ],
+        }),
+      },
+    ).systems;
+    let writes = 0;
+    const handler = createOutboxRegistry()
+      .register("issue_database_password", {
+        execute: (input, ctx) =>
+          issueDatabasePassword(input, ctx, {
+            systems,
+            emailEnabled: true,
+            write: async ({ beforeWrite }) => {
+              const refusal = await beforeWrite();
+              if (refusal) return { refused: refusal };
+              writes += 1;
+              return { password: "FixturePassword0123456789abcdefgh", writeKey: "fixture-write" };
+            },
+            notifyIssued: async () => 1,
+          }),
+      })
+      .getInternal("issue_database_password");
+    if (!handler) throw new Error("Missing issue_database_password handler");
+    await expect(
+      handler.execute(task, {
+        db: tdb.appDb,
+        clock,
+        signal: new AbortController().signal,
+        attempt: 1,
+        retryCount: 0,
+        retryLimit: 2,
+      }),
+    ).rejects.toMatchObject({ kind: "permanent", code: "grant_not_active" });
+    expect(writes).toBe(0);
+    expect(
+      await tdb.appDb
+        .selectFrom("database_password_pickup")
+        .select("order_id")
+        .where("order_id", "=", order.id)
+        .execute(),
+    ).toHaveLength(0);
+    await expect(
+      pickupDatabasePassword(tdb.appDb, holder, Number(order.id), { systems, clock }),
+    ).rejects.toMatchObject({ code: "not_found" });
+  });
 
   it("T8 ends the packages of an offboarded person and moves them with a merge unless both hold one", async () => {
     const bundle = await newBundle([

@@ -85,6 +85,9 @@ export const notify = {
     "{system}は{date}に{credentialName}を拒否しました。認証情報をローテーションして再試行してください。",
 
   "notify.vpn.device_created.title": "VPNデバイスを作成しました：{resource}",
+  "notify.database_password.issued.title": "データベースのパスワードを発行しました：{system}",
+  "notify.database_password.issued.body":
+    "{date}に{username}のパスワードを発行しました。申請していない場合は管理者に連絡してください。",
   "notify.vpn.device_created.body":
     "{date}にデバイス「{deviceName}」が追加されました。心当たりがない場合は、マイアクセスで取り上げてください。",
 

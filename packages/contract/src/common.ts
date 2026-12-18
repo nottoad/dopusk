@@ -128,6 +128,12 @@ export const REJECTION_REASONS = [
   "protected_account",
   "no_external_account",
   "grant_not_active",
+  "password_reissue_off",
+  "password_order_pending",
+  "mail_not_configured",
+  "email_missing",
+  "yandex_mdb_user_conflict",
+  "yandex_mdb_auth_method_mismatch",
   "vpn_endpoint_unknown",
   "vpn_device_limit",
   "account_linked",
@@ -381,6 +387,7 @@ export const revokeReasonSchema = z.enum(["expired", "manual", "given_up", "offb
 export type RevokeReason = z.infer<typeof revokeReasonSchema>;
 
 export const connectorErrorReasonSchema = z.enum([
+  "grant_not_active",
   "last_group_owner",
   "account_missing",
   "group_missing",
@@ -420,6 +427,7 @@ export const outboxOperationSchema = z.enum([
   "sync_grant",
   "issue_vpn_profile",
   "issue_credential",
+  "issue_database_password",
   "ensure_account",
   "disable_account",
   "apply_entitlement",

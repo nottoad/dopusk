@@ -565,6 +565,18 @@ export const ROUTES = {
     access: "holder_or_admin",
     caller: "holder, admin",
   },
+  "databasePassword.order": {
+    method: "POST",
+    path: "/api/grants/:id/database-password",
+    access: "holder",
+    caller: "holder",
+  },
+  "databasePassword.pickup": {
+    method: "POST",
+    path: "/api/database-passwords/:id/pickup",
+    access: "holder",
+    caller: "holder",
+  },
   "serviceCredentials.issue": {
     method: "POST",
     path: "/api/grants/:id/credential",

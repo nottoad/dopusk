@@ -79,6 +79,9 @@ export const notify = {
     "系统 {system} 于 {date} 拒绝了 {credentialName}。轮换该凭据后重试。",
 
   "notify.vpn.device_created.title": "VPN 设备已创建：{resource}",
+  "notify.database_password.issued.title": "数据库密码已签发：{system}",
+  "notify.database_password.issued.body":
+    "已于 {date} 为 {username} 签发密码。如果您没有申请，请联系管理员。",
   "notify.vpn.device_created.body":
     "设备“{deviceName}”已于 {date} 添加。如果不认识该设备，在“我的权限”中将其回收。",
 

@@ -1502,6 +1502,22 @@ export function createContractMocks(options: ContractMockOptions = {}): Contract
         HttpResponse.json(createTaskAccepted({ taskId: allocateTaskId() }), { status: 202 }),
     ),
 
+    "databasePassword.order": http.post(url("databasePassword.order"), () => {
+      const err = maybeScenarioError("databasePassword.order");
+      if (err) return err;
+      return HttpResponse.json(createTaskAccepted({ taskId: allocateTaskId() }), { status: 202 });
+    }),
+
+    "databasePassword.pickup": http.post(
+      url("databasePassword.pickup"),
+      () =>
+        maybeScenarioError("databasePassword.pickup") ??
+        HttpResponse.json(
+          { sealed: "AgAA".repeat(384) },
+          { headers: { "cache-control": "no-store" } },
+        ),
+    ),
+
     "serviceCredentials.issue": http.post(url("serviceCredentials.issue"), () => {
       const err = maybeScenarioError("serviceCredentials.issue");
       if (err) return err;

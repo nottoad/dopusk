@@ -19,6 +19,17 @@ const SAMPLE_EXPIRES = "2027-02-25T00:00:00.000Z";
 function makeSampleEvents(): NotifyEventInput[] {
   return [
     {
+      event: "database_password.issued",
+      dedupeKey: "evt-database-password",
+      payload: {
+        credentialId: "301",
+        grantId: "302",
+        systemName: "Database",
+        username: "sam",
+        occurredAt: SAMPLE_DATE,
+      },
+    },
+    {
       event: "vpn.device_created",
       dedupeKey: "evt-vpn-device",
       payload: {
@@ -874,7 +885,11 @@ notify:
         return out;
       });
 
-      const emailOnly = new Set(["request.submitted", "vpn.device_created"]);
+      const emailOnly = new Set([
+        "request.submitted",
+        "vpn.device_created",
+        "database_password.issued",
+      ]);
       for (const item of results) {
         expect(item.res.status).toBe(emailOnly.has(item.event) ? "unrouted" : "enqueued");
       }

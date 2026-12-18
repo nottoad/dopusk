@@ -53,6 +53,7 @@ import { createCatalogHandlers } from "./catalog";
 import { createCatalogReadHandlers } from "./catalog/read";
 import { createCatalogImportHandlers } from "./catalog-import";
 import { createCatalogImportMembersHandlers } from "./catalog-import/members";
+import { createDatabasePasswordHandlers } from "./database-password";
 import { createDriftHandlers } from "./drift";
 import { createExtensionHandlers } from "./extension";
 import { createGovernanceHandlers } from "./governance";
@@ -807,6 +808,14 @@ export function createApp(deps: ApiDeps): ApiApp {
       secretValues,
     }),
     ...createServiceCredentialHandlers({
+      db: deps.db,
+      config: deps.config,
+      clock,
+      outbox,
+      resolveRequestActor,
+      secretValues,
+    }),
+    ...createDatabasePasswordHandlers({
       db: deps.db,
       config: deps.config,
       clock,

@@ -982,6 +982,7 @@ export function createApiAuth(options: CreateApiAuthOptions) {
                   sub,
                   personId: check.personId,
                   login: pending?.preferredUsername ?? null,
+                  clock,
                 });
               }
               if (sub && pending?.system === config.auth.identitySystem) {

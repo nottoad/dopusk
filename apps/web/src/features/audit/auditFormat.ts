@@ -131,6 +131,9 @@ export const AUDIT_ACTION_KEYS: Readonly<Record<AuditAction, TranslationKey>> = 
   [AUDIT_ACTION.SERVICE_IDENTITY_RETIRED]: "audit.action.serviceIdentityRetired",
   [AUDIT_ACTION.SERVICE_CREDENTIAL_ISSUED]: "audit.action.serviceCredentialIssued",
   [AUDIT_ACTION.SERVICE_CREDENTIAL_DELIVERED]: "audit.action.serviceCredentialDelivered",
+  [AUDIT_ACTION.DATABASE_PASSWORD_ISSUED]: "audit.action.databasePasswordIssued",
+  [AUDIT_ACTION.DATABASE_PASSWORD_DELIVERED]: "audit.action.databasePasswordDelivered",
+  [AUDIT_ACTION.DATABASE_PASSWORD_REFUSED]: "audit.action.databasePasswordRefused",
 };
 
 export const FILTERABLE_AUDIT_ACTIONS: readonly AuditAction[] = AUDIT_ACTIONS;

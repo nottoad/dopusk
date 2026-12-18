@@ -38,6 +38,7 @@ import { asApprovalClass, toTerm } from "../catalog/service";
 import type { Clock } from "../clock";
 import { findSystemConnection } from "../connector-schemas";
 import { AppError } from "../errors";
+import { resolveNotificationMailboxes } from "../notification-mailboxes";
 import { requireRequestPrincipal } from "../requests/common";
 import { getSettings } from "../settings";
 import { lastRevokeErrors } from "./revoke-errors";
@@ -47,6 +48,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export interface GrantReadOptions {
   clock?: Clock;
   systems?: readonly SystemConfig[];
+  emailEnabled?: boolean;
 }
 
 interface ActiveGrantCursor {
@@ -69,7 +71,7 @@ function pageLimit(limit: number | undefined): number {
   return Math.min(Math.max(1, limit ?? DEFAULT_LIST_LIMIT), MAX_LIST_LIMIT);
 }
 
-function isEffectiveGrant(
+export function isEffectiveGrant(
   row: Pick<Selectable<AccessGrant>, "status" | "valid_from" | "expires_at">,
   now: Date,
 ): boolean {
@@ -253,6 +255,7 @@ export async function listMyGrants(
       "target_system.connector_type",
       eb.ref("external_account.external_id").as("kubernetes_username"),
       eb.ref("database_account.external_id").as("database_login"),
+      eb.ref("database_account.id").as("database_account_id"),
       eb.ref("target_system.code").as("system_code"),
       eb.ref("target_system.name").as("system_name"),
       eb.ref("target_system.mark").as("system_mark"),
@@ -288,6 +291,51 @@ export async function listMyGrants(
   const rows = await builder.limit(limit + 1).execute();
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;
+  const passwordAccounts =
+    principal.kind === "user"
+      ? page
+          .filter((row) => {
+            if (row.person_id !== String(principal.personId) || !isEffectiveGrant(row, now))
+              return false;
+            const connection = postgresConnectionSchema.safeParse(
+              findSystemConnection(options.systems, row.system_code, row.connector_type),
+            );
+            return (
+              connection.success &&
+              connection.data.auth?.provider === "yandex_mdb" &&
+              connection.data.auth.method === "password"
+            );
+          })
+          .map((row) => row.database_account_id)
+          .filter((id): id is string => id !== null)
+      : [];
+  const [passwordStates, mailboxes] = await Promise.all([
+    passwordAccounts.length === 0
+      ? Promise.resolve([])
+      : db
+          .selectFrom("yandex_mdb_password_state as state")
+          .select([
+            "state.external_account_id",
+            "state.role_oid",
+            sql<Date | null>`(SELECT max(delivered_at) FROM database_password_order WHERE external_account_id = state.external_account_id)`.as(
+              "last_delivered_at",
+            ),
+            sql<boolean>`EXISTS (SELECT 1 FROM database_password_order WHERE external_account_id = state.external_account_id AND access_period = state.access_period AND delivered_at IS NOT NULL)`.as(
+              "delivered_in_period",
+            ),
+            sql<boolean>`EXISTS (SELECT 1 FROM database_password_order AS orders JOIN outbox_task AS task ON task.id = orders.task_id LEFT JOIN database_password_pickup AS pickup ON pickup.order_id = orders.id WHERE orders.external_account_id = state.external_account_id AND orders.closed_at IS NULL AND orders.delivered_at IS NULL AND task.status <> 'failed' AND (orders.issued_at IS NULL OR pickup.expires_at > ${now}))`.as(
+              "pending",
+            ),
+          ])
+          .where("state.external_account_id", "in", passwordAccounts)
+          .execute(),
+    passwordAccounts.length > 0 && options.emailEnabled === true
+      ? resolveNotificationMailboxes(db, [String(principal.personId)])
+      : Promise.resolve(new Map()),
+  ]);
+  const passwordByAccount = new Map(
+    passwordStates.map((state) => [state.external_account_id, state]),
+  );
   const revokeErrors = await lastRevokeErrors(
     db,
     page.filter((row) => row.status === "revoking").map((row) => row.id),
@@ -395,6 +443,9 @@ export async function listMyGrants(
         : undefined;
     const databaseAuth = postgres?.data?.auth;
     const role = databaseAuth?.provider === "yandex_mdb" ? externalObject(row.external_ref) : null;
+    const passwordState = row.database_account_id
+      ? passwordByAccount.get(row.database_account_id)
+      : undefined;
     const databaseConnection: MyGrant["databaseConnection"] =
       databaseAuth?.provider === "yandex_mdb" && role
         ? {
@@ -405,13 +456,28 @@ export async function listMyGrants(
             directTls: { mode: "verify-full", caUrl: YANDEX_MDB_CA_URL },
             ...(databaseAuth.databases !== undefined ? { databases: databaseAuth.databases } : {}),
             role,
-            auth: {
-              method: "iam",
-              ...(row.database_login ? { login: row.database_login } : {}),
-              ...(databaseAuth.federationId !== undefined
-                ? { federationId: databaseAuth.federationId }
-                : {}),
-            },
+            auth:
+              databaseAuth.method === "password"
+                ? {
+                    method: "password",
+                    ...(row.database_login ? { login: row.database_login } : {}),
+                    ...(passwordState?.last_delivered_at
+                      ? { lastDeliveredAt: passwordState.last_delivered_at.toISOString() }
+                      : {}),
+                    canOrder:
+                      !!passwordState?.role_oid &&
+                      !passwordState.pending &&
+                      (databaseAuth.reissue !== "once" || !passwordState.delivered_in_period) &&
+                      row.holder_status === "active" &&
+                      mailboxes.size === 1,
+                  }
+                : {
+                    method: "iam",
+                    ...(row.database_login ? { login: row.database_login } : {}),
+                    ...(databaseAuth.federationId !== undefined
+                      ? { federationId: databaseAuth.federationId }
+                      : {}),
+                  },
           }
         : undefined;
     const holder: PersonSummary | undefined = isOwnGrant

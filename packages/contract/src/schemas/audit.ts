@@ -96,6 +96,9 @@ export const AUDIT_ACTION = {
   SERVICE_IDENTITY_RETIRED: "service_identity.retired",
   SERVICE_CREDENTIAL_ISSUED: "service_credential.issued",
   SERVICE_CREDENTIAL_DELIVERED: "service_credential.delivered",
+  DATABASE_PASSWORD_ISSUED: "database_password.issued",
+  DATABASE_PASSWORD_DELIVERED: "database_password.delivered",
+  DATABASE_PASSWORD_REFUSED: "database_password.refused",
 } as const;
 
 export type AuditAction = (typeof AUDIT_ACTION)[keyof typeof AUDIT_ACTION];
@@ -186,6 +189,9 @@ export const AUDIT_ACTIONS = [
   AUDIT_ACTION.SERVICE_IDENTITY_RETIRED,
   AUDIT_ACTION.SERVICE_CREDENTIAL_ISSUED,
   AUDIT_ACTION.SERVICE_CREDENTIAL_DELIVERED,
+  AUDIT_ACTION.DATABASE_PASSWORD_ISSUED,
+  AUDIT_ACTION.DATABASE_PASSWORD_DELIVERED,
+  AUDIT_ACTION.DATABASE_PASSWORD_REFUSED,
 ] as const;
 
 export const auditActionSchema = z.enum(AUDIT_ACTIONS);

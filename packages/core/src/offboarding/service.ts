@@ -25,6 +25,7 @@ import { isUserBanned, requireAdmin } from "../auth";
 import { revokeBundleGrantsForOffboarding } from "../bundles/grants";
 import { recalculateRequestStatuses } from "../catalog/request-status";
 import type { Clock } from "../clock";
+import { closePasswordOrdersForPerson } from "../database-password/close";
 import { AppError } from "../errors";
 import { revokeGrantDevices } from "../grants/devices";
 import { releaseLiveSources } from "../grants/sources";
@@ -1178,6 +1179,8 @@ export async function runOffboarding(
     "first",
     now,
   );
+  // Expiry and sync_grant also lock grants before closing orders.
+  await closePasswordOrdersForPerson(trx, person.id, now);
 
   const personRequests = await trx
     .selectFrom("request")

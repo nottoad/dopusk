@@ -165,6 +165,12 @@ import {
   updateEntitlementBodySchema,
 } from "./schemas/catalog";
 import {
+  type DatabasePasswordOrderBody,
+  type DatabasePasswordPickupResponse,
+  databasePasswordOrderBodySchema,
+  databasePasswordPickupResponseSchema,
+} from "./schemas/database-password";
+import {
   type DriftAcceptResponse,
   type DriftEnforceAccountResponse,
   type DriftListQuery,
@@ -745,6 +751,14 @@ export interface ContractHandlers {
     VpnDevicesResponse
   >;
   "vpn.revokeDevice": RouteHandler<HandlerBaseContext & { params: { id: number } }, TaskAccepted>;
+  "databasePassword.order": RouteHandler<
+    HandlerBaseContext & { params: { id: number }; body: DatabasePasswordOrderBody },
+    TaskAccepted
+  >;
+  "databasePassword.pickup": RouteHandler<
+    HandlerBaseContext & { params: { id: number } },
+    DatabasePasswordPickupResponse
+  >;
   "serviceCredentials.issue": RouteHandler<
     HandlerBaseContext & { params: { id: number }; body: IssueServiceCredentialBody },
     TaskAccepted
@@ -1777,6 +1791,28 @@ function registerRoutes(
       async ({ request, headers, params, status }) =>
         status(202, await getHandler("vpn.revokeDevice")({ request, headers, params })),
       { params: grantIdParamsSchema, response: withErrors(202, taskAcceptedSchema) },
+    )
+    .post(
+      "/grants/:id/database-password",
+      async ({ request, headers, params, body, status }) =>
+        status(202, await getHandler("databasePassword.order")({ request, headers, params, body })),
+      {
+        params: grantIdParamsSchema,
+        body: databasePasswordOrderBodySchema,
+        response: withErrors(202, taskAcceptedSchema),
+      },
+    )
+    .post(
+      "/database-passwords/:id/pickup",
+      async ({ request, headers, params, set }) => {
+        const result = await getHandler("databasePassword.pickup")({ request, headers, params });
+        set.headers["cache-control"] = "no-store";
+        return result;
+      },
+      {
+        params: grantIdParamsSchema,
+        response: withErrors(200, databasePasswordPickupResponseSchema),
+      },
     )
     .post(
       "/grants/:id/credential",

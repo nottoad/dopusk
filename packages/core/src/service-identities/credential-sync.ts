@@ -146,7 +146,7 @@ export async function syncServiceCredentialGrant(
       .set({ person_id: null })
       .where("id", "=", existingAccount.id)
       .execute();
-    await clearPasswordAccountInstance(trx, existingAccount.id);
+    await clearPasswordAccountInstance(trx, existingAccount.id, now);
   }
 
   const targetAccount = await trx
@@ -177,7 +177,7 @@ export async function syncServiceCredentialGrant(
       .where("id", "=", targetAccount.id)
       .execute();
     if (targetAccount.person_id !== person.id)
-      await clearPasswordAccountInstance(trx, targetAccount.id);
+      await clearPasswordAccountInstance(trx, targetAccount.id, now);
     externalAccountId = targetAccount.id;
   } else {
     const inserted = await trx

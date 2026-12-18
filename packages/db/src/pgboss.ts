@@ -4,6 +4,7 @@ export const OUTBOX_OPERATIONS = [
   "sync_grant",
   "issue_vpn_profile",
   "issue_credential",
+  "issue_database_password",
   "ensure_account",
   "disable_account",
   "apply_entitlement",

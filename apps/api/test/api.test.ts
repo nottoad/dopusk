@@ -411,6 +411,7 @@ describe("API scaffold", () => {
         "NODE_ENV=production",
         ...Object.entries(TEST_ENV).map(([key, value]) => `${key}=${value}`),
         `DOPUSK_CONFIG=${resolve(import.meta.dir, "../../../config.example.yaml")}`,
+        "DOPUSK_DATABASE_URL=postgres://user:pass@127.0.0.1:1/dopusk",
         "DOPUSK_HOST=127.0.0.1",
         "DOPUSK_PORT=0",
         "DOPUSK_METRICS_PORT=0",
@@ -459,6 +460,8 @@ describe("API scaffold", () => {
     try {
       const port = await waitForPort();
       const baseUrl = `http://127.0.0.1:${port}`;
+
+      expect((await fetch(`${baseUrl}/readyz`)).status).toBe(503);
 
       const indexRes = await fetch(`${baseUrl}/`);
       expect(indexRes.status).toBe(200);

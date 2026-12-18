@@ -172,7 +172,7 @@ export async function changeManualAccountLink(
         });
       }
       if (change === "link") {
-        await setExternalAccountPerson(trx, account.id, person.id);
+        await setExternalAccountPerson(trx, account.id, person.id, clock.now());
       } else {
         await unlinkExternalAccount(trx, {
           accountId: account.id,

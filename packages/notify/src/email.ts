@@ -1,4 +1,3 @@
-import { parseMailbox } from "@dopusk/config";
 import { translate } from "@dopusk/i18n";
 import { z } from "zod";
 import type { RenderedNotification } from "./render";
@@ -16,12 +15,6 @@ const HTML_ESCAPES: Readonly<Record<string, string>> = {
   '"': "&quot;",
   "'": "&#39;",
 };
-
-// A stored address with a display name is not a deliverable one: the name comes from the person row.
-export function plainAddress(email: string | null | undefined): string | undefined {
-  const mailbox = email ? parseMailbox(email) : undefined;
-  return mailbox !== undefined && mailbox.name === undefined ? mailbox.address : undefined;
-}
 
 // An email row carries its mailbox next to the event fields: the address and everyone who
 // shares it, so the one email still goes out while any of them may see its subject.

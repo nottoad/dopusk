@@ -1,7 +1,7 @@
 import type { AppConfig } from "@dopusk/config";
-import { TaskError } from "@dopusk/core";
+import { plainNotificationAddress, TaskError } from "@dopusk/core";
 import { type Locale, translate } from "@dopusk/i18n";
-import { escapeHtml, plainAddress } from "./email";
+import { escapeHtml } from "./email";
 import { type CreateSmtpSenderOptions, createSmtpSender, type SmtpSenderConfig } from "./smtp";
 
 const PROTOCOL_NAMES = {
@@ -38,7 +38,7 @@ export function createSecretEmailSender(
       }
 
       const { to, locale, protocol, profile, qrPng, messageId } = message;
-      const address = plainAddress(to);
+      const address = plainNotificationAddress(to);
       if (address === undefined) {
         throw new TaskError("permanent", "VPN profile recipient is unavailable", {
           code: "recipient_unavailable",

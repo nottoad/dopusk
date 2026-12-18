@@ -70,7 +70,7 @@ export function DatabaseConnectionSection({
   const databaseIndex = selectedIndex === -1 ? 0 : selectedIndex;
   const database = databases?.[databaseIndex];
   const signInCommand =
-    auth.federationId && YANDEX_CLUSTER_ID_RE.test(auth.federationId)
+    auth.method === "iam" && auth.federationId && YANDEX_CLUSTER_ID_RE.test(auth.federationId)
       ? `yc init --federation-id=${auth.federationId}`
       : undefined;
   const connectCommand =
@@ -148,7 +148,7 @@ export function DatabaseConnectionSection({
 
         <div className="col gap-ui-8 min-w-0">
           <p className="b m-0">{t("myAccess.connection.cliTitle")}</p>
-          {auth.federationId ? (
+          {auth.method === "iam" && auth.federationId ? (
             <>
               <p className="m-0">{t("myAccess.connection.signIn")}</p>
               {signInCommand ? (

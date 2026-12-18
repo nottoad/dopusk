@@ -445,6 +445,12 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `protected_account` | A protected account cannot be changed | Reconciliation |
 | `no_external_account` | The drift item has no account in the system | Same |
 | `grant_not_active` | The access is no longer active | Reconciliation, revoke dialog, extension approval |
+| `password_reissue_off` | A password has already been delivered during this access period | Database password order |
+| `password_order_pending` | A password order is already in progress | Database password order |
+| `mail_not_configured` | Email delivery is not configured | Database password order |
+| `email_missing` | Your account has no usable email address | Database password order |
+| `password_first` | First password in this access period | Database password audit |
+| `password_reissue` | Replacement password | Database password audit |
 | `vpn_endpoint_unknown` | Profile delivery is unavailable for this VPN endpoint | My access, person card |
 | `vpn_device_limit` | Remove a VPN device before sending a new profile | Same |
 | `account_linked` | The account is already linked to a person | Reconciliation |

@@ -35,6 +35,7 @@ import {
   audit,
   type Clock,
   clearPasswordAccountInstance,
+  closePasswordOrdersForAccount,
   extractOffboardingDirectRoleResult,
   extractOffboardingMembershipResult,
   filterInScopeSnapshotMemberships,
@@ -229,6 +230,9 @@ async function ensurePasswordAccount(
       throw new TaskError("permanent", "The cluster user belongs to another person", {
         code: "yandex_mdb_user_conflict",
       });
+    if (existing && existing.person_id !== person.id) {
+      await closePasswordOrdersForAccount(trx, existing.id, ctx.clock.now());
+    }
     const account = existing
       ? await trx
           .updateTable("external_account")
@@ -273,7 +277,6 @@ async function ensurePasswordAccount(
           cluster_id: parsed.data.auth?.provider === "yandex_mdb" ? parsed.data.auth.clusterId : "",
           name: prepared.name,
           role_oid: proof.roleOid,
-          access_period: 0,
           sessions_ended: true,
           deferred_entitlement_ids: [],
           end_requested: false,
@@ -307,6 +310,7 @@ async function ensurePasswordAccount(
           personId: person.id,
           externalId: prepared.name,
           createdByDopusk: true,
+          authMethod: "password",
         },
       },
       { clock: ctx.clock, secretValues: deps.secretValues ?? [] },
@@ -1358,7 +1362,7 @@ export function registerAccountHandlers(
               })
               .where("id", "=", existingByExternal.id)
               .execute();
-            await clearPasswordAccountInstance(trx, existingByExternal.id);
+            await clearPasswordAccountInstance(trx, existingByExternal.id, ctx.clock.now());
             accountId = existingByExternal.id;
           } else {
             createdByDopusk = ensured.result === "changed";

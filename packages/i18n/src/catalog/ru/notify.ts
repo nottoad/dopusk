@@ -86,6 +86,9 @@ export const notify = {
     "Система {system} отклонила {credentialName} {date}. Обновите секрет и\u00a0повторите.",
 
   "notify.vpn.device_created.title": "Создано устройство VPN: {resource}",
+  "notify.database_password.issued.title": "Выдан пароль базы данных: {system}",
+  "notify.database_password.issued.body":
+    "Для {username} выдан пароль: {date}. Если вы\u00a0его не\u00a0заказывали, обратитесь к\u00a0администратору.",
   "notify.vpn.device_created.body":
     "Устройство «{deviceName}» добавлено {date}. Если вы его не\u00a0узнаёте, отзовите его в\u00a0разделе «Мои доступы».",
 

@@ -8,6 +8,7 @@ import {
 import {
   canPersonSee,
   type OutboxOperationRegistration,
+  plainNotificationAddress,
   readDefaultLanguage,
   TaskError,
   type VisibilitySubject,
@@ -16,7 +17,7 @@ import {
 import { parseLocale } from "@dopusk/i18n";
 import { getMeter } from "@dopusk/observability";
 import { type CreateAdapterOptions, createNotificationAdapter, type FetchFn } from "./adapters";
-import { type EmailMailbox, mailboxOf, plainAddress, renderEmail } from "./email";
+import { type EmailMailbox, mailboxOf, renderEmail } from "./email";
 import { visibilitySubjectOf } from "./events";
 import { renderNotification } from "./render";
 import { createSmtpSender, type EmailSender } from "./smtp";
@@ -138,7 +139,7 @@ export function createNotifyOutboxHandler(
           .orderBy("person.id")
           .execute();
         const reachable = people.flatMap((person) => {
-          const address = plainAddress(person.email);
+          const address = plainNotificationAddress(person.email);
           return person.status === "active" &&
             address !== undefined &&
             address.toLowerCase() === mailbox.address

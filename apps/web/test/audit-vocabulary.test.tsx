@@ -115,6 +115,9 @@ const BACKEND_AUDIT_ACTIONS = [
   "service_identity.retired",
   "service_credential.issued",
   "service_credential.delivered",
+  "database_password.issued",
+  "database_password.delivered",
+  "database_password.refused",
 ] as const;
 
 const BACKEND_OBJECT_TYPES = [

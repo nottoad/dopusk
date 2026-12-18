@@ -62,11 +62,19 @@ const myGrantSchema = z.object({
       }),
       databases: z.array(z.string().min(1)).min(1).optional(),
       role: z.string().min(1),
-      auth: z.strictObject({
-        method: z.literal("iam"),
-        login: z.string().min(1).optional(),
-        federationId: z.string().min(1).optional(),
-      }),
+      auth: z.discriminatedUnion("method", [
+        z.strictObject({
+          method: z.literal("iam"),
+          login: z.string().min(1).optional(),
+          federationId: z.string().min(1).optional(),
+        }),
+        z.strictObject({
+          method: z.literal("password"),
+          login: z.string().min(1).optional(),
+          lastDeliveredAt: isoDatetimeSchema.optional(),
+          canOrder: z.boolean(),
+        }),
+      ]),
     })
     .optional(),
   validFrom: isoDatetimeSchema,

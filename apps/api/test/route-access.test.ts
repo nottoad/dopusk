@@ -153,6 +153,20 @@ systems:
     secrets:
       token: GL_ROUTES_TOKEN
     reconcileCeiling: observe
+  - code: password-order
+    name: Password order
+    type: postgres
+    connection:
+      accounts: jit
+      roles: [app_ro]
+      auth: { provider: yandex_mdb, clusterId: clusterorder, method: password }
+  - code: password-pickup
+    name: Password pickup
+    type: postgres
+    connection:
+      accounts: jit
+      roles: [app_ro]
+      auth: { provider: yandex_mdb, clusterId: clusterpickup, method: password }
   - code: kubernetes
     name: Kubernetes
     type: kubernetes
@@ -198,6 +212,10 @@ panelSystems:
   allowedHosts:
     - gitlab.example.com
 notify:
+  email:
+    enabled: true
+    from: dopusk@example.com
+    smtp: { host: smtp.example.com, port: 587, security: starttls }
   channels:
     - name: test-log
       adapter: log
@@ -214,7 +232,7 @@ describe("Route access matrix over the contract", () => {
   let app: ApiApp;
   let config: AppConfig;
   const clock = new ManualClock("2026-09-01T10:00:00.000Z");
-  const cookies = {} as Record<Role, string>;
+  const cookies = {} as Record<Role | "admin2", string>;
   const ids: Record<string, string> = {};
   let probes: Record<RouteKey, ProbeSet>;
 
@@ -531,6 +549,8 @@ describe("Route access matrix over the contract", () => {
     const kcId = await systemId("keycloak");
     const glId = await systemId("gitlab");
     const sshId = await systemId("ssh-lab");
+    const passwordOrderId = await systemId("password-order");
+    const passwordPickupId = await systemId("password-pickup");
     await db
       .updateTable("target_system")
       .set({
@@ -1136,7 +1156,7 @@ describe("Route access matrix over the contract", () => {
       false,
       ["sign"],
     );
-    for (const role of ROLES) {
+    for (const role of [...ROLES, "admin2"] as const) {
       const token = `routes-session-${role}`;
       await db
         .insertInto("auth_session")
@@ -1311,6 +1331,93 @@ describe("Route access matrix over the contract", () => {
         .execute();
       ids[`svcCredGrant-${ownerKey}`] = svcGrant.id;
       ids[`svcCredRow-${ownerKey}`] = svcCred.id;
+    }
+
+    for (const [kind, systemId, clusterId] of [
+      ["order", passwordOrderId, "clusterorder"],
+      ["pickup", passwordPickupId, "clusterpickup"],
+    ] as const) {
+      const entitlement = await db
+        .insertInto("entitlement")
+        .values({
+          system_id: systemId,
+          code: `password-${kind}`,
+          name: `Password ${kind}`,
+          external_ref: JSON.stringify({ object: "app_ro" }),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const holders = kind === "pickup" ? [...ROLES, "other", "admin2"] : [...ROLES, "other"];
+      for (const holder of holders) {
+        const account = await db
+          .insertInto("external_account")
+          .values({
+            system_id: systemId,
+            person_id: ids[holder] ?? "",
+            external_id: `password-${kind}-${holder}`,
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow();
+        await db
+          .insertInto("yandex_mdb_password_state")
+          .values({
+            external_account_id: account.id,
+            cluster_id: clusterId,
+            name: `password-${kind}-${holder}`,
+            role_oid: 12345,
+            access_period: 1,
+          })
+          .execute();
+        const grant = await db
+          .insertInto("access_grant")
+          .values({
+            person_id: ids[holder] ?? "",
+            entitlement_id: entitlement.id,
+            origin: "import",
+            status: "active",
+            valid_from: new Date(now.getTime() - DAY_MS),
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow();
+        ids[`password-${kind}-grant-${holder}`] = grant.id;
+        if (kind === "pickup") {
+          const task = await db
+            .insertInto("outbox_task")
+            .values({
+              operation: "issue_database_password",
+              grant_id: grant.id,
+              idempotency_key: `password-pickup-${holder}`,
+              status: "done",
+              finished_at: now,
+            })
+            .returning("id")
+            .executeTakeFirstOrThrow();
+          const order = await db
+            .insertInto("database_password_order")
+            .values({
+              external_account_id: account.id,
+              person_id: ids[holder] ?? "",
+              grant_id: grant.id,
+              task_id: task.id,
+              access_period: 1,
+              ordered_at: now,
+              issued_at: now,
+              reason: "password_first",
+            })
+            .returning("id")
+            .executeTakeFirstOrThrow();
+          await db
+            .insertInto("database_password_pickup")
+            .values({
+              order_id: order.id,
+              owner_person_id: ids[holder] ?? "",
+              sealed: Buffer.alloc(1150, 3),
+              expires_at: new Date(now.getTime() + 5 * 60_000),
+            })
+            .execute();
+          ids[`password-pickup-${holder}`] = order.id;
+        }
+      }
     }
 
     const governanceSystem = await db
@@ -1938,6 +2045,38 @@ describe("Route access matrix over the contract", () => {
       "vpn.revokeDevice": vpnHolderOrAdmin(
         (holder) => `/api/vpn/devices/${id(`vpnDevice-${holder}`)}`,
       ),
+      "databasePassword.order": Object.fromEntries(
+        ROLES.map((role) => [
+          role,
+          [
+            {
+              kind: "foreign",
+              path: `/api/grants/${id("password-order-grant-other")}/database-password`,
+              body: { recipientKey: Buffer.alloc(1216, 4).toString("base64url") },
+            },
+            {
+              kind: "mine",
+              path: `/api/grants/${id(`password-order-grant-${role}`)}/database-password`,
+              body: { recipientKey: Buffer.alloc(1216, 4).toString("base64url") },
+            },
+          ],
+        ]),
+      ) as ProbeSet,
+      "databasePassword.pickup": Object.fromEntries(
+        ROLES.map((role) => [
+          role,
+          [
+            {
+              kind: "foreign",
+              path: `/api/database-passwords/${id("password-pickup-other")}/pickup`,
+            },
+            {
+              kind: "mine",
+              path: `/api/database-passwords/${id(`password-pickup-${role}`)}/pickup`,
+            },
+          ],
+        ]),
+      ) as ProbeSet,
       "serviceCredentials.issue": {
         employee: [
           {
@@ -2207,6 +2346,47 @@ describe("Route access matrix over the contract", () => {
     });
   });
 
+  it("closes a password pickup when the API switches to IAM before the worker", async () => {
+    const iamConfig = loadConfig(TEST_ENV, {
+      profile: "api",
+      yaml: TEST_YAML.replace(
+        "clusterId: clusterpickup, method: password",
+        "clusterId: clusterpickup, method: iam",
+      ),
+      warn: () => {},
+    });
+    const iamApp = createApp({
+      config: iamConfig,
+      db,
+      clock,
+      auth: createApiAuth({ config: iamConfig, db, clock }),
+      boss,
+    });
+    const orderId = ids["password-pickup-admin2"] ?? "missing";
+    const claim = (api: ApiApp) =>
+      api.handle(
+        new Request(`http://localhost/api/database-passwords/${orderId}/pickup`, {
+          method: "POST",
+          headers: { cookie: cookies.admin2 },
+        }),
+      );
+
+    expect((await claim(iamApp)).status).toBe(404);
+    const order = await db
+      .selectFrom("database_password_order")
+      .select(["closed_at", "delivered_at"])
+      .where("id", "=", orderId)
+      .executeTakeFirstOrThrow();
+    expect(order).toEqual({ closed_at: clock.now(), delivered_at: null });
+    const pickup = await db
+      .selectFrom("database_password_pickup")
+      .select("order_id")
+      .where("order_id", "=", orderId)
+      .executeTakeFirst();
+    expect(pickup).toBeUndefined();
+    expect((await claim(app)).status).toBe(404);
+  });
+
   it("refuses SSH issuance for a foreign grant even when the caller is an admin", async () => {
     for (const role of ["employee", "admin"] as const) {
       const response = await app.handle(
@@ -2429,6 +2609,8 @@ describe("Route access matrix over the contract", () => {
             const envelope = errorEnvelopeSchema.safeParse(await res.json().catch(() => null));
             const [status, code] =
               route === "vpn.pickupProfile" ||
+              route === "databasePassword.order" ||
+              route === "databasePassword.pickup" ||
               route === "serviceCredentials.issue" ||
               route === "serviceCredentials.pickup" ||
               route === "serviceCredentials.list"
@@ -2439,6 +2621,11 @@ describe("Route access matrix over the contract", () => {
             }
           } else if (res.status >= 300 && res.status !== 304) {
             failures.push(`${label}: expected success, got ${res.status} ${await res.text()}`);
+          } else if (
+            route === "databasePassword.pickup" &&
+            res.headers.get("cache-control") !== "no-store"
+          ) {
+            failures.push(`${label}: expected Cache-Control: no-store`);
           }
         }
       }

@@ -28,7 +28,12 @@ function connection(overrides: Partial<DatabaseConnection> = {}): DatabaseConnec
     directTls: { mode: "verify-full", caUrl: CA_URL },
     databases: ["orders", "billing"],
     role: "app_readonly",
-    auth: { method: "iam", login: LOGIN, federationId: FEDERATION_ID, ...auth },
+    auth: {
+      method: "iam",
+      login: LOGIN,
+      federationId: FEDERATION_ID,
+      ...(auth?.method === "iam" ? auth : {}),
+    },
     ...rest,
   };
 }

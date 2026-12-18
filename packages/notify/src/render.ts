@@ -359,6 +359,18 @@ function renderByEvent<K extends NotificationEventName>(
         link: buildUiLink(baseUrl, "/admin/systems"),
       };
     }
+    case "database_password.issued": {
+      const p = payload as NotificationPayloadMap["database_password.issued"];
+      return {
+        title: translate(locale, "notify.database_password.issued.title", { system: p.systemName }),
+        body: renderBody(locale, "notify.database_password.issued.body", {
+          username: p.username,
+          date: formatDate(p.occurredAt, locale, "long"),
+        }),
+        linkLabel: translate(locale, "notify.link.openMyAccess"),
+        link: buildUiLink(baseUrl, "/access"),
+      };
+    }
     case "vpn.device_created": {
       const p = payload as NotificationPayloadMap["vpn.device_created"];
       return {

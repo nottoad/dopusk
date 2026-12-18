@@ -139,6 +139,17 @@ export {
 } from "./catalog-import/members";
 export type { Clock } from "./clock";
 export { getConnectorSchema, validateConfiguredConnections } from "./connector-schemas";
+export { cleanUpDatabasePasswordPickups } from "./database-password/cleanup";
+export {
+  closePasswordOrdersForAccount,
+  closePasswordOrdersForOtherMethods,
+} from "./database-password/close";
+export {
+  type IssueDatabasePasswordOptions,
+  issueDatabasePassword,
+} from "./database-password/issue";
+export { requestDatabasePassword } from "./database-password/order";
+export { pickupDatabasePassword } from "./database-password/pickup";
 export {
   acceptDrift,
   type DriftAccountProtectionInput,
@@ -213,6 +224,7 @@ export {
   getMetricsReport,
   parseBaselineSearchParams,
 } from "./metrics-report";
+export { plainNotificationAddress, resolveNotificationMailboxes } from "./notification-mailboxes";
 export {
   type AccountDirectRoleRemoval,
   approveOffboarding,

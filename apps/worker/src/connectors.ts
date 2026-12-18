@@ -67,7 +67,17 @@ export function createDefaultConnectorRegistry(
       createGoogleWorkspaceConnector(context, { ...forClock, ...forRequest }),
     [KUBERNETES_CONNECTOR_TYPE]: createKubernetesConnector,
     [POSTGRES_CONNECTOR_TYPE]: (context: ConnectorContext) =>
-      createPostgresConnector(context, { clock, yandexMdbLockUrl: options.yandexMdbLockUrl }),
+      createPostgresConnector(context, {
+        clock,
+        yandexMdbLockUrl: options.yandexMdbLockUrl,
+        clearPasswordPickup: async (client, accountId) => {
+          await client.query(
+            `DELETE FROM database_password_pickup
+             WHERE order_id IN (SELECT id FROM database_password_order WHERE external_account_id = $1)`,
+            [accountId],
+          );
+        },
+      }),
     [SENTRY_CONNECTOR_TYPE]: (context: ConnectorContext) =>
       createSentryConnector(context, clock ? { now: () => clock.now().getTime() } : undefined),
     [HEADSCALE_CONNECTOR_TYPE]: (context: ConnectorContext) =>
