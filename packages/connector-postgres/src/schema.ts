@@ -248,35 +248,56 @@ const yandexDatabaseNameSchema = z
     message: "Database name is reserved by Yandex Managed PostgreSQL",
   });
 
-export const yandexMdbAuthSchema = z.strictObject({
-  provider: z.literal("yandex_mdb"),
-  clusterId: z
-    .string()
-    .trim()
-    .regex(YANDEX_CLUSTER_ID_RE, "Expected a Yandex Managed PostgreSQL cluster ID"),
-  federationId: z
-    .string()
-    .trim()
-    .regex(YANDEX_CLUSTER_ID_RE, "Expected a Yandex Cloud federation ID")
-    .optional(),
-  connLimit: z.number().int().positive().default(10),
-  databases: z
-    .array(yandexDatabaseNameSchema)
-    .min(1, "Expected at least one database name")
-    .refine((names) => new Set(names).size === names.length, {
-      message: "Database names must be unique",
-    })
-    .optional(),
-  iamEndpoint: yandexEndpointSchema.optional(),
-  mdbEndpoint: yandexEndpointSchema.optional(),
-  organizationEndpoint: yandexEndpointSchema.optional(),
-  operationEndpoint: yandexEndpointSchema.optional(),
-});
+export const yandexMdbAuthSchema = z
+  .strictObject({
+    provider: z.literal("yandex_mdb"),
+    clusterId: z
+      .string()
+      .trim()
+      .regex(YANDEX_CLUSTER_ID_RE, "Expected a Yandex Managed PostgreSQL cluster ID"),
+    federationId: z
+      .string()
+      .trim()
+      .regex(YANDEX_CLUSTER_ID_RE, "Expected a Yandex Cloud federation ID")
+      .optional(),
+    connLimit: z.number().int().positive().default(10),
+    databases: z
+      .array(yandexDatabaseNameSchema)
+      .min(1, "Expected at least one database name")
+      .refine((names) => new Set(names).size === names.length, {
+        message: "Database names must be unique",
+      })
+      .optional(),
+    iamEndpoint: yandexEndpointSchema.optional(),
+    mdbEndpoint: yandexEndpointSchema.optional(),
+    organizationEndpoint: yandexEndpointSchema.optional(),
+    operationEndpoint: yandexEndpointSchema.optional(),
+    method: z.enum(["iam", "password"]).default("iam"),
+    reissue: z.enum(["repeatable", "once"]).optional(),
+  })
+  .superRefine((auth, ctx) => {
+    if (auth.method !== "password" && auth.reissue !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["reissue"],
+        message: "Reissue requires password authentication",
+      });
+    }
+    if (auth.method === "password" && auth.federationId !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["federationId"],
+        message: "Federation requires IAM authentication",
+      });
+    }
+  })
+  .transform((auth) =>
+    auth.method === "password"
+      ? { ...auth, reissue: auth.reissue ?? ("repeatable" as const) }
+      : auth,
+  );
 
-export const postgresAuthSchema = z.discriminatedUnion("provider", [
-  awsRdsIamAuthSchema,
-  yandexMdbAuthSchema,
-]);
+export const postgresAuthSchema = z.union([awsRdsIamAuthSchema, yandexMdbAuthSchema]);
 
 export const postgresRoleName = z
   .string()
@@ -347,7 +368,7 @@ export function createPostgresConnectorSchema(
     capabilities,
     secretKeys,
     ...(awsRdsIam ? { optionalSecretKeys: AWS_RDS_IAM_OPTIONAL_SECRET_KEYS } : {}),
-    ...(yandexMdb ? { namesAccountsByIamSubject: true } : {}),
+    ...(yandexMdbAuth?.method === "iam" ? { namesAccountsByIamSubject: true } : {}),
     ...(federation ? { iamSubjectFromFederation: true } : {}),
     externalRef: postgresExternalRef
       .refine(({ object }) => roles.has(object), {
