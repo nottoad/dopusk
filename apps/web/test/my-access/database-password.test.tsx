@@ -207,7 +207,7 @@ it("explains an expired pickup", async () => {
   );
 });
 
-it("stops a waiting order when the dialog closes", async () => {
+it("closing while the order waits never picks up the password", async () => {
   let releaseTask: (() => void) | undefined;
   let started = false;
   let pickups = 0;
