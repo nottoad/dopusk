@@ -713,6 +713,26 @@ test("only the holder can claim once and a new access period permits a new order
       { ...options, systems: repeatableSystems, outbox: createOutbox({ boss }) },
     );
     expect(repeated.taskId).toBeGreaterThan(0);
+    clock.advanceBy(1000);
+    await db
+      .updateTable("access_grant")
+      .set({ expires_at: clock.now() })
+      .where("id", "=", grant.id)
+      .execute();
+    const afterExpiry = await requestDatabasePassword(
+      db,
+      holder,
+      Number(secondGrant.id),
+      { recipientKey: Buffer.alloc(1216).toString("base64url") },
+      { ...options, systems: repeatableSystems, outbox: createOutbox({ boss }) },
+    );
+    expect(afterExpiry.taskId).toBeGreaterThan(0);
+    const closed = await db
+      .selectFrom("database_password_order")
+      .select("closed_at")
+      .where("task_id", "=", String(repeated.taskId))
+      .executeTakeFirstOrThrow();
+    expect(closed.closed_at).toEqual(clock.now());
   } finally {
     await boss.stop();
   }

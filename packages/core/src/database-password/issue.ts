@@ -19,6 +19,7 @@ import {
 import { findSystemConnection } from "../connector-schemas";
 import { resolveNotificationMailboxes } from "../notification-mailboxes";
 import { type OutboxHandlerContext, type OutboxTaskFor, TaskError } from "../outbox";
+import { lockPasswordOrderRows } from "./locks";
 
 type IssueFailure =
   | "grant_not_active"
@@ -217,36 +218,12 @@ export async function issueDatabasePassword(
     const result = await ctx.db.transaction().execute(async (trx) => {
       transaction = trx;
       ctx.signal.throwIfAborted();
-      await trx
-        .selectFrom("person")
-        .select("id")
-        .where("id", "=", initial.person_id)
-        .forUpdate()
-        .executeTakeFirst();
-      await trx
-        .selectFrom("external_account")
-        .select("id")
-        .where("id", "=", initial.external_account_id)
-        .forUpdate()
-        .executeTakeFirst();
-      await trx
-        .selectFrom("access_grant")
-        .select("id")
-        .where("id", "=", initial.grant_id)
-        .forUpdate()
-        .executeTakeFirst();
-      await trx
-        .selectFrom("database_password_order")
-        .select("id")
-        .where("id", "=", initial.id)
-        .forUpdate()
-        .executeTakeFirst();
-      await trx
-        .selectFrom("yandex_mdb_password_state")
-        .select("external_account_id")
-        .where("external_account_id", "=", initial.external_account_id)
-        .forUpdate()
-        .executeTakeFirst();
+      await lockPasswordOrderRows(trx, {
+        personId: initial.person_id,
+        grantId: initial.grant_id,
+        account: { id: initial.external_account_id },
+        order: { id: initial.id },
+      });
       const current = await readOrder(trx, task);
       const failure = await failureOf(trx, current, ctx.clock.now(), options);
       if (failure || !current) {

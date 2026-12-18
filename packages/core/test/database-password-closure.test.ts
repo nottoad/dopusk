@@ -2,11 +2,22 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { loadConfig } from "@dopusk/config";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import { closePasswordOrdersForOtherMethods } from "../src/database-password/close";
+import { issueDatabasePassword } from "../src/database-password/issue";
 import { pickupDatabasePassword } from "../src/database-password/pickup";
 import { setExternalAccountPerson } from "../src/external-accounts/set-person";
 import { transitionExpiredGrant } from "../src/grants/expiry";
 import { setDirectTerms } from "../src/grants/sources";
+import { createOutboxRegistry } from "../src/outbox";
 import { mergePersons } from "../src/people/merge";
+
+type KemSubtle = SubtleCrypto & {
+  generateKey(
+    algorithm: "ML-KEM-768",
+    extractable: false,
+    usages: ["decapsulateBits"],
+  ): Promise<CryptoKeyPair>;
+  exportKey(format: "raw-public", key: CryptoKey): Promise<ArrayBuffer>;
+};
 
 let database: TestDatabase;
 const clock = new ManualClock("2026-01-02T00:00:00Z");
@@ -17,7 +28,7 @@ afterAll(async () => {
   await database?.stop();
 });
 
-async function fixture(label: string, expiresAt: Date | null) {
+async function fixture(label: string, expiresAt: Date | null, issued = true) {
   const db = database.appDb;
   const person = await db
     .insertInto("person")
@@ -85,21 +96,22 @@ async function fixture(label: string, expiresAt: Date | null) {
       task_id: task.id,
       access_period: 4,
       ordered_at: clock.now(),
-      issued_at: clock.now(),
+      issued_at: issued ? clock.now() : null,
       reason: "password_first",
     })
     .returning("id")
     .executeTakeFirstOrThrow();
-  await db
-    .insertInto("database_password_pickup")
-    .values({
-      order_id: order.id,
-      owner_person_id: person.id,
-      sealed: Buffer.alloc(1150, 3),
-      expires_at: new Date(clock.now().getTime() + 60_000),
-    })
-    .execute();
-  return { person, system, entitlement, account, grant, order };
+  if (issued)
+    await db
+      .insertInto("database_password_pickup")
+      .values({
+        order_id: order.id,
+        owner_person_id: person.id,
+        sealed: Buffer.alloc(1150, 3),
+        expires_at: new Date(clock.now().getTime() + 60_000),
+      })
+      .execute();
+  return { person, system, entitlement, account, grant, task, order };
 }
 
 async function closed(id: string): Promise<Date | null> {
@@ -180,27 +192,89 @@ test("changing terms closes an expired order but keeps a still-effective order o
   await expectClosedPickup(old);
 });
 
-test("unlinking and linking the account closes its order and preserves its access period", async () => {
-  const row = await fixture("relink", null);
-  await database.appDb
-    .transaction()
-    .execute((trx) => setExternalAccountPerson(trx, row.account.id, null, clock.now()));
-  await database.appDb
-    .transaction()
-    .execute((trx) => setExternalAccountPerson(trx, row.account.id, row.person.id, clock.now()));
-  expect(await closed(row.order.id)).toEqual(clock.now());
-  const state = await database.appDb
-    .selectFrom("yandex_mdb_password_state")
-    .select(["role_oid", "access_period"])
-    .where("external_account_id", "=", row.account.id)
-    .executeTakeFirstOrThrow();
-  expect(state).toEqual({ role_oid: null, access_period: "4" });
-  await database.appDb
-    .updateTable("yandex_mdb_password_state")
-    .set({ role_oid: 12345 })
-    .where("external_account_id", "=", row.account.id)
+async function expectClosedOrder(row: Awaited<ReturnType<typeof fixture>>) {
+  const db = database.appDb;
+  const subtle = crypto.subtle as KemSubtle;
+  const mlKem = await subtle.generateKey("ML-KEM-768", false, ["decapsulateBits"]);
+  const x25519 = await crypto.subtle.generateKey("X25519", false, ["deriveBits"]);
+  const recipientKey = Buffer.concat([
+    new Uint8Array(await subtle.exportKey("raw-public", mlKem.publicKey)),
+    new Uint8Array(await subtle.exportKey("raw", x25519.publicKey)),
+  ]).toString("base64url");
+  await db
+    .updateTable("person")
+    .set({ email: `${row.person.login}@example.com` })
+    .where("id", "=", row.person.id)
     .execute();
+  const task = await db
+    .updateTable("outbox_task")
+    .set({ payload: JSON.stringify({ recipientKey }) })
+    .where("id", "=", row.task.id)
+    .returningAll()
+    .executeTakeFirstOrThrow();
+  const pickups = () =>
+    db
+      .selectFrom("database_password_pickup")
+      .select("order_id")
+      .where("order_id", "=", row.order.id)
+      .execute();
+  const stored = await pickups();
+  let writes = 0;
+  const handler = createOutboxRegistry()
+    .register("issue_database_password", {
+      execute: (input, ctx) =>
+        issueDatabasePassword(input, ctx, {
+          systems: passwordSystems(row.system.code),
+          emailEnabled: true,
+          write: async ({ beforeWrite }) => {
+            const refusal = await beforeWrite();
+            if (refusal) return { refused: refusal };
+            writes += 1;
+            return { password: "FixturePassword0123456789abcdefgh", writeKey: "fixture-write" };
+          },
+          notifyIssued: async () => 1,
+        }),
+    })
+    .getInternal("issue_database_password");
+  if (!handler) throw new Error("Missing issue_database_password handler");
+  await expect(
+    handler.execute(task, {
+      db,
+      clock,
+      signal: new AbortController().signal,
+      attempt: 1,
+      retryCount: 0,
+      retryLimit: 2,
+    }),
+  ).rejects.toMatchObject({ kind: "permanent", code: "grant_not_active" });
+  expect(writes).toBe(0);
+  expect(await pickups()).toEqual(stored);
   await expectClosedPickup(row);
+}
+
+test("unlinking and linking the account closes its order and preserves its access period", async () => {
+  for (const issued of [true, false]) {
+    const row = await fixture(issued ? "relink" : "relink-queued", null, issued);
+    await database.appDb
+      .transaction()
+      .execute((trx) => setExternalAccountPerson(trx, row.account.id, null, clock.now()));
+    await database.appDb
+      .transaction()
+      .execute((trx) => setExternalAccountPerson(trx, row.account.id, row.person.id, clock.now()));
+    expect(await closed(row.order.id)).toEqual(clock.now());
+    const state = await database.appDb
+      .selectFrom("yandex_mdb_password_state")
+      .select(["role_oid", "access_period"])
+      .where("external_account_id", "=", row.account.id)
+      .executeTakeFirstOrThrow();
+    expect(state).toEqual({ role_oid: null, access_period: "4" });
+    await database.appDb
+      .updateTable("yandex_mdb_password_state")
+      .set({ role_oid: 12345 })
+      .where("external_account_id", "=", row.account.id)
+      .execute();
+    await expectClosedOrder(row);
+  }
 });
 
 for (const mode of ["enforce", "observe", "off"] as const) {
