@@ -2,10 +2,8 @@ import { YANDEX_CLUSTER_ID_RE, YANDEX_DATABASE_NAME_RE } from "@dopusk/connector
 import type { MyGrant } from "@dopusk/contract";
 import { formatDateTime } from "@dopusk/i18n";
 import { Button, RadioGroup } from "@dopusk/ui";
-import { useState } from "react";
 import { useI18n } from "../../lib/i18n";
 import type { DatabaseConnectionUi } from "./connectionUi";
-import { DatabasePasswordDialog } from "./DatabasePasswordDialog";
 
 type DatabaseConnection = NonNullable<MyGrant["databaseConnection"]>;
 
@@ -59,19 +57,16 @@ export function DatabaseConnectionSection({
   onUiChange,
   copy,
   onCopy,
-  grantId,
-  personId,
+  onGetPassword,
 }: {
   connection: DatabaseConnection;
   ui: DatabaseConnectionUi | undefined;
   onUiChange: (patch: DatabaseConnectionUi) => void;
   copy: CopyResult | undefined;
   onCopy: (text: string) => Promise<void>;
-  grantId: number;
-  personId: number | undefined;
+  onGetPassword: (() => void) | undefined;
 }) {
   const { t, locale } = useI18n();
-  const [passwordOpen, setPasswordOpen] = useState(false);
 
   const { clusterId, host, port, directTls, databases, role, auth } = connection;
   const selectedIndex = databases?.indexOf(ui?.database ?? "") ?? -1;
@@ -166,21 +161,14 @@ export function DatabaseConnectionSection({
             <div>
               <Button
                 variant="secondary"
-                disabled={!auth.canOrder || personId === undefined}
-                onClick={() => setPasswordOpen(true)}
+                disabled={!auth.canOrder || !onGetPassword}
+                onClick={onGetPassword}
               >
                 {t("myAccess.databasePassword.title")}
               </Button>
             </div>
             {!auth.canOrder ? (
               <p className="hint m-0">{t("myAccess.databasePassword.unavailable")}</p>
-            ) : null}
-            {passwordOpen && personId !== undefined ? (
-              <DatabasePasswordDialog
-                grantId={grantId}
-                personId={personId}
-                onClose={() => setPasswordOpen(false)}
-              />
             ) : null}
           </div>
         ) : (

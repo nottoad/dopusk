@@ -22,10 +22,12 @@ interface PasswordOrder {
 export function DatabasePasswordDialog({
   grantId,
   personId,
+  canOrder,
   onClose,
 }: {
   grantId: number;
   personId: number;
+  canOrder: boolean;
   onClose: () => void;
 }) {
   const { t, locale } = useI18n();
@@ -132,7 +134,7 @@ export function DatabasePasswordDialog({
   });
 
   async function submit() {
-    if (!capable || order.current) return;
+    if (!capable || !canOrder || order.current) return;
     setError(null);
     const current: PasswordOrder = { controller: new AbortController() };
     order.current = current;
@@ -227,7 +229,7 @@ export function DatabasePasswordDialog({
             </Button>
             <Button
               variant="primary"
-              disabled={!capable}
+              disabled={!capable || !canOrder}
               busy={pending}
               busyLabel={t("myAccess.databasePassword.busy")}
               onClick={() => void submit()}

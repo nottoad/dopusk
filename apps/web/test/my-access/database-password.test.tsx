@@ -39,7 +39,12 @@ function renderDialog() {
           Reopen
         </button>
         {open ? (
-          <DatabasePasswordDialog grantId={42} personId={7} onClose={() => setOpen(false)} />
+          <DatabasePasswordDialog
+            grantId={42}
+            personId={7}
+            canOrder
+            onClose={() => setOpen(false)}
+          />
         ) : null}
       </>
     );

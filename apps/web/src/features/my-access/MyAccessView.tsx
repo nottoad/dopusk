@@ -47,6 +47,7 @@ import { BlockErrorState, LostConnectionBanner } from "../shell/StateScreens";
 import { ChangeGrantLevelDialog } from "./ChangeGrantLevelDialog";
 import { type DatabaseConnectionUi, reconcileConnectionUi } from "./connectionUi";
 import { type CopyResult, DatabaseConnectionSection } from "./DatabaseConnectionSection";
+import { DatabasePasswordDialog } from "./DatabasePasswordDialog";
 import { ExtendGrantDialog } from "./ExtendGrantDialog";
 import { GiveUpGrantDialog } from "./GiveUpGrantDialog";
 import {
@@ -172,10 +173,14 @@ export function MyAccessView({
   const [levelTarget, setLevelTarget] = useState<MyGrant | null>(null);
   const [giveUpGrant, setGiveUpGrant] = useState<MyGrant | null>(null);
   const [vpnGrantId, setVpnGrantId] = useState<number | null>(null);
+  const [passwordGrantId, setPasswordGrantId] = useState<number | null>(null);
   const [connectionUi, setConnectionUi] = useState<Record<number, DatabaseConnectionUi>>({});
   const copyAttempt = useRef(0);
   const [copy, setCopy] = useState<CopyResult>();
   const closeVpnProfile = useCallback(() => setVpnGrantId(null), []);
+  const passwordAuth = allActive.find(
+    (grant) => grant.id === passwordGrantId && grant.status === "active",
+  )?.databaseConnection?.auth;
 
   const serverTimeMs = parseServerTimeMs(
     activeQuery.data?.pages[0]?.serverTime ?? historyQuery.data?.pages[0]?.serverTime,
@@ -330,14 +335,13 @@ export function MyAccessView({
     grant.status === "active" && grant.databaseConnection ? (
       <DatabaseConnectionSection
         connection={grant.databaseConnection}
-        grantId={grant.id}
-        personId={me?.person.id}
         ui={connectionUi[grant.id]}
         onUiChange={(patch) =>
           setConnectionUi((all) => ({ ...all, [grant.id]: { ...all[grant.id], ...patch } }))
         }
         copy={copy}
         onCopy={copyCommand}
+        onGetPassword={me ? () => setPasswordGrantId(grant.id) : undefined}
       />
     ) : null;
 
@@ -1289,6 +1293,16 @@ export function MyAccessView({
           grantId={vpnGrantId}
           personId={me.person.id}
           onClose={closeVpnProfile}
+        />
+      ) : null}
+
+      {passwordGrantId !== null && me ? (
+        <DatabasePasswordDialog
+          key={`${me.person.id}:${passwordGrantId}`}
+          grantId={passwordGrantId}
+          personId={me.person.id}
+          canOrder={passwordAuth?.method === "password" && passwordAuth.canOrder}
+          onClose={() => setPasswordGrantId(null)}
         />
       ) : null}
 
