@@ -206,18 +206,6 @@ export function validateConfiguredConnections(
       }
     }
   }
-  // TEMP(the password cannot be delivered yet, #633, remove when the web dialog lands)
-  if (issues.length === 0) {
-    for (const { index, connection } of yandexSystems) {
-      if (connection.auth?.provider === "yandex_mdb" && connection.auth.method === "password") {
-        issues.push({
-          path: `systems.${index}.connection.auth.method`,
-          message:
-            "Password authentication is not available until password delivery is implemented",
-        });
-      }
-    }
-  }
   if (issues.length > 0) {
     const summary = issues.map((issue) => `${issue.path}: ${issue.message}`).join("; ");
     throw new ConfigError(redactSecrets(`Invalid configuration: ${summary}`, secretValues), issues);

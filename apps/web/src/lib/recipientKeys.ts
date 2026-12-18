@@ -1,5 +1,6 @@
 import {
   ML_KEM_PUBLIC_KEY_BYTES,
+  openForRecipient,
   openServiceCredential,
   type SealedRecipient,
   type ServiceCredentialSealContext,
@@ -79,6 +80,22 @@ export async function openSealedServiceCredential(
   signal: AbortSignal,
 ): Promise<string> {
   const secret = await openServiceCredential(decodeBase64Url(sealed), recipient, context);
+  signal.throwIfAborted();
+  return secret;
+}
+
+export async function openSealedDatabasePassword(
+  sealed: string,
+  recipient: SealedRecipient,
+  context: { credentialId: string; grantId: string; taskId: string; personId: string },
+  signal: AbortSignal,
+): Promise<string> {
+  const secret = await openForRecipient(
+    decodeBase64Url(sealed),
+    recipient,
+    "dopusk/database-password/v1",
+    [context.credentialId, context.grantId, context.taskId, context.personId],
+  );
   signal.throwIfAborted();
   return secret;
 }
