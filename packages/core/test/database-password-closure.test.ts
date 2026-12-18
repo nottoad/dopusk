@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { loadConfig } from "@dopusk/config";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import { closePasswordOrdersForOtherMethods } from "../src/database-password/close";
+import { pickupDatabasePassword } from "../src/database-password/pickup";
 import { setExternalAccountPerson } from "../src/external-accounts/set-person";
 import { transitionExpiredGrant } from "../src/grants/expiry";
 import { setDirectTerms } from "../src/grants/sources";
@@ -111,6 +112,59 @@ async function closed(id: string): Promise<Date | null> {
   ).closed_at;
 }
 
+function passwordSystems(code: string) {
+  return loadConfig(
+    { DOPUSK_ENV: "test" },
+    {
+      yaml: JSON.stringify({
+        app: { baseUrl: "https://dopusk.example.com" },
+        auth: {
+          identitySystem: code,
+          providers: [
+            {
+              id: "keycloak",
+              name: "Keycloak",
+              type: "oidc",
+              issuer: "https://idp.example.com/realms/main",
+              clientId: "dopusk-web",
+              clientSecretEnv: "DOPUSK_OIDC_CLIENT_SECRET",
+            },
+          ],
+        },
+        systems: [
+          {
+            code,
+            name: "Database",
+            type: "postgres",
+            connection: {
+              accounts: "jit",
+              roles: ["app_ro"],
+              auth: { provider: "yandex_mdb", clusterId: "cluster1", method: "password" },
+            },
+          },
+        ],
+      }),
+    },
+  ).systems;
+}
+
+async function expectClosedPickup(row: Awaited<ReturnType<typeof fixture>>) {
+  await expect(
+    pickupDatabasePassword(
+      database.appDb,
+      {
+        kind: "user",
+        userId: row.person.login,
+        personId: Number(row.person.id),
+        login: row.person.login,
+        role: "user",
+      },
+      Number(row.order.id),
+      { systems: passwordSystems(row.system.code), clock },
+    ),
+  ).rejects.toMatchObject({ code: "not_found" });
+}
+
 test("changing terms closes an expired order but keeps a still-effective order open", async () => {
   const old = await fixture("old", new Date(clock.now().getTime() - 1000));
   const active = await fixture("active", new Date(clock.now().getTime() + 60_000));
@@ -123,6 +177,7 @@ test("changing terms closes an expired order but keeps a still-effective order o
     .execute((trx) => setDirectTerms(trx, active.grant.id, { expiresAt: extended }, clock.now()));
   expect(await closed(old.order.id)).toEqual(clock.now());
   expect(await closed(active.order.id)).toBeNull();
+  await expectClosedPickup(old);
 });
 
 test("unlinking and linking the account closes its order and preserves its access period", async () => {
@@ -140,6 +195,12 @@ test("unlinking and linking the account closes its order and preserves its acces
     .where("external_account_id", "=", row.account.id)
     .executeTakeFirstOrThrow();
   expect(state).toEqual({ role_oid: null, access_period: "4" });
+  await database.appDb
+    .updateTable("yandex_mdb_password_state")
+    .set({ role_oid: 12345 })
+    .where("external_account_id", "=", row.account.id)
+    .execute();
+  await expectClosedPickup(row);
 });
 
 for (const mode of ["enforce", "observe", "off"] as const) {
@@ -206,6 +267,7 @@ test("startup closes orders when the system no longer uses passwords and never r
   expect(await closed(row.order.id)).toEqual(clock.now());
   await closePasswordOrdersForOtherMethods(database.appDb, config("password").systems, clock);
   expect(await closed(row.order.id)).toEqual(clock.now());
+  await expectClosedPickup(row);
 });
 
 test("merge is blocked by the password task and closes the source order after it finishes", async () => {
@@ -249,4 +311,66 @@ test("merge is blocked by the password task and closes the source order after it
       .where("order_id", "=", row.order.id)
       .executeTakeFirst(),
   ).toBeUndefined();
+});
+
+test("merging an offboarded source removes its remaining sealed pickup", async () => {
+  const row = await fixture("disabled-merge", null);
+  const db = database.appDb;
+  const kept = await db
+    .insertInto("person")
+    .values({ login: "disabled-merge-kept", full_name: "Kept" })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const adminRow = await db
+    .insertInto("person")
+    .values({ login: "disabled-merge-admin", full_name: "Admin" })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await db
+    .updateTable("outbox_task")
+    .set({ status: "done" })
+    .where("grant_id", "=", row.grant.id)
+    .execute();
+  await db
+    .updateTable("database_password_order")
+    .set({ closed_at: clock.now() })
+    .where("id", "=", row.order.id)
+    .execute();
+  await db
+    .updateTable("access_grant")
+    .set({ status: "revoked", revoked_at: clock.now(), revoke_reason: "offboarding" })
+    .where("id", "=", row.grant.id)
+    .execute();
+  await db
+    .updateTable("person")
+    .set({ status: "disabled", disabled_at: clock.now() })
+    .where("id", "=", row.person.id)
+    .execute();
+  await mergePersons(
+    db,
+    {
+      kind: "user",
+      userId: "admin",
+      personId: Number(adminRow.id),
+      login: "disabled-merge-admin",
+      role: "admin",
+    },
+    Number(kept.id),
+    Number(row.person.id),
+    { clock, connectorSchemas: {}, signInSystems: ["idp"] },
+  );
+  expect(
+    await db
+      .selectFrom("database_password_pickup")
+      .select("order_id")
+      .where("order_id", "=", row.order.id)
+      .executeTakeFirst(),
+  ).toBeUndefined();
+  expect(
+    await db
+      .selectFrom("external_account")
+      .select("person_id")
+      .where("id", "=", row.account.id)
+      .executeTakeFirstOrThrow(),
+  ).toEqual({ person_id: row.person.id });
 });

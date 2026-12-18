@@ -719,6 +719,60 @@ describe("access packages", () => {
       .where("id", "=", order.id)
       .executeTakeFirstOrThrow();
     expect(result.closed_at).toEqual(clock.now());
+
+    const activeHolder = await createPerson("active-password");
+    const activePersonId = String(activeHolder.personId);
+    const activeGrant = await directGrant(activePersonId, shared);
+    const activeExpiry = new Date(clock.now().getTime() + 30_000);
+    await tdb.appDb
+      .updateTable("access_grant")
+      .set({ expires_at: activeExpiry })
+      .where("id", "=", activeGrant)
+      .execute();
+    await tdb.appDb
+      .updateTable("access_grant_source")
+      .set({ expires_at: activeExpiry })
+      .where("grant_id", "=", activeGrant)
+      .execute();
+    const activeAccount = await tdb.appDb
+      .insertInto("external_account")
+      .values({
+        system_id: systemId,
+        person_id: activePersonId,
+        external_id: `password-${activePersonId}`,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const activeTask = await tdb.appDb
+      .insertInto("outbox_task")
+      .values({
+        operation: "issue_database_password",
+        grant_id: activeGrant,
+        requested_by: activePersonId,
+        idempotency_key: `password-${activePersonId}`,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const activeOrder = await tdb.appDb
+      .insertInto("database_password_order")
+      .values({
+        external_account_id: activeAccount.id,
+        person_id: activePersonId,
+        grant_id: activeGrant,
+        task_id: activeTask.id,
+        access_period: 1,
+        ordered_at: clock.now(),
+        reason: "password_first",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await grantBundle(activePersonId, bundle, extended);
+    const stillOpen = await tdb.appDb
+      .selectFrom("database_password_order")
+      .select("closed_at")
+      .where("id", "=", activeOrder.id)
+      .executeTakeFirstOrThrow();
+    expect(stillOpen.closed_at).toBeNull();
   });
 
   it("closes a password order on offboarding and leaves it closed after reactivation", async () => {
