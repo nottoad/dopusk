@@ -220,6 +220,7 @@ Prefixed by operation outcome: `Not granted`, `Not revoked`, `Not applied`, `Acc
 
 | Code | EN text | Action (EN) |
 |---|---|---|
+| `grant_not_active` | the access is no longer active | — |
 | `account_missing` | no account in the system | Create an account or link an existing one, then retry |
 | `group_missing` | group not found in the system | Fix the resource in the catalog, then retry |
 | `role_missing` | role or client not found in the system | Fix the resource roles in the catalog, then retry |
@@ -444,11 +445,13 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `not_archivable` | This request cannot be archived | Request detail |
 | `protected_account` | A protected account cannot be changed | Reconciliation |
 | `no_external_account` | The drift item has no account in the system | Same |
-| `grant_not_active` | The access is no longer active | Reconciliation, revoke dialog, extension approval |
+| `grant_not_active` | The access is no longer active | Reconciliation, revoke dialog, extension approval, database password order |
 | `password_reissue_off` | A password has already been delivered during this access period | Database password order |
 | `password_order_pending` | A password order is already in progress | Database password order |
 | `mail_not_configured` | Email delivery is not configured | Database password order |
 | `email_missing` | Your account has no usable email address | Database password order |
+| `yandex_mdb_user_conflict` | The database account cannot be confirmed | Database password order |
+| `yandex_mdb_auth_method_mismatch` | The database uses a different sign-in method | Database password order |
 | `password_first` | First password in this access period | Database password audit |
 | `password_reissue` | Replacement password | Database password audit |
 | `vpn_endpoint_unknown` | Profile delivery is unavailable for this VPN endpoint | My access, person card |
