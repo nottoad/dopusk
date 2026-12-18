@@ -17,6 +17,7 @@ import {
 import { HttpResponse, http } from "msw";
 import { getDevAdminSettings } from "./adminHandlers";
 import { getMockScenario } from "./controller";
+import { getMockDatabasePasswordLastDeliveredAt } from "./databasePassword";
 import { githubMockEntitlement, githubMockSystem } from "./githubHandlers";
 import { getMockAccessLevels, submitMockGrantLevel } from "./grantLevels";
 import {
@@ -503,6 +504,22 @@ export function createMyAccessMock(
       const offset = Number.isInteger(cursorRaw) && cursorRaw >= 0 ? cursorRaw : 0;
       const slice = all.slice(offset, offset + limit).map((grant) => {
         if (isHistory) return grant;
+        const lastDeliveredAt = getMockDatabasePasswordLastDeliveredAt();
+        if (
+          grant.id === demoPasswordGrant.id &&
+          grant.databaseConnection?.auth.method === "password"
+        ) {
+          grant = {
+            ...grant,
+            databaseConnection: {
+              ...grant.databaseConnection,
+              auth: {
+                ...grant.databaseConnection.auth,
+                ...(lastDeliveredAt ? { lastDeliveredAt } : {}),
+              },
+            },
+          };
+        }
         const { level, pending } = getMockGrantLevelChange(grant.id);
         const currentLevel = level ?? grant.level;
         const isKubernetes = grant.system.code === kubernetesMockEntitlement.system.code;

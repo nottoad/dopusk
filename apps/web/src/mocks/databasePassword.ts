@@ -6,6 +6,12 @@ import { decodeBase64Url, encodeBase64Url } from "../lib/recipientKeys";
 import { getMockScenario } from "./controller";
 import { getMockActor } from "./sessionHandlers";
 
+let lastDeliveredAt: string | undefined;
+
+export function getMockDatabasePasswordLastDeliveredAt() {
+  return lastDeliveredAt;
+}
+
 export function createDatabasePasswordMockHandlers() {
   let nextId = 87000;
   const tasks = new Map<
@@ -55,6 +61,7 @@ export function createDatabasePasswordMockHandlers() {
       );
       if (!entry) return undefined;
       tasks.delete(entry[0]);
+      lastDeliveredAt = new Date().toISOString();
       return HttpResponse.json(
         { sealed: entry[1].sealed },
         { headers: { "Cache-Control": "no-store" } },
