@@ -151,15 +151,13 @@ test("manual revocation completes a decided end while an expiry respects deferre
     };
     const outbox = createOutbox({ boss });
     for (const grant of grants) {
-      const task = await db
-        .transaction()
-        .execute((trx) =>
-          outbox.enqueue(trx, {
-            operation: "sync_grant",
-            grantId: grant.id,
-            grantStatus: "revoking",
-          }),
-        );
+      const task = await db.transaction().execute((trx) =>
+        outbox.enqueue(trx, {
+          operation: "sync_grant",
+          grantId: grant.id,
+          grantStatus: "revoking",
+        }),
+      );
       const row = await db
         .selectFrom("outbox_task")
         .selectAll()
