@@ -83,6 +83,7 @@ export function createGrantHandlers(
       return listMyGrants(deps.db, actor, query, {
         clock: deps.clock,
         systems: deps.config.systems,
+        emailEnabled: deps.config.notify.email?.enabled === true,
       });
     },
     "grants.retry": async ({ request, params }) => {

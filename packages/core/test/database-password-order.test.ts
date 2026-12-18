@@ -5,6 +5,7 @@ import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/test
 import type { Actor } from "../src/actor";
 import { requestDatabasePassword } from "../src/database-password/order";
 import { pickupDatabasePassword } from "../src/database-password/pickup";
+import { listMyGrants } from "../src/grants/mine";
 import { createOutbox } from "../src/outbox";
 
 let database: TestDatabase;
@@ -13,6 +14,195 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await database?.stop();
+});
+
+test("password connection is visible to the active holder and tracks delivery and order eligibility", async () => {
+  const db = database.appDb;
+  const clock = new ManualClock("2026-01-01T00:00:00Z");
+  const person = await db
+    .insertInto("person")
+    .values({ login: "card-holder", full_name: "Holder", email: "holder@example.com" })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const system = await db
+    .insertInto("target_system")
+    .values({ code: "card-db", name: "Database", connector_type: "postgres", mark: 0 })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const entitlement = await db
+    .insertInto("entitlement")
+    .values({
+      system_id: system.id,
+      code: "card-read",
+      name: "Read",
+      external_ref: JSON.stringify({ object: "app_ro" }),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const grant = await db
+    .insertInto("access_grant")
+    .values({
+      person_id: person.id,
+      entitlement_id: entitlement.id,
+      origin: "import",
+      status: "active",
+      valid_from: clock.now(),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const account = await db
+    .insertInto("external_account")
+    .values({ system_id: system.id, person_id: person.id, external_id: "dopusk_holder" })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await db
+    .insertInto("yandex_mdb_password_state")
+    .values({
+      external_account_id: account.id,
+      cluster_id: "card-cluster",
+      name: "dopusk_holder",
+      role_oid: 12345,
+      access_period: 2,
+    })
+    .execute();
+  const config = loadConfig(
+    { DOPUSK_ENV: "test" },
+    {
+      yaml: JSON.stringify({
+        app: { baseUrl: "https://dopusk.example.com" },
+        auth: {
+          identitySystem: "card-db",
+          providers: [
+            {
+              id: "keycloak",
+              name: "Keycloak",
+              type: "oidc",
+              issuer: "https://idp.example.com/realms/main",
+              clientId: "dopusk-web",
+              clientSecretEnv: "DOPUSK_OIDC_CLIENT_SECRET",
+            },
+          ],
+        },
+        systems: [
+          {
+            code: "card-db",
+            name: "Database",
+            type: "postgres",
+            connection: {
+              accounts: "jit",
+              roles: ["app_ro"],
+              auth: {
+                provider: "yandex_mdb",
+                clusterId: "card-cluster",
+                method: "password",
+                reissue: "once",
+              },
+            },
+          },
+        ],
+      }),
+    },
+  );
+  const holder: Actor = {
+    kind: "user",
+    userId: "holder",
+    personId: Number(person.id),
+    login: "card-holder",
+    role: "user",
+  };
+  const agent: Actor = {
+    kind: "agent",
+    agentId: "agent",
+    personId: Number(person.id),
+    login: "agent",
+    role: "user",
+  };
+  const options = { clock, systems: config.systems, emailEnabled: true };
+  const read = async (actor: Actor, emailEnabled = true) =>
+    (await listMyGrants(db, actor, {}, { ...options, emailEnabled })).items.find(
+      (item) => item.id === Number(grant.id),
+    );
+  expect((await read(holder))?.databaseConnection?.auth).toEqual({
+    method: "password",
+    login: "dopusk_holder",
+    canOrder: true,
+  });
+  expect((await read(holder, false))?.databaseConnection?.auth).toMatchObject({ canOrder: false });
+  expect(await read(agent)).not.toHaveProperty("databaseConnection");
+  const task = await db
+    .insertInto("outbox_task")
+    .values({
+      operation: "issue_database_password",
+      grant_id: grant.id,
+      idempotency_key: "card-task",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const order = await db
+    .insertInto("database_password_order")
+    .values({
+      external_account_id: account.id,
+      person_id: person.id,
+      grant_id: grant.id,
+      task_id: task.id,
+      access_period: 1,
+      ordered_at: clock.now(),
+      issued_at: clock.now(),
+      delivered_at: clock.now(),
+      reason: "password_first",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  expect((await read(holder))?.databaseConnection?.auth).toEqual({
+    method: "password",
+    login: "dopusk_holder",
+    lastDeliveredAt: clock.now().toISOString(),
+    canOrder: true,
+  });
+  const pendingTask = await db
+    .insertInto("outbox_task")
+    .values({
+      operation: "issue_database_password",
+      grant_id: grant.id,
+      idempotency_key: "card-pending",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const pending = await db
+    .insertInto("database_password_order")
+    .values({
+      external_account_id: account.id,
+      person_id: person.id,
+      grant_id: grant.id,
+      task_id: pendingTask.id,
+      access_period: 2,
+      ordered_at: clock.now(),
+      reason: "password_first",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  expect((await read(holder))?.databaseConnection?.auth).toMatchObject({ canOrder: false });
+  await db
+    .updateTable("database_password_order")
+    .set({ closed_at: clock.now() })
+    .where("id", "=", pending.id)
+    .execute();
+  expect((await read(holder))?.databaseConnection?.auth).toMatchObject({ canOrder: true });
+  await db
+    .updateTable("database_password_order")
+    .set({ access_period: 2 })
+    .where("id", "=", order.id)
+    .execute();
+  expect((await read(holder))?.databaseConnection?.auth).toMatchObject({ canOrder: false });
+  await db
+    .updateTable("access_grant")
+    .set({
+      valid_from: new Date(clock.now().getTime() - 2000),
+      expires_at: new Date(clock.now().getTime() - 1000),
+    })
+    .where("id", "=", grant.id)
+    .execute();
+  expect(await read(holder)).not.toHaveProperty("databaseConnection");
 });
 
 for (const reason of [
