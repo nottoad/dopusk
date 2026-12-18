@@ -61,10 +61,11 @@ On an active grant for a Yandex Managed PostgreSQL database, **My access** shows
 - **Databases**: the databases your administrator listed for the system, in that order.
 - **Role**: the database role of this access item.
 - **Database login**: the login of your account in the database.
+- For a password grant: the user name of your cluster account, the time of the last delivery, whether you can order a new password now, and the **Get password** button.
 
-Only you, the holder, see the section, and only while the grant is active. It holds no password.
+Only you, the holder, see the section, and only while the grant is active. The section itself holds no password.
 
-To connect from the command line, which is the way verified for IAM:
+**With IAM sign-in,** connect from the command line, which is the way verified for IAM:
 
 1. If the section shows a sign-in command, run it once: `yc init --federation-id=<federation-id>`. Without that command, sign in with your own `yc` profile as your administrator describes.
 2. Install the `psql` client. If the grant lists several databases, choose one. Run the connect command shown: `yc managed-postgresql connect --id <cluster-id> --db=<database>`.
@@ -72,6 +73,14 @@ To connect from the command line, which is the way verified for IAM:
 **Copy** puts the exact command on the clipboard and the section confirms it. If the browser blocks the clipboard, the command stays on screen: select it and copy it yourself.
 
 The section also gives short notes for DBeaver and DataGrip: host, port, database, user, and SSL mode `verify-full` with the CA file. Signing in straight from a GUI client with IAM is not confirmed, so use `yc managed-postgresql connect` when you can.
+
+**With password sign-in,** you need no Yandex Cloud account and no `yc` sign-in. Use the host, port, database, user name, `verify-full` TLS mode and CA certificate from the section in any PostgreSQL client, such as `psql` or a GUI client:
+
+1. Click **Get password** and keep the dialog open until the password is ready. The tab creates a one-time recipient key and orders a new password for your account.
+2. Copy the password and store it in your password manager before closing the dialog. The password is shown once; when you close the dialog it disappears from the page.
+3. A password can be claimed for five minutes after it is issued. If the pickup expires before you copy it, click **Get password** again while your access allows it.
+
+Every **Get password** issues a new password to your cluster user and sends an email to your address about the issuance; the email names the system, the user name and the time and never contains the password. If you did not request the password, contact an administrator. The previous password stops working when the new password is issued: a client that signs in with it again is refused, while a connection already open keeps working until it has to authenticate again. Only one order can be open at a time for your account in a system. When password reissue is set to `once` for the system, you can receive one password per access period: after a delivery, further orders are refused until the access ends and is granted again; a pickup that expired unclaimed does not count. A password already picked up counts as delivered for that period even if you closed the dialog before copying it.
 
 If the data is incomplete, the section says what is missing:
 
