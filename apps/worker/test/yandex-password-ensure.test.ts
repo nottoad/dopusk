@@ -27,6 +27,20 @@ test("worker persists the creation claim before a lost answer and links the conf
     .values({ code: "password-db", name: "Database", connector_type: "postgres", mark: 0 })
     .returning("id")
     .executeTakeFirstOrThrow();
+  const previousAccount = await database.appDb
+    .insertInto("external_account")
+    .values({ system_id: system.id, external_id: "dopusk_jane", login: "dopusk_jane" })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await database.appDb
+    .insertInto("yandex_mdb_password_state")
+    .values({
+      external_account_id: previousAccount.id,
+      cluster_id: "cluster1",
+      name: "dopusk_jane",
+      access_period: 4,
+    })
+    .execute();
   const connection = {
     accounts: "jit",
     roles: ["app_ro"],
@@ -157,7 +171,7 @@ test("worker persists the creation claim before a lost answer and links the conf
       .selectFrom("yandex_mdb_password_state")
       .select(["role_oid", "access_period"])
       .execute(),
-  ).toEqual([{ role_oid: "12345", access_period: "0" }]);
+  ).toEqual([{ role_oid: "12345", access_period: "4" }]);
   expect(
     await database.appDb.selectFrom("yandex_mdb_creation_claim").select("name").execute(),
   ).toHaveLength(0);

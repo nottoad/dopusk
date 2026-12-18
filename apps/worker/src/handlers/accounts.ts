@@ -273,7 +273,6 @@ async function ensurePasswordAccount(
           cluster_id: parsed.data.auth?.provider === "yandex_mdb" ? parsed.data.auth.clusterId : "",
           name: prepared.name,
           role_oid: proof.roleOid,
-          access_period: 0,
           sessions_ended: true,
           deferred_entitlement_ids: [],
           end_requested: false,
