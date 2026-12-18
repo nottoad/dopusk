@@ -368,7 +368,7 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `already_decided` | Already decided by {person}; governance: This governance request has already been decided. | Approval queue; governance decision |
 | `stale_revision` | Another admin changed this record. Reload and repeat the edit; governance: The request is stale. Cancel it and submit a new request. | Catalog, settings, governance decision |
 | `visibility` | No access: hidden by the visibility setting | No-access page |
-| `account_missing` | Same as §4.4 | Person card — resend password-setup email |
+| `account_missing` | Same as §4.4 | Person card — resend password-setup email; database password order |
 | `admin_required` | Available to admins only | No-access page, action toast |
 | `owner_required` | Available to the resource owner only | Same |
 | `owner_or_admin_required` | Available to resource owners and admins only | Same |
