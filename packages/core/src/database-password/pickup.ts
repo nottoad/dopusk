@@ -139,6 +139,7 @@ export async function pickupDatabasePassword(
         connection.data.auth?.provider !== "yandex_mdb" ||
         connection.data.auth.method !== "password"
       ) {
+        await trx.deleteFrom("database_password_pickup").where("order_id", "=", order.id).execute();
         return close();
       }
       const state = await trx

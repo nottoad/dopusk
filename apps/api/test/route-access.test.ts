@@ -232,7 +232,7 @@ describe("Route access matrix over the contract", () => {
   let app: ApiApp;
   let config: AppConfig;
   const clock = new ManualClock("2026-09-01T10:00:00.000Z");
-  const cookies = {} as Record<Role, string>;
+  const cookies = {} as Record<Role | "admin2", string>;
   const ids: Record<string, string> = {};
   let probes: Record<RouteKey, ProbeSet>;
 
@@ -1156,7 +1156,7 @@ describe("Route access matrix over the contract", () => {
       false,
       ["sign"],
     );
-    for (const role of ROLES) {
+    for (const role of [...ROLES, "admin2"] as const) {
       const token = `routes-session-${role}`;
       await db
         .insertInto("auth_session")
@@ -1347,7 +1347,8 @@ describe("Route access matrix over the contract", () => {
         })
         .returning("id")
         .executeTakeFirstOrThrow();
-      for (const holder of ["employee", "owner", "admin", "other"] as const) {
+      const holders = kind === "pickup" ? [...ROLES, "other", "admin2"] : [...ROLES, "other"];
+      for (const holder of holders) {
         const account = await db
           .insertInto("external_account")
           .values({
@@ -2343,6 +2344,47 @@ describe("Route access matrix over the contract", () => {
       code: "validation",
       details: { issues: [{ path: "externalRef.object" }] },
     });
+  });
+
+  it("closes a password pickup when the API switches to IAM before the worker", async () => {
+    const iamConfig = loadConfig(TEST_ENV, {
+      profile: "api",
+      yaml: TEST_YAML.replace(
+        "clusterId: clusterpickup, method: password",
+        "clusterId: clusterpickup, method: iam",
+      ),
+      warn: () => {},
+    });
+    const iamApp = createApp({
+      config: iamConfig,
+      db,
+      clock,
+      auth: createApiAuth({ config: iamConfig, db, clock }),
+      boss,
+    });
+    const orderId = ids["password-pickup-admin2"] ?? "missing";
+    const claim = (api: ApiApp) =>
+      api.handle(
+        new Request(`http://localhost/api/database-passwords/${orderId}/pickup`, {
+          method: "POST",
+          headers: { cookie: cookies.admin2 },
+        }),
+      );
+
+    expect((await claim(iamApp)).status).toBe(404);
+    const order = await db
+      .selectFrom("database_password_order")
+      .select(["closed_at", "delivered_at"])
+      .where("id", "=", orderId)
+      .executeTakeFirstOrThrow();
+    expect(order).toEqual({ closed_at: clock.now(), delivered_at: null });
+    const pickup = await db
+      .selectFrom("database_password_pickup")
+      .select("order_id")
+      .where("order_id", "=", orderId)
+      .executeTakeFirst();
+    expect(pickup).toBeUndefined();
+    expect((await claim(app)).status).toBe(404);
   });
 
   it("refuses SSH issuance for a foreign grant even when the caller is an admin", async () => {
