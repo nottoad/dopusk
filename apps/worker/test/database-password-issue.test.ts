@@ -575,8 +575,17 @@ test("worker seals the last password and enqueues one email in the same commit",
 test("access endings before, during, and after a password write prevent pickup", async () => {
   const db = database.appDb;
   const key = await recipient();
-  for (const ending of ["revoke", "clock", "observe", "off", "offboarding", "method"] as const) {
+  for (const ending of [
+    "revoke",
+    "clock",
+    "observe",
+    "off",
+    "offboarding",
+    "method",
+    "method-config",
+  ] as const) {
     for (const phase of ["before", "during", "after"] as const) {
+      if (ending === "method-config" && phase !== "before") continue;
       const label = `${ending}-${phase}`;
       const clock = new ManualClock("2026-02-01T00:00:00Z");
       const person = await db
@@ -739,6 +748,7 @@ test("access endings before, during, and after a password write prevent pickup",
             { justification: "Contract ended" },
             { clock, outbox, connectorSchemas: {} },
           );
+        else if (ending === "method-config") return;
         else if (ending === "method")
           await closePasswordOrdersForOtherMethods(
             db,
@@ -788,7 +798,16 @@ test("access endings before, during, and after a password write prevent pickup",
       };
       const registry = createOutboxRegistry();
       registerDatabasePasswordHandler(registry, {
-        config,
+        config:
+          ending === "method-config"
+            ? {
+                ...config,
+                systems: config.systems.map((system) => ({
+                  ...system,
+                  connection: { ...connection, auth: { ...connection.auth, method: "iam" } },
+                })),
+              }
+            : config,
         notifier: createNotifier({ boss, config }),
         resolveConnector: () => connector,
         onSecretRejected: async () => {},
@@ -808,7 +827,11 @@ test("access endings before, during, and after a password write prevent pickup",
         await handler.execute(task, ctx);
         await endAccess();
       } else {
-        await expect(handler.execute(task, ctx)).rejects.toMatchObject({ kind: "permanent" });
+        await expect(handler.execute(task, ctx)).rejects.toMatchObject(
+          ending === "method-config"
+            ? { kind: "permanent", code: "yandex_mdb_auth_method_mismatch" }
+            : { kind: "permanent" },
+        );
       }
       expect(writes).toBe(phase === "before" ? 0 : 1);
       await expect(
@@ -821,6 +844,15 @@ test("access endings before, during, and after a password write prevent pickup",
         .executeTakeFirstOrThrow();
       expect(delivered.closed_at).not.toBeNull();
       expect(delivered.delivered_at).toBeNull();
+      if (ending === "method-config") {
+        expect(
+          await db
+            .selectFrom("database_password_pickup")
+            .select("order_id")
+            .where("order_id", "=", order.id)
+            .execute(),
+        ).toHaveLength(0);
+      }
     }
   }
 }, 60_000);
