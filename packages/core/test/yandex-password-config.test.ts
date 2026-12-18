@@ -78,7 +78,7 @@ describe("Yandex password system configuration", () => {
     ).toBe(false);
   });
 
-  test("rejects personal accounts and a second password system before the temporary refusal", () => {
+  test("rejects personal password accounts and multiple password systems per cluster", () => {
     expect(errors([system("a", "password", ["a_role"], [], "personal")])).toContain(
       "Password authentication requires JIT accounts",
     );
