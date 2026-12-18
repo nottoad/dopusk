@@ -10,7 +10,7 @@ import {
 import { createApiBoss, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
 import { createNotifier } from "@dopusk/notify";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
-import type PgBoss from "pg-boss";
+import type { PgBoss } from "pg-boss";
 import { registerResolveDriftHandler } from "../src/handlers/resolve-drift";
 
 let database: TestDatabase;
