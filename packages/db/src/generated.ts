@@ -207,6 +207,28 @@ export interface CredentialPickup {
   sealed: Buffer;
 }
 
+export interface DatabasePasswordOrder {
+  access_period: Int8;
+  closed_at: Timestamp | null;
+  delivered_at: Timestamp | null;
+  external_account_id: Int8;
+  grant_id: Int8;
+  id: Generated<Int8>;
+  issued_at: Timestamp | null;
+  ordered_at: Timestamp;
+  person_id: Int8;
+  reason: string;
+  task_id: Int8;
+  write_key: string | null;
+}
+
+export interface DatabasePasswordPickup {
+  expires_at: Timestamp;
+  order_id: Int8;
+  owner_person_id: Int8;
+  sealed: Buffer;
+}
+
 export interface DopuskAuditChainHead {
   chain_position: Int8;
   event_hash: Buffer | null;
@@ -594,6 +616,8 @@ export interface DB {
   auth_verification: AuthVerification;
   bundle_grant: BundleGrant;
   credential_pickup: CredentialPickup;
+  database_password_order: DatabasePasswordOrder;
+  database_password_pickup: DatabasePasswordPickup;
   "dopusk_audit.chain_head": DopuskAuditChainHead;
   drift_event: DriftEvent;
   entitlement: Entitlement;

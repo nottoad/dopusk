@@ -40,6 +40,7 @@ import {
 import { registerApplyHandler } from "./handlers/apply";
 import { createCredentialPickupCleanupSchedule } from "./handlers/credential-pickup-cleanup";
 import { registerServiceCredentialHandler } from "./handlers/credentials";
+import { createDatabasePasswordPickupCleanupSchedule } from "./handlers/database-password-pickup-cleanup";
 import { createExpirySchedule } from "./handlers/expiry";
 import type { FaviconFetchFn } from "./handlers/favicon";
 import { registerGrantHandlers } from "./handlers/grants";
@@ -412,6 +413,7 @@ export function createWorker(deps: WorkerDeps): WorkerRuntime {
           }),
           createVpnPickupCleanupSchedule(deps.config, boss),
           createCredentialPickupCleanupSchedule(),
+          createDatabasePasswordPickupCleanupSchedule(),
         ]
       : []),
     ...(registry.has("notify") ? [createRemindersSchedule({ config: deps.config, boss })] : []),
