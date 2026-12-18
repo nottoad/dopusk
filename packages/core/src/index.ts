@@ -140,6 +140,8 @@ export {
 export type { Clock } from "./clock";
 export { getConnectorSchema, validateConfiguredConnections } from "./connector-schemas";
 export { cleanUpDatabasePasswordPickups } from "./database-password/cleanup";
+export { requestDatabasePassword } from "./database-password/order";
+export { pickupDatabasePassword } from "./database-password/pickup";
 export {
   acceptDrift,
   type DriftAccountProtectionInput,

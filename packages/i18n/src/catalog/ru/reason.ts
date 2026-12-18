@@ -325,6 +325,13 @@ export const reason = {
   "reason.auth.protected_account": "Защищённую учётную запись менять нельзя",
   "reason.auth.no_external_account": "У\u00a0расхождения нет учётной записи в\u00a0системе",
   "reason.auth.grant_not_active": "Доступ уже не\u00a0действует",
+  "reason.auth.password_reissue_off": "Пароль уже выдан в\u00a0этом периоде доступа",
+  "reason.auth.password_order_pending": "Заказ пароля уже выполняется",
+  "reason.auth.yandex_mdb_user_conflict": "Не\u00a0удалось подтвердить учётную запись базы данных",
+  "reason.auth.yandex_mdb_auth_method_mismatch":
+    "В\u00a0базе данных используется другой способ входа",
+  "reason.audit.password_first": "Первый пароль в\u00a0этом периоде доступа",
+  "reason.audit.password_reissue": "Повторная выдача пароля",
   "reason.auth.vpn_endpoint_unknown": "Для этой точки VPN отправка профиля недоступна",
   "reason.auth.vpn_device_limit": "Удалите устройство VPN, чтобы отправить новый профиль",
   "reason.auth.account_linked": "Учётная запись уже привязана к\u00a0сотруднику",
