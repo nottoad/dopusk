@@ -330,3 +330,98 @@ test("pending first enable expired in observe yields a recovery target while acc
     externalAccountId: Number(account.id),
   });
 }, 60_000);
+
+test("pending and revoking grants hold password recovery back", async () => {
+  const db = tdb.appDb;
+  const system = await db
+    .insertInto("target_system")
+    .values({
+      code: "password-recovery-block",
+      name: "Recovery Block",
+      connector_type: "postgres",
+      mark: 0,
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const person = await db
+    .insertInto("person")
+    .values({ login: "recovery-block", full_name: "Recovery Block" })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const account = await db
+    .insertInto("external_account")
+    .values({
+      system_id: system.id,
+      external_id: "dopusk_recovery_block",
+      login: "dopusk_recovery_block",
+      person_id: person.id,
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const entitlement = await db
+    .insertInto("entitlement")
+    .values({
+      system_id: system.id,
+      code: "role-block",
+      name: "Block Role",
+      external_ref: { object: "role_block" },
+      reconcile_mode: "enforce",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await db
+    .insertInto("yandex_mdb_password_state")
+    .values({
+      external_account_id: account.id,
+      cluster_id: "cluster-block",
+      name: "dopusk_recovery_block",
+      role_oid: 32345,
+      access_period: 1,
+      deferred_entitlement_ids: [entitlement.id],
+      sessions_ended: false,
+      write_key: crypto.randomUUID(),
+      write_kind: "enable",
+      write_login: true,
+      write_outcome: "succeeded",
+    })
+    .execute();
+
+  const getTargets = () =>
+    db.transaction().execute((trx) =>
+      passwordRecoveryTargets(trx, {
+        accountId: account.id,
+        systemId: system.id,
+        ceiling: "enforce",
+        now: clock.now(),
+      }),
+    );
+
+  expect(await getTargets()).toEqual([{ object: "role_block" }]);
+
+  const grant = await db
+    .insertInto("access_grant")
+    .values({
+      person_id: person.id,
+      entitlement_id: entitlement.id,
+      origin: "import",
+      status: "pending",
+      valid_from: clock.now(),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  expect(await getTargets()).toEqual([]);
+
+  await db
+    .updateTable("access_grant")
+    .set({ status: "revoking", revoke_reason: "manual" })
+    .where("id", "=", grant.id)
+    .execute();
+  expect(await getTargets()).toEqual([]);
+
+  await db
+    .updateTable("access_grant")
+    .set({ status: "revoked", revoked_at: clock.now() })
+    .where("id", "=", grant.id)
+    .execute();
+  expect(await getTargets()).toEqual([{ object: "role_block" }]);
+}, 60_000);

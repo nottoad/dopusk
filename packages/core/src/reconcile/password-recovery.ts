@@ -1,7 +1,7 @@
 import type { ReconcileMode } from "@dopusk/config";
 import type { ExternalRef } from "@dopusk/connector-kit";
 import type { DB, Json } from "@dopusk/db";
-import type { Transaction } from "kysely";
+import type { Kysely } from "kysely";
 
 function roleObject(ref: Json): string | undefined {
   if (ref === null || typeof ref !== "object" || Array.isArray(ref)) return undefined;
@@ -9,11 +9,17 @@ function roleObject(ref: Json): string | undefined {
 }
 
 export async function passwordRecoveryTargets(
-  trx: Transaction<DB>,
-  input: { accountId: string; systemId: string; ceiling: ReconcileMode; now: Date },
+  db: Kysely<DB>,
+  input: {
+    accountId: string;
+    systemId: string;
+    ceiling: ReconcileMode;
+    now: Date;
+    lockGrants?: boolean;
+  },
 ): Promise<ExternalRef[]> {
   if (input.ceiling !== "enforce") return [];
-  const state = await trx
+  const state = await db
     .selectFrom("yandex_mdb_password_state as state")
     .innerJoin("external_account as account", "account.id", "state.external_account_id")
     .select([
@@ -39,16 +45,18 @@ export async function passwordRecoveryTargets(
     return [];
   if (state.write_kind === "end" && state.write_outcome === "succeeded" && state.sessions_ended)
     return [];
-  const grants = await trx
+  let grantQuery = db
     .selectFrom("access_grant as grant")
     .innerJoin("entitlement as entitlement", "entitlement.id", "grant.entitlement_id")
     .select(["grant.status", "grant.valid_from", "grant.expires_at"])
     .where("grant.person_id", "=", state.person_id)
     .where("entitlement.system_id", "=", input.systemId)
     .where("grant.status", "in", ["pending", "active", "revoking"])
-    .orderBy("grant.id")
-    .forUpdate()
-    .execute();
+    .orderBy("grant.id");
+  if (input.lockGrants !== false) {
+    grantQuery = grantQuery.forUpdate();
+  }
+  const grants = await grantQuery.execute();
   if (
     grants.some(
       (grant) =>
@@ -61,7 +69,7 @@ export async function passwordRecoveryTargets(
   if (state.end_requested && state.end_role) return [{ object: state.end_role }];
   const ids = state.deferred_entitlement_ids;
   if (ids.length === 0) return [];
-  const targets = await trx
+  const targets = await db
     .selectFrom("entitlement")
     .select(["id", "external_ref", "retired_at", "reconcile_mode"])
     .where("system_id", "=", input.systemId)

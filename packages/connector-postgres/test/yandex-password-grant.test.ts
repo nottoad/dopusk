@@ -489,3 +489,184 @@ test("a grant turns sign-in on with a fresh password after the previous password
   ).rejects.toMatchObject({ kind: "permanent", reason: "yandex_mdb_user_conflict" });
   expect(events).toEqual(["read-user"]);
 });
+
+test("recoverPasswordEnd rechecks deferred state and blocking grants under the cluster-user lock", async () => {
+  await database.ownerPool.query(
+    `CREATE ROLE app_rec_ro NOLOGIN; CREATE ROLE dopusk_rec NOLOGIN; GRANT pg_signal_backend TO ${DB_APP_ROLE}`,
+  );
+  const role = await database.ownerPool.query<{ oid: string }>(
+    "SELECT oid::bigint AS oid FROM pg_roles WHERE rolname = $1",
+    ["dopusk_rec"],
+  );
+  const oid = role.rows[0]?.oid;
+  if (!oid) throw new Error("fixture role missing");
+
+  const person = await database.appDb
+    .insertInto("person")
+    .values({ login: "rec", full_name: "Rec" })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const system = await database.appDb
+    .insertInto("target_system")
+    .values({ code: "password-rec-db", name: "Rec DB", connector_type: "postgres", mark: 0 })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const account = await database.appDb
+    .insertInto("external_account")
+    .values({
+      system_id: system.id,
+      person_id: person.id,
+      external_id: "dopusk_rec",
+      login: "dopusk_rec",
+      created_by_dopusk: true,
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const entitlement = await database.appDb
+    .insertInto("entitlement")
+    .values({
+      system_id: system.id,
+      code: "app-rec",
+      name: "App Rec",
+      external_ref: { object: "app_rec_ro" },
+      reconcile_mode: "enforce",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const clock = new ManualClock("2026-01-01T00:00:00Z");
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  let login = true;
+  let grants: string[] = [];
+  let endWrites = 0;
+  const dbName = new URL(database.appUrl).pathname.slice(1);
+  const fetch: YandexFetch = async (url, init) => {
+    if (url.endsWith("/iam/v1/tokens")) {
+      return Response.json({ iamToken: "fixture-token", expiresAt: "2027-01-01T00:00:00Z" });
+    }
+    if (init?.method === "GET" && url.endsWith("/users/dopusk_rec")) {
+      return Response.json({
+        name: "dopusk_rec",
+        login,
+        grants,
+        permissions: [{ databaseName: dbName }],
+        authMethod: "AUTH_METHOD_PASSWORD",
+      });
+    }
+    if (init?.method === "PATCH" && url.endsWith("/users/dopusk_rec")) {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      if (Array.isArray(body.grants)) grants = body.grants as string[];
+      if (typeof body.password === "string") {
+        if (body.login === true) login = true;
+        if (body.login === false) {
+          endWrites += 1;
+          login = false;
+        }
+      }
+      return Response.json({ id: `rec-op-${endWrites + grants.length}`, done: true });
+    }
+    return Response.json({}, { status: 500 });
+  };
+  const connector = createPostgresConnector(
+    {
+      connection: {
+        accounts: "jit",
+        roles: ["app_rec_ro"],
+        auth: { provider: "yandex_mdb", clusterId: "cluster-rec", method: "password" },
+      },
+      secrets: {
+        urlEnv: database.appUrl,
+        yandexSaKeyJsonEnv: JSON.stringify({
+          id: "key",
+          service_account_id: "account",
+          private_key: privateKey,
+        }),
+      },
+    },
+    {
+      yandexMdbLockUrl: database.appUrl,
+      clock,
+      fetch,
+      yandexMdb: { pollIntervalMs: 1, maxPollAttempts: 2, sleep: async () => {} },
+      clearPasswordPickup: async (client, accountId) => {
+        await client.query(
+          "DELETE FROM database_password_pickup WHERE order_id IN (SELECT id FROM database_password_order WHERE external_account_id = $1)",
+          [accountId],
+        );
+      },
+    },
+  );
+
+  await database.appDb
+    .insertInto("yandex_mdb_password_state")
+    .values({
+      external_account_id: account.id,
+      cluster_id: "cluster-rec",
+      name: "dopusk_rec",
+      role_oid: oid,
+      access_period: 1,
+      deferred_entitlement_ids: [entitlement.id],
+      end_requested: false,
+      end_role: null,
+      sessions_ended: false,
+      write_key: crypto.randomUUID(),
+      write_kind: "enable",
+      write_login: true,
+      write_outcome: "succeeded",
+    })
+    .execute();
+
+  // A pending or revoking grant holds recovery back under the cluster-user lock.
+  const blockingGrant = await database.appDb
+    .insertInto("access_grant")
+    .values({
+      person_id: person.id,
+      entitlement_id: entitlement.id,
+      origin: "import",
+      status: "pending",
+      valid_from: clock.now(),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await expect(
+    connector.recoverPasswordEnd({ externalId: "dopusk_rec" }, { object: "app_rec_ro" }),
+  ).resolves.toEqual({ result: "already" });
+  expect(endWrites).toBe(0);
+
+  await database.appDb
+    .updateTable("access_grant")
+    .set({ status: "revoking", revoke_reason: "manual" })
+    .where("id", "=", blockingGrant.id)
+    .execute();
+  await expect(
+    connector.recoverPasswordEnd({ externalId: "dopusk_rec" }, { object: "app_rec_ro" }),
+  ).resolves.toEqual({ result: "already" });
+  expect(endWrites).toBe(0);
+
+  await database.appDb.deleteFrom("access_grant").where("id", "=", blockingGrant.id).execute();
+
+  // A concurrent grant on the same role while login is already true prunes deferred_entitlement_ids.
+  await connector.grant({ externalId: "dopusk_rec" }, { object: "app_rec_ro" });
+  await expect(
+    connector.recoverPasswordEnd({ externalId: "dopusk_rec" }, { object: "app_rec_ro" }),
+  ).resolves.toEqual({ result: "already" });
+  expect(grants).toEqual(["app_rec_ro"]);
+  expect(login).toBe(true);
+  expect(endWrites).toBe(0);
+
+  // Without blocking grants and with a deferred enforce target, recovery completes the end write.
+  grants = [];
+  await database.appDb
+    .updateTable("yandex_mdb_password_state")
+    .set({ deferred_entitlement_ids: [entitlement.id] })
+    .where("external_account_id", "=", account.id)
+    .execute();
+  await expect(
+    connector.recoverPasswordEnd({ externalId: "dopusk_rec" }, { object: "app_rec_ro" }),
+  ).resolves.toEqual({ result: "changed" });
+  expect(login).toBe(false);
+  expect(endWrites).toBe(1);
+});

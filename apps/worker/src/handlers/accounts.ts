@@ -21,7 +21,10 @@ import {
   type FederatedUserResult,
   type MutationResult,
 } from "@dopusk/connector-kit";
-import { isPasswordAccountConnector } from "@dopusk/connector-postgres";
+import {
+  isPasswordAccountConnector,
+  isPasswordRecoveryConnector,
+} from "@dopusk/connector-postgres";
 import {
   postgresConnectionSchema,
   yandexMdbPasswordUserName,
@@ -2329,9 +2332,11 @@ export function registerAccountHandlers(
       const systemConfig = deps.config.systems.find((entry) => entry.code === systemCode);
       if (isPlainRecord(task.payload) && task.payload.mdbEndRecovery === true) {
         if (!systemConfig) return { result: "already" };
-        let committedTrx: DbTransaction | undefined;
-        const result = await ctx.db.transaction().execute(async (trx) => {
-          committedTrx = trx;
+        const ceiling = getEffectiveSystemCeiling(
+          systemConfig.reconcileCeiling,
+          deps.config.reconcileCeiling,
+        );
+        const prepared = await ctx.db.transaction().execute(async (trx) => {
           const account = await trx
             .selectFrom("external_account")
             .select(["id", "external_id", "login"])
@@ -2339,54 +2344,75 @@ export function registerAccountHandlers(
             .where("system_id", "=", systemId)
             .forUpdate()
             .executeTakeFirst();
-          if (!account) return { result: "already" as const };
+          if (!account) return undefined;
           const targets = await passwordRecoveryTargets(trx, {
             accountId: account.id,
             systemId,
-            ceiling: getEffectiveSystemCeiling(
-              systemConfig.reconcileCeiling,
-              deps.config.reconcileCeiling,
-            ),
+            ceiling,
             now: ctx.clock.now(),
           });
-          let changed = false;
-          for (const target of targets) {
-            try {
-              const mutation = await connector.revoke(
-                {
-                  externalId: account.external_id,
-                  ...(account.login !== null ? { login: account.login } : {}),
-                },
-                target,
-              );
-              changed ||= mutation.result === "changed";
-            } catch (error) {
-              await deps.onSecretRejected(systemCode, error);
-              toTaskError(error, secretValues, systemCode);
+          return { account, targets };
+        });
+        if (!prepared || prepared.targets.length === 0) {
+          return { result: "already" as const };
+        }
+        const connectorAccount: ConnectorAccount = {
+          externalId: prepared.account.external_id,
+          ...(prepared.account.login !== null ? { login: prepared.account.login } : {}),
+        };
+        let changed = false;
+        let recovered = false;
+        for (const target of prepared.targets) {
+          try {
+            let mutation: MutationResult;
+            if (isPasswordRecoveryConnector(connector)) {
+              let allowed = false;
+              mutation = await connector.recoverPasswordEnd(connectorAccount, target, async () => {
+                const current = await passwordRecoveryTargets(ctx.db, {
+                  accountId: prepared.account.id,
+                  systemId,
+                  ceiling,
+                  now: ctx.clock.now(),
+                  lockGrants: false,
+                });
+                allowed = current.some((entry) => entry.object === target.object);
+                return allowed;
+              });
+              recovered ||= allowed;
+            } else {
+              mutation = await connector.revoke(connectorAccount, target);
+              recovered = true;
             }
+            changed ||= mutation.result === "changed";
+          } catch (error) {
+            await deps.onSecretRejected(systemCode, error);
+            toTaskError(error, secretValues, systemCode);
           }
-          if (targets.length > 0) {
+        }
+        if (recovered) {
+          let committedTrx: DbTransaction | undefined;
+          await ctx.db.transaction().execute(async (trx) => {
+            committedTrx = trx;
             await audit(
               trx,
               SYSTEM_ACTOR,
               {
                 action: AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP,
                 objectType: AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT,
-                objectId: Number(account.id),
+                objectId: Number(prepared.account.id),
                 details: {
                   operation: "password_end_recovery",
                   result: changed ? "changed" : "already",
                   systemCode,
-                  accountId: Number(account.id),
+                  accountId: Number(prepared.account.id),
                 },
               },
               { clock: ctx.clock, secretValues },
             );
-          }
-          return { result: changed ? ("changed" as const) : ("already" as const) };
-        });
-        if (committedTrx) flushTransactionAuditLogs(committedTrx, deps.logger);
-        return result;
+          });
+          if (committedTrx) flushTransactionAuditLogs(committedTrx, deps.logger);
+        }
+        return { result: changed ? ("changed" as const) : ("already" as const) };
       }
       const connection = systemConfig?.connection;
       const schema =

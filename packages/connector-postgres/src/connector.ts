@@ -559,6 +559,8 @@ export interface PasswordAccountCreationResult {
 interface PasswordState {
   readonly external_account_id: string;
   readonly role_oid: string | null;
+  readonly access_period: string;
+  readonly deferred_entitlement_ids: readonly string[];
   readonly write_key: string | null;
   readonly operation_id: string | null;
   readonly write_kind: string | null;
@@ -571,6 +573,14 @@ interface PasswordState {
 
 export interface PasswordAccountConnector extends Connector {
   ensurePasswordAccount(input: PasswordAccountCreation): Promise<PasswordAccountCreationResult>;
+}
+
+export interface PasswordRecoveryConnector extends Connector {
+  recoverPasswordEnd(
+    account: ConnectorAccount,
+    ref: ExternalRef,
+    shouldRecover?: () => Promise<boolean>,
+  ): Promise<MutationResult>;
 }
 
 export interface PasswordIssuanceConnector extends PasswordAccountConnector {
@@ -614,8 +624,15 @@ export function isPasswordIssuanceConnector(
   );
 }
 
+export function isPasswordRecoveryConnector(
+  connector: Connector,
+): connector is PasswordRecoveryConnector {
+  return "recoverPasswordEnd" in connector && typeof connector.recoverPasswordEnd === "function";
+}
+
 class PostgresConnector implements Connector {
   private readonly config: PostgresConnectionConfig;
+  private readonly clock: ClockLike;
   private readonly pool: Pool;
   private readonly tokenProvider?: RdsIamTokenProvider;
   private readonly yandexMdbClient?: YandexMdbClient;
@@ -642,6 +659,7 @@ class PostgresConnector implements Connector {
     options?: PostgresConnectorOptions,
   ) {
     this.config = config;
+    this.clock = clock;
     this.clearPasswordPickup = options?.clearPasswordPickup;
     if (config.auth?.provider === "yandex_mdb") {
       if (!options?.yandexMdbLockUrl) {
@@ -797,7 +815,7 @@ class PostgresConnector implements Connector {
   ): Promise<PasswordState | undefined> {
     if (this.config.auth?.provider !== "yandex_mdb") return undefined;
     const result = await lockClient.query<PasswordState>(
-      `SELECT external_account_id, role_oid, write_key, operation_id, write_kind, write_login, write_outcome, sessions_ended, end_requested, end_role
+      `SELECT external_account_id, role_oid, access_period, deferred_entitlement_ids, write_key, operation_id, write_kind, write_login, write_outcome, sessions_ended, end_requested, end_role
          FROM yandex_mdb_password_state WHERE cluster_id = $1 AND name = $2`,
       [this.config.auth.clusterId, name],
     );
@@ -1072,13 +1090,29 @@ class PostgresConnector implements Connector {
   private async clearPasswordEnd(
     lockClient: Client,
     state: PasswordState | undefined,
+    group: string,
     requireLock: () => void,
   ): Promise<void> {
-    if (!state?.end_requested || !state.role_oid) return;
+    if (!state?.role_oid || (!state.end_requested && state.deferred_entitlement_ids.length === 0)) {
+      return;
+    }
     requireLock();
     const result = await lockClient.query(
-      "UPDATE yandex_mdb_password_state SET end_requested = false, end_role = NULL WHERE external_account_id = $1 AND role_oid = $2",
-      [state.external_account_id, state.role_oid],
+      `UPDATE yandex_mdb_password_state AS state
+          SET end_requested = false,
+              end_role = NULL,
+              deferred_entitlement_ids = ARRAY(
+                SELECT id FROM unnest(state.deferred_entitlement_ids) AS id
+                 WHERE id NOT IN (
+                   SELECT target.id
+                     FROM entitlement AS target
+                     JOIN external_account AS account ON account.system_id = target.system_id
+                    WHERE account.id = state.external_account_id
+                      AND target.external_ref->>'object' = $3
+                 )
+              )
+        WHERE state.external_account_id = $1 AND state.role_oid = $2`,
+      [state.external_account_id, state.role_oid, group],
     );
     if (result.rowCount !== 1)
       throw new ConnectorError(
@@ -1086,6 +1120,59 @@ class PostgresConnector implements Connector {
         "yandex_mdb_user_conflict",
         "The cluster user instance is not confirmed",
       );
+  }
+
+  private async canRecoverPasswordEnd(
+    lockClient: Client,
+    state: PasswordState,
+    group: string,
+  ): Promise<boolean> {
+    const { rows } = await lockClient.query<{ eligible: boolean }>(
+      `SELECT (
+         account.person_id IS NOT NULL
+         AND NOT EXISTS (
+           SELECT 1
+             FROM access_grant AS g
+             JOIN entitlement AS e ON e.id = g.entitlement_id
+            WHERE g.person_id = account.person_id
+              AND e.system_id = account.system_id
+              AND g.status IN ('pending', 'active', 'revoking')
+              AND (
+                g.status <> 'active'
+                OR (g.valid_from <= $4 AND (g.expires_at IS NULL OR g.expires_at > $4))
+              )
+         )
+         AND (
+           (state.end_requested AND state.end_role = $3)
+           OR (
+             NOT state.end_requested
+             AND cardinality(state.deferred_entitlement_ids) > 0
+             AND NOT EXISTS (
+               SELECT 1
+                 FROM unnest(state.deferred_entitlement_ids) AS deferred(id)
+                 LEFT JOIN entitlement AS target
+                   ON target.id = deferred.id AND target.system_id = account.system_id
+                WHERE target.id IS NULL
+                   OR target.retired_at IS NOT NULL
+                   OR target.reconcile_mode <> 'enforce'
+             )
+             AND EXISTS (
+               SELECT 1
+                 FROM unnest(state.deferred_entitlement_ids) AS deferred(id)
+                 JOIN entitlement AS target
+                   ON target.id = deferred.id AND target.system_id = account.system_id
+                WHERE target.external_ref->>'object' = $3
+             )
+           )
+         )
+       ) AS eligible
+         FROM yandex_mdb_password_state AS state
+         JOIN external_account AS account ON account.id = state.external_account_id
+        WHERE state.external_account_id = $1
+          AND state.role_oid = $2`,
+      [state.external_account_id, state.role_oid, group, this.clock.now()],
+    );
+    return rows[0]?.eligible === true;
   }
 
   async check(): Promise<ConnectionCheck> {
@@ -1907,7 +1994,7 @@ class PostgresConnector implements Connector {
         const needsLogin = jit && !mdbUser.login;
         const permissions = this.mergedMdbPermissions(mdbUser);
         if (!needsGrant && !needsLogin && !permissions) {
-          if (passwordMethod) await this.clearPasswordEnd(lockClient, state, requireLock);
+          if (passwordMethod) await this.clearPasswordEnd(lockClient, state, group, requireLock);
           return { result: "already" };
         }
         if (this.yandexFederationClient && (needsGrant || needsLogin)) {
@@ -1932,7 +2019,7 @@ class PostgresConnector implements Connector {
               "enable",
               requireLock,
             );
-          else await this.clearPasswordEnd(lockClient, state, requireLock);
+          else await this.clearPasswordEnd(lockClient, state, group, requireLock);
           return { result: "changed" };
         }
         requireLock();
@@ -2013,15 +2100,33 @@ class PostgresConnector implements Connector {
     const name = this.accountName(account.externalId);
     this.requireAccountTarget(name);
     if (!this.yandexMdbClient) return this.revoke(account, ref);
-    return this.revokeYandexMdb(this.yandexMdbClient, name, group, true);
+    return this.revokeYandexMdb(this.yandexMdbClient, name, group, { endAlreadyDecided: true });
+  }
+
+  async recoverPasswordEnd(
+    account: ConnectorAccount,
+    ref: ExternalRef,
+    shouldRecover?: () => Promise<boolean>,
+  ): Promise<MutationResult> {
+    const group = this.groupName(ref.object);
+    const name = this.accountName(account.externalId);
+    this.requireAccountTarget(name);
+    if (!this.yandexMdbClient) return this.revoke(account, ref);
+    return this.revokeYandexMdb(this.yandexMdbClient, name, group, {
+      recovery: { shouldRecover },
+    });
   }
 
   private async revokeYandexMdb(
     yandexMdb: YandexMdbClient,
     name: string,
     group: string,
-    endAlreadyDecided = false,
+    options: {
+      endAlreadyDecided?: boolean;
+      recovery?: { shouldRecover?: () => Promise<boolean> };
+    } = {},
   ): Promise<MutationResult> {
+    const endAlreadyDecided = options.endAlreadyDecided === true;
     return this.withYandexMdbAccountLock<MutationResult>(
       name,
       async (client, requireLock, lockClient) => {
@@ -2036,6 +2141,28 @@ class PostgresConnector implements Connector {
           await this.settlePasswordWrite(yandexMdb, lockClient, name, state, requireLock);
           state = await this.passwordState(lockClient, name);
         }
+        if (options.recovery) {
+          if (!confirmed || !state?.role_oid) return { result: "already" };
+          if (
+            state.write_kind === "end" &&
+            state.write_outcome === "succeeded" &&
+            state.sessions_ended
+          ) {
+            return { result: "already" };
+          }
+          if (Number(state.access_period) === 0 && !state.end_requested) {
+            return { result: "already" };
+          }
+          if (!state.end_requested && state.deferred_entitlement_ids.length === 0) {
+            return { result: "already" };
+          }
+          if (!(await this.canRecoverPasswordEnd(lockClient, state, group))) {
+            return { result: "already" };
+          }
+          if (options.recovery.shouldRecover && !(await options.recovery.shouldRecover())) {
+            return { result: "already" };
+          }
+        }
         const server = await readServer(client);
         requireSupportedYandexServer(server);
         const [[sqlMember], mdbUser] = await Promise.all([
@@ -2044,6 +2171,9 @@ class PostgresConnector implements Connector {
         ]);
         this.requireAccountTarget(name, sqlMember);
         if (!mdbUser) {
+          return { result: "already" };
+        }
+        if (options.recovery && mdbUser.authMethod !== "AUTH_METHOD_PASSWORD") {
           return { result: "already" };
         }
         const hasGrant = mdbUser.grants.includes(group);
