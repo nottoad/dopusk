@@ -30,7 +30,13 @@ export async function passwordRecoveryTargets(
     .where("account.id", "=", input.accountId)
     .where("account.system_id", "=", input.systemId)
     .executeTakeFirst();
-  if (!state?.role_oid || !state.person_id || Number(state.access_period) === 0) return [];
+  if (
+    !state?.role_oid ||
+    !state.person_id ||
+    (Number(state.access_period) === 0 &&
+      !(state.write_kind === "enable" && state.write_outcome === "pending"))
+  )
+    return [];
   if (state.write_kind === "end" && state.write_outcome === "succeeded" && state.sessions_ended)
     return [];
   const grants = await trx
