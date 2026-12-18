@@ -303,7 +303,10 @@ export const yandexMdbAuthSchema = z
       : auth,
   );
 
-export const postgresAuthSchema = z.union([awsRdsIamAuthSchema, yandexMdbAuthSchema]);
+export const postgresAuthSchema = z.discriminatedUnion("provider", [
+  awsRdsIamAuthSchema,
+  yandexMdbAuthSchema,
+]);
 
 export const postgresRoleName = z
   .string()

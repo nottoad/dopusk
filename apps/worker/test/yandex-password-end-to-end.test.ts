@@ -3,7 +3,14 @@ import { generateKeyPairSync } from "node:crypto";
 import { DB_APP_ROLE, loadConfig } from "@dopusk/config";
 import { createPostgresConnector, type PostgresConnectorOptions } from "@dopusk/connector-postgres";
 import { createPostgresConnectorSchema } from "@dopusk/connector-postgres/schema";
-import { createOutbox, createOutboxRegistry, expireGrants, runSystemReconcile } from "@dopusk/core";
+import {
+  type Actor,
+  changeManualAccountLink,
+  createOutbox,
+  createOutboxRegistry,
+  expireGrants,
+  runSystemReconcile,
+} from "@dopusk/core";
 import {
   createApiBoss,
   createServicePool,
@@ -27,7 +34,7 @@ test("reconciliation completes an expired or interrupted password end after memb
     await grantAppRolePrivileges(tdb.ownerDb);
     await boss.start();
     await tdb.ownerPool.query(
-      `CREATE ROLE app_ro NOLOGIN; CREATE ROLE dopusk_alice LOGIN PASSWORD 'fixture-session-password'; CREATE ROLE dopusk_bob LOGIN PASSWORD 'fixture-session-password'; CREATE ROLE dopusk_carol LOGIN PASSWORD 'fixture-session-password'; GRANT pg_signal_backend TO ${DB_APP_ROLE}`,
+      `CREATE ROLE app_ro NOLOGIN; CREATE ROLE dopusk_alice LOGIN PASSWORD 'fixture-session-password'; CREATE ROLE dopusk_bob LOGIN PASSWORD 'fixture-session-password'; CREATE ROLE dopusk_carol LOGIN PASSWORD 'fixture-session-password'; CREATE ROLE dopusk_dave LOGIN PASSWORD 'fixture-session-password'; GRANT pg_signal_backend TO ${DB_APP_ROLE}`,
     );
     const system = await db
       .insertInto("target_system")
@@ -95,6 +102,7 @@ test("reconciliation completes an expired or interrupted password end after memb
       dopusk_alice: { login: true, grants: [], writes: 0 },
       dopusk_bob: { login: true, grants: ["app_ro"], writes: 0 },
       dopusk_carol: { login: true, grants: ["app_ro"], writes: 0 },
+      dopusk_dave: { login: true, grants: ["app_ro"], writes: 0 },
     };
     let failBobWrite = true;
     const dbName = new URL(tdb.appUrl).pathname.slice(1);
@@ -166,7 +174,7 @@ test("reconciliation completes an expired or interrupted password end after memb
       notifier: createNotifier({ boss, config, outboxConfig: config.outbox }),
     }).getInternal("resolve_drift");
     if (!recovery || !driftHandler) throw new Error("missing handlers");
-    const seed = async (login: "alice" | "bob" | "carol") => {
+    const seed = async (login: "alice" | "bob" | "carol" | "dave") => {
       const person = await db
         .insertInto("person")
         .values({ login, full_name: login })
@@ -409,6 +417,63 @@ test("reconciliation completes an expired or interrupted password end after memb
         )
       ).rows[0]?.count,
     ).toBe("0");
+
+    const dave = await seed("dave");
+    await db
+      .updateTable("external_account")
+      .set({ person_id: null })
+      .where("id", "=", dave.account.id)
+      .execute();
+    const admin = await db
+      .insertInto("person")
+      .values({ login: "admin", full_name: "Admin" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const actor: Actor = {
+      kind: "user",
+      userId: "admin",
+      personId: Number(admin.id),
+      login: "admin",
+      role: "admin",
+      locale: "en",
+    };
+    const linkOptions = { identitySystem: "identity", clock };
+    await changeManualAccountLink(
+      db,
+      actor,
+      Number(dave.account.id),
+      Number(dave.person.id),
+      "link",
+      linkOptions,
+    );
+    await expect(
+      connector.grant({ externalId: dave.name }, { object: "app_ro" }),
+    ).rejects.toMatchObject({ kind: "permanent", reason: "yandex_mdb_user_conflict" });
+    await connector.revoke({ externalId: dave.name }, { object: "app_ro" });
+    expect(users.dopusk_dave).toEqual({ login: true, grants: [], writes: 0 });
+    if (!users.dopusk_dave) throw new Error("missing fixture user");
+    users.dopusk_dave.grants = ["app_ro"];
+    await connector.disableAccount({ externalId: dave.name });
+    expect(users.dopusk_dave).toEqual({ login: true, grants: [], writes: 0 });
+    await changeManualAccountLink(
+      db,
+      actor,
+      Number(dave.account.id),
+      Number(dave.person.id),
+      "unlink",
+      linkOptions,
+    );
+    await changeManualAccountLink(
+      db,
+      actor,
+      Number(dave.account.id),
+      Number(dave.person.id),
+      "link",
+      linkOptions,
+    );
+    await expect(
+      connector.grant({ externalId: dave.name }, { object: "app_ro" }),
+    ).rejects.toMatchObject({ kind: "permanent", reason: "yandex_mdb_user_conflict" });
   } finally {
     for (const close of sessions) await close().catch(() => {});
     await boss.stop().catch(() => {});

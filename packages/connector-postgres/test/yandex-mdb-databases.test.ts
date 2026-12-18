@@ -241,7 +241,8 @@ describe("Yandex Managed PostgreSQL database permissions", () => {
         reason: "protected_account",
       });
       await expect(run(password.connector)).rejects.toMatchObject({
-        reason: "yandex_mdb_iam_subject_conflict",
+        reason:
+          name === "grant" ? "yandex_mdb_auth_method_mismatch" : "yandex_mdb_iam_subject_conflict",
       });
       expect(privileged.patches).toEqual([]);
       expect(password.patches).toEqual([]);
