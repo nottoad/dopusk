@@ -676,6 +676,43 @@ test("only the holder can claim once and a new access period permits a new order
       code: "conflict",
       details: { reason: "password_order_pending" },
     });
+    await db
+      .updateTable("database_password_order")
+      .set({ closed_at: clock.now() })
+      .where("external_account_id", "=", account.id)
+      .where("closed_at", "is", null)
+      .where("delivered_at", "is", null)
+      .execute();
+    await db
+      .updateTable("database_password_order")
+      .set({ access_period: 2 })
+      .where("id", "=", order.id)
+      .execute();
+    const repeatableSystems = config.systems.map((system) =>
+      system.code === "pickup-db"
+        ? {
+            ...system,
+            connection: {
+              accounts: "jit",
+              roles: ["app_ro"],
+              auth: {
+                provider: "yandex_mdb",
+                clusterId: "pickup-cluster",
+                method: "password",
+                reissue: "repeatable",
+              },
+            },
+          }
+        : system,
+    );
+    const repeated = await requestDatabasePassword(
+      db,
+      holder,
+      Number(grant.id),
+      { recipientKey: Buffer.alloc(1216).toString("base64url") },
+      { ...options, systems: repeatableSystems, outbox: createOutbox({ boss }) },
+    );
+    expect(repeated.taskId).toBeGreaterThan(0);
   } finally {
     await boss.stop();
   }
