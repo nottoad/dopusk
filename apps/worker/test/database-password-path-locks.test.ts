@@ -794,3 +794,123 @@ for (const ending of ["revoke", "observe", "off"] as const) {
     ).toHaveLength(0);
   });
 }
+
+test("a pickup and a queued extra-membership resolution finish in either arrival order", async () => {
+  const db = database.appDb;
+  const row = await fixture("drift-pickup");
+  const run = await db
+    .insertInto("reconcile_run")
+    .values({ system_id: row.system.id, ceiling: "enforce" })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const handler = registerResolveDriftHandler(createOutboxRegistry(), {
+    config,
+    resolveConnector: () => {
+      throw new Error("An active grant must prevent connector work");
+    },
+    notifier: createNotifier({ boss, config, outboxConfig: config.outbox }),
+  }).getInternal("resolve_drift");
+  if (!handler) throw new Error("Missing resolve_drift handler");
+  for (const first of ["drift", "pickup"] as const) {
+    const issued = await passwordOrder(row, `drift-pickup-${first}`, row.grant.id, {
+      issued: true,
+    });
+    const drift = await db
+      .insertInto("drift_event")
+      .values({
+        run_id: run.id,
+        kind: "extra",
+        entitlement_id: row.entitlement.id,
+        external_account_id: row.account.id,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const task = await db
+      .insertInto("outbox_task")
+      .values({
+        operation: "resolve_drift",
+        drift_event_id: drift.id,
+        requested_by: row.person.id,
+        idempotency_key: `drift-pickup-${first}`,
+      })
+      .returningAll()
+      .executeTakeFirstOrThrow();
+    const resolve = () => handler.execute(task, handlerContext());
+    const claim = () => claimPassword(row, issued.order.id);
+    const blocker = await holdRow(
+      "SELECT id FROM access_grant WHERE id = $1 FOR UPDATE",
+      row.grant.id,
+    );
+    let resolved: Promise<unknown> | undefined;
+    let claimed: Promise<unknown> | undefined;
+    try {
+      if (first === "drift") resolved = resolve();
+      else claimed = claim();
+      await waitForLockCount(1);
+      if (first === "drift") claimed = claim();
+      else resolved = resolve();
+      await waitForLockCount(2);
+    } finally {
+      await blocker.release();
+    }
+    const [resolution, delivery] = await settleWithoutCycle([resolved, claimed]);
+    if (resolution.status === "rejected") throw resolution.reason;
+    if (delivery.status === "rejected") throw delivery.reason;
+    expect(delivery.value).toMatchObject({ sealed: expect.any(String) });
+    const event = await db
+      .selectFrom("drift_event")
+      .select("resolved_at")
+      .where("id", "=", drift.id)
+      .executeTakeFirstOrThrow();
+    expect(event.resolved_at).not.toBeNull();
+  }
+});
+
+test("merge and order finish in either arrival order", async () => {
+  const admin = await adminActor("merge-order");
+  for (const first of ["merge", "order"] as const) {
+    const row = await fixture(`merge-order-${first}`);
+    const kept = await database.appDb
+      .insertInto("person")
+      .values({ login: `kept-order-${first}`, full_name: "Kept" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const merge = () =>
+      mergePersons(database.appDb, admin, Number(kept.id), Number(row.person.id), {
+        clock,
+        connectorSchemas: {},
+        signInSystems: ["idp"],
+      });
+    const place = () => orderPassword(row, row.grant.id);
+    const blocker = await holdRow(
+      "SELECT id FROM external_account WHERE id = $1 FOR UPDATE",
+      row.account.id,
+    );
+    let merged: Promise<unknown> | undefined;
+    let ordered: Promise<unknown> | undefined;
+    try {
+      if (first === "merge") merged = merge();
+      else ordered = place();
+      await waitForLockCount(1);
+      if (first === "merge") ordered = place();
+      else merged = merge();
+      await waitForLockCount(2);
+    } finally {
+      await blocker.release();
+    }
+    const [merging, placing] = await settleWithoutCycle([merged, ordered]);
+    if (first === "merge") {
+      expect(merging.status).toBe("fulfilled");
+      expect(placing).toMatchObject({ status: "rejected", reason: { code: "not_found" } });
+    } else {
+      expect(placing.status).toBe("fulfilled");
+      expect(merging).toMatchObject({
+        status: "rejected",
+        reason: {
+          code: "conflict",
+          details: { reason: "merge_blocked", blockers: [{ reason: "merge_in_progress" }] },
+        },
+      });
+    }
+  }
+});
