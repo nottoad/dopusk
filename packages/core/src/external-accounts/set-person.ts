@@ -1,11 +1,14 @@
 import type { DB } from "@dopusk/db";
 import type { Transaction } from "kysely";
+import { closePasswordOrdersForAccount } from "../database-password/close";
 import { AppError } from "../errors";
 
 export async function clearPasswordAccountInstance(
   trx: Transaction<DB>,
   accountId: string,
+  now: Date,
 ): Promise<void> {
+  await closePasswordOrdersForAccount(trx, accountId, now);
   await trx
     .updateTable("yandex_mdb_password_state")
     .set({ role_oid: null })
@@ -17,6 +20,7 @@ export async function setExternalAccountPerson(
   trx: Transaction<DB>,
   accountId: string,
   personId: string | null,
+  now: Date,
 ): Promise<void> {
   try {
     const account = await trx
@@ -33,7 +37,7 @@ export async function setExternalAccountPerson(
       .where("id", "=", accountId)
       .execute();
     if (account && account.person_id !== personId)
-      await clearPasswordAccountInstance(trx, accountId);
+      await clearPasswordAccountInstance(trx, accountId, now);
   } catch (error) {
     if (
       typeof error === "object" &&
@@ -62,7 +66,7 @@ export async function unlinkExternalAccount(
     readonly entitlementIds?: readonly string[];
   },
 ): Promise<void> {
-  await setExternalAccountPerson(trx, input.accountId, null);
+  await setExternalAccountPerson(trx, input.accountId, null, input.now);
 
   let closeAccountDrifts = trx
     .updateTable("drift_event")

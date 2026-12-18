@@ -100,7 +100,7 @@ export async function acceptLevelMismatch(
     });
   }
 
-  await setDirectTerms(trx, grant.id, { level: level.actual });
+  await setDirectTerms(trx, grant.id, { level: level.actual }, now);
   await trx
     .updateTable("drift_event")
     .set({

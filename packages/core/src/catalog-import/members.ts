@@ -760,6 +760,7 @@ async function resolvePerson(
   rules: ImportRules,
   people: PeopleContext,
   createPossibleDuplicates: boolean,
+  now: Date,
 ): Promise<
   | { person: PersonRef; created: boolean }
   | { candidate: ImportMemberCandidate }
@@ -772,7 +773,7 @@ async function resolvePerson(
       return null;
     }
     if (matched.kind !== "linked") {
-      await attachAccountToPerson(trx, systemId, member, matched.person.id);
+      await attachAccountToPerson(trx, systemId, member, matched.person.id, now);
       people.withAccount.add(matched.person.id);
       people.accountOwner.set(member.externalId, matched.person.id);
     }
@@ -809,7 +810,7 @@ async function resolvePerson(
     login: draft.login,
     fullName: draft.fullName,
   });
-  await attachAccountToPerson(trx, systemId, member, person.id);
+  await attachAccountToPerson(trx, systemId, member, person.id, now);
   return { person, created: true };
 }
 
@@ -1308,6 +1309,7 @@ export async function applyMemberImportInTransaction(
         rules,
         people,
         options.createPossibleDuplicates === true,
+        now,
       );
       if (resolved === null) {
         skippedCount += 1;

@@ -656,6 +656,123 @@ describe("access packages", () => {
     }
   }, 60_000);
 
+  it("closes a password order when a package extends an already expired grant", async () => {
+    const holder = await createPerson("expired-password");
+    const personId = String(holder.personId);
+    const grantId = await directGrant(personId, shared);
+    const expired = new Date(clock.now().getTime() - 1000);
+    await tdb.appDb
+      .updateTable("access_grant")
+      .set({ valid_from: new Date(clock.now().getTime() - 60_000), expires_at: expired })
+      .where("id", "=", grantId)
+      .execute();
+    await tdb.appDb
+      .updateTable("access_grant_source")
+      .set({ expires_at: expired })
+      .where("grant_id", "=", grantId)
+      .execute();
+    const account = await tdb.appDb
+      .insertInto("external_account")
+      .values({ system_id: systemId, person_id: personId, external_id: `password-${personId}` })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const task = await tdb.appDb
+      .insertInto("outbox_task")
+      .values({
+        operation: "issue_database_password",
+        grant_id: grantId,
+        requested_by: personId,
+        idempotency_key: `password-${personId}`,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const order = await tdb.appDb
+      .insertInto("database_password_order")
+      .values({
+        external_account_id: account.id,
+        person_id: personId,
+        grant_id: grantId,
+        task_id: task.id,
+        access_period: 1,
+        ordered_at: clock.now(),
+        reason: "password_first",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const bundle = await newBundle([{ entitlementId: Number(shared) }]);
+    const extended = new Date(clock.now().getTime() + 60_000);
+    await grantBundle(personId, bundle, extended);
+    expect(
+      await tdb.appDb
+        .selectFrom("access_grant")
+        .select(["id", "status", "expires_at"])
+        .where("id", "=", grantId)
+        .executeTakeFirstOrThrow(),
+    ).toMatchObject({
+      id: grantId,
+      status: "active",
+      expires_at: extended,
+    });
+    const result = await tdb.appDb
+      .selectFrom("database_password_order")
+      .select("closed_at")
+      .where("id", "=", order.id)
+      .executeTakeFirstOrThrow();
+    expect(result.closed_at).toEqual(clock.now());
+  });
+
+  it("closes a password order on offboarding and leaves it closed after reactivation", async () => {
+    const holder = await createPerson("password-leaver");
+    const personId = String(holder.personId);
+    const grantId = await directGrant(personId, shared);
+    const account = await tdb.appDb
+      .insertInto("external_account")
+      .values({ system_id: systemId, person_id: personId, external_id: `password-${personId}` })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const task = await tdb.appDb
+      .insertInto("outbox_task")
+      .values({
+        operation: "issue_database_password",
+        grant_id: grantId,
+        requested_by: personId,
+        idempotency_key: `password-${personId}`,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const order = await tdb.appDb
+      .insertInto("database_password_order")
+      .values({
+        external_account_id: account.id,
+        person_id: personId,
+        grant_id: grantId,
+        task_id: task.id,
+        access_period: 1,
+        ordered_at: clock.now(),
+        reason: "password_first",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await offboardPerson(
+      tdb.appDb,
+      admin,
+      holder.personId,
+      { justification: "Contract ended" },
+      { clock, outbox, connectorSchemas: {} },
+    );
+    await tdb.appDb
+      .updateTable("person")
+      .set({ status: "active", disabled_at: null })
+      .where("id", "=", personId)
+      .execute();
+    const result = await tdb.appDb
+      .selectFrom("database_password_order")
+      .select("closed_at")
+      .where("id", "=", order.id)
+      .executeTakeFirstOrThrow();
+    expect(result.closed_at).toEqual(clock.now());
+  });
+
   it("T8 ends the packages of an offboarded person and moves them with a merge unless both hold one", async () => {
     const bundle = await newBundle([
       { entitlementId: Number(shared) },

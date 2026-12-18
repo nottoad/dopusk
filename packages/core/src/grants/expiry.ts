@@ -11,6 +11,7 @@ import {
 } from "../audit";
 import { closeBundleGrant, lockBundleGrants } from "../bundles/grants";
 import type { Clock } from "../clock";
+import { closePasswordOrdersForGrants } from "../database-password/close";
 import {
   cancelPendingGrantChanges,
   ExtensionBusyError,
@@ -83,6 +84,7 @@ export async function transitionExpiredGrant(
 ): Promise<"revoked" | "revoking"> {
   const { grant, entitlement, person, requestItem } = target;
   const status = effectiveMode === "enforce" ? "revoking" : "revoked";
+  await closePasswordOrdersForGrants(trx, [grant.id], options.now);
   await releaseLiveSources(trx, [grant.id], "expired", options.now);
   await cancelPendingGrantChanges(trx, grant.id, {
     now: options.now,

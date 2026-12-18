@@ -594,7 +594,7 @@ async function reconcileSnapshotAccounts(
           .execute();
       }
       if (newPersonId !== null) {
-        await clearPasswordAccountInstance(trx, existing.id);
+        await clearPasswordAccountInstance(trx, existing.id, ctx.clock.now());
         accountsLinked += 1;
       }
     } else {

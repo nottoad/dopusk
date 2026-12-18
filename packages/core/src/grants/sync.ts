@@ -26,6 +26,7 @@ import { catalogAccessLevels } from "../catalog/levels";
 import { recalculateRequestStatuses } from "../catalog/request-status";
 import type { Clock } from "../clock";
 import { getConnectorSchema } from "../connector-schemas";
+import { closePasswordOrdersForGrants } from "../database-password/close";
 import type { ExtensionNotifier } from "../extension";
 import {
   type OutboxFailureInfo,
@@ -301,6 +302,7 @@ async function withdrawBeforeGranting(
   const auditOptions = { clock: options.clock, secretValues: options.secretValues };
 
   await releaseLiveSources(trx, [grant.id], reason, options.now);
+  await closePasswordOrdersForGrants(trx, [grant.id], options.now);
   await trx
     .updateTable("access_grant")
     .set({ status: "revoking", revoke_reason: reason })
@@ -820,7 +822,7 @@ export async function executeSyncGrant(
           secretValues,
         });
       }
-      await setDirectTerms(trx, grant.id, { level: levelItem.level });
+      await setDirectTerms(trx, grant.id, { level: levelItem.level }, changedAt);
       await trx
         .updateTable("request_item")
         .set({ status: "provisioned" })

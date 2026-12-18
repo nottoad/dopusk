@@ -196,6 +196,7 @@ export async function attachAccountToPerson(
   systemId: string,
   member: PlannedMember,
   personId: string,
+  now: Date,
 ): Promise<void> {
   if (member.accountId === null) {
     const linked = await trx
@@ -215,7 +216,7 @@ export async function attachAccountToPerson(
       )
       .returning("id")
       .executeTakeFirst();
-    if (linked) await clearPasswordAccountInstance(trx, linked.id);
+    if (linked) await clearPasswordAccountInstance(trx, linked.id, now);
     return;
   }
   const linked = await trx
@@ -225,7 +226,7 @@ export async function attachAccountToPerson(
     .where("person_id", "is", null)
     .returning("id")
     .executeTakeFirst();
-  if (linked) await clearPasswordAccountInstance(trx, linked.id);
+  if (linked) await clearPasswordAccountInstance(trx, linked.id, now);
 }
 
 export function matchExistingPerson(

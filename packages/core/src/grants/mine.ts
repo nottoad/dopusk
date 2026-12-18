@@ -69,7 +69,7 @@ function pageLimit(limit: number | undefined): number {
   return Math.min(Math.max(1, limit ?? DEFAULT_LIST_LIMIT), MAX_LIST_LIMIT);
 }
 
-function isEffectiveGrant(
+export function isEffectiveGrant(
   row: Pick<Selectable<AccessGrant>, "status" | "valid_from" | "expires_at">,
   now: Date,
 ): boolean {

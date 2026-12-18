@@ -96,7 +96,7 @@ function extensionApproval(
         decided_at: ctx.now,
       })
       .execute();
-    await setDirectTerms(trx, grant.id, { expiresAt: ctx.requestedUntil });
+    await setDirectTerms(trx, grant.id, { expiresAt: ctx.requestedUntil }, ctx.now);
     await trx
       .updateTable("request_item")
       .set({ status: "provisioned" })

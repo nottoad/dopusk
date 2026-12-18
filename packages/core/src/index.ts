@@ -141,6 +141,10 @@ export type { Clock } from "./clock";
 export { getConnectorSchema, validateConfiguredConnections } from "./connector-schemas";
 export { cleanUpDatabasePasswordPickups } from "./database-password/cleanup";
 export {
+  closePasswordOrdersForAccount,
+  closePasswordOrdersForOtherMethods,
+} from "./database-password/close";
+export {
   type IssueDatabasePasswordOptions,
   issueDatabasePassword,
 } from "./database-password/issue";

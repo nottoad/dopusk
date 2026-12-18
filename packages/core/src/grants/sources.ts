@@ -11,11 +11,13 @@ import {
 } from "../audit";
 import type { Clock } from "../clock";
 import { findSystemConnection, getConnectorSchema } from "../connector-schemas";
+import { closePasswordOrdersForGrants } from "../database-password/close";
 import { AppError } from "../errors";
 import { cancelPendingGrantChanges } from "../extension/cancel";
 import type { ExtensionNotifier } from "../extension/notifications";
 import type { OutboxService, OutboxTaskRecord } from "../outbox";
 import { type ExpiryReconcileConfig, getGrantExpiryMode, transitionExpiredGrant } from "./expiry";
+import { isEffectiveGrant } from "./mine";
 import type { GrantNotifier } from "./notifications";
 import { cancelUndeliveredItems, type UndeliveredCancelReason } from "./undelivered";
 
@@ -221,6 +223,7 @@ async function endGrant(
 ): Promise<RecomputeResult> {
   const { grant } = subject;
   if (grant.status === "failed") {
+    await closePasswordOrdersForGrants(trx, [grant.id], ctx.now);
     await trx
       .updateTable("access_grant")
       .set({ status: "revoking", revoke_reason: cause.reason })
@@ -249,6 +252,7 @@ async function endGrant(
     return { status, task };
   }
 
+  await closePasswordOrdersForGrants(trx, [grant.id], ctx.now);
   await trx
     .updateTable("access_grant")
     .set({ status: "revoking", revoke_reason: cause.reason })
@@ -299,6 +303,12 @@ async function applyRecompute(
   }
 
   const terms = ladderTerms(subject, live.map(sourceTerms), ctx);
+  if (
+    !isEffectiveGrant(grant, ctx.now) ||
+    !isEffectiveGrant({ ...grant, expires_at: terms.expiresAt }, ctx.now)
+  ) {
+    await closePasswordOrdersForGrants(trx, [grant.id], ctx.now);
+  }
   if (sameTerms(terms, grantTerms(grant))) {
     return { status: grant.status };
   }
@@ -635,7 +645,27 @@ export async function setDirectTerms(
   trx: Transaction<DB>,
   grantId: string,
   terms: Partial<GrantTerms>,
+  now: Date,
 ): Promise<void> {
+  const grant = await trx
+    .selectFrom("access_grant")
+    .select(["status", "valid_from", "expires_at"])
+    .where("id", "=", grantId)
+    .forUpdate()
+    .executeTakeFirst();
+  if (
+    grant &&
+    (!isEffectiveGrant(grant, now) ||
+      !isEffectiveGrant(
+        {
+          ...grant,
+          expires_at: terms.expiresAt === undefined ? grant.expires_at : terms.expiresAt,
+        },
+        now,
+      ))
+  ) {
+    await closePasswordOrdersForGrants(trx, [grantId], now);
+  }
   const set = {
     ...(terms.level !== undefined ? { level: terms.level } : {}),
     ...(terms.expiresAt !== undefined ? { expires_at: terms.expiresAt } : {}),

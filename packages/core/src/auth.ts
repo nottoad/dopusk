@@ -167,6 +167,7 @@ export interface EnsureIdentityAccountParams {
   sub: string;
   personId: string;
   login?: string | null;
+  clock: Clock;
 }
 
 export type UserActor = Extract<Actor, { kind: "user" }>;
@@ -657,7 +658,7 @@ export async function ensureIdentityExternalAccount(
           .where("person_id", "is", null)
           .returning("id")
           .executeTakeFirst();
-        if (linked) await clearPasswordAccountInstance(trx, linked.id);
+        if (linked) await clearPasswordAccountInstance(trx, linked.id, params.clock.now());
       });
     }
     return;

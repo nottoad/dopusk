@@ -17,6 +17,7 @@ import {
   type UserActor,
 } from "../auth";
 import type { Clock } from "../clock";
+import { closePasswordOrdersForPerson } from "../database-password/close";
 import { AppError } from "../errors";
 import { withDeadlockRetry } from "../offboarding/service";
 
@@ -1011,6 +1012,11 @@ async function moveRows(
   await trx
     .updateTable("credential_pickup")
     .set({ owner_person_id: targetId })
+    .where("owner_person_id", "=", sourceId)
+    .execute();
+  await closePasswordOrdersForPerson(trx, sourceId, now);
+  await trx
+    .deleteFrom("database_password_pickup")
     .where("owner_person_id", "=", sourceId)
     .execute();
 

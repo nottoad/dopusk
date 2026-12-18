@@ -1498,7 +1498,7 @@ export async function linkExternalAccount(
         });
       }
 
-      await setExternalAccountPerson(trx, account.id, person.id);
+      await setExternalAccountPerson(trx, account.id, person.id, clock.now());
 
       if (options.notify) {
         const actorName = await loadActorName(trx, admin.personId, admin.login);

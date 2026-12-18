@@ -383,7 +383,7 @@ async function applyAttempt(
           });
           continue;
         }
-        await clearPasswordAccountInstance(trx, linked.id);
+        await clearPasswordAccountInstance(trx, linked.id, clock.now());
         if (matched) {
           result.linked += 1;
           people.withAccount.add(person.id);

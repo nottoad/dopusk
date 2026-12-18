@@ -175,7 +175,9 @@ describe("verified email and external_account trust at OIDC sign-in", () => {
     } finally {
       await saveRegistrationMode("closed");
     }
-    await db.transaction().execute((trx) => setExternalAccountPerson(trx, account.id, null));
+    await db
+      .transaction()
+      .execute((trx) => setExternalAccountPerson(trx, account.id, null, clock.now()));
     const unlinked = await db
       .selectFrom("external_account")
       .select(["person_id", "person_imported_at"])

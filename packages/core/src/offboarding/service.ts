@@ -25,6 +25,7 @@ import { isUserBanned, requireAdmin } from "../auth";
 import { revokeBundleGrantsForOffboarding } from "../bundles/grants";
 import { recalculateRequestStatuses } from "../catalog/request-status";
 import type { Clock } from "../clock";
+import { closePasswordOrdersForPerson } from "../database-password/close";
 import { AppError } from "../errors";
 import { revokeGrantDevices } from "../grants/devices";
 import { releaseLiveSources } from "../grants/sources";
@@ -1125,6 +1126,7 @@ export async function runOffboarding(
     }
   }
 
+  await closePasswordOrdersForPerson(trx, person.id, now);
   await trx
     .updateTable("person")
     .set({ status: "disabled", disabled_at: now })

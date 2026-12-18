@@ -1,4 +1,5 @@
 import { ConfigError, createClock, loadConfig } from "@dopusk/config";
+import { closePasswordOrdersForOtherMethods } from "@dopusk/core";
 import { createApiBoss, createKysely, createServicePool } from "@dopusk/db";
 import { initObservability, type ObservabilityRuntime } from "@dopusk/observability";
 import { createApiAuth, createApp } from "./index";
@@ -54,6 +55,7 @@ async function main(): Promise<void> {
       observability?.logger.error("PostgreSQL pool error", err);
     });
     const db = createKysely(pool);
+    await closePasswordOrdersForOtherMethods(db, config.systems, clock);
     const boss = createApiBoss(dbUrl);
     const auth = createApiAuth({ config, db, clock, boss, logger: observability.logger });
 
