@@ -222,7 +222,7 @@ test("worker repeats its creation claim after creation succeeds before linking",
   const dbName = new URL(database.appUrl).pathname.slice(1);
   let created = false;
   let interrupt = true;
-  let key: string | null = null;
+  const recordedKey: { value: string | null } = { value: null };
   let creates = 0;
   const connector = createPostgresConnector(
     {
@@ -259,11 +259,11 @@ test("worker repeats its creation claim after creation succeeds before linking",
         if (url.endsWith("/users") && init?.method === "POST") {
           const attemptKey = new Headers(init.headers).get("Idempotency-Key");
           if (!created) {
-            key = attemptKey;
+            recordedKey.value = attemptKey;
             created = true;
             creates += 1;
             await database.ownerPool.query("CREATE ROLE dopusk_mira NOLOGIN");
-          } else if (attemptKey !== key) return Response.json({}, { status: 409 });
+          } else if (attemptKey !== recordedKey.value) return Response.json({}, { status: 409 });
           return Response.json({ id: "creation-operation", done: true });
         }
         return Response.json({}, { status: 500 });
@@ -316,7 +316,9 @@ test("worker repeats its creation claim after creation succeeds before linking",
     .select("attempt_key")
     .where("person_id", "=", person.id)
     .executeTakeFirstOrThrow();
-  expect(claim.attempt_key).toBe(key);
+  expect(typeof recordedKey.value === "string" && claim.attempt_key === recordedKey.value).toBe(
+    true,
+  );
   expect(await handler.execute(task, ctx)).toEqual({
     result: "changed",
     externalId: "dopusk_mira",
