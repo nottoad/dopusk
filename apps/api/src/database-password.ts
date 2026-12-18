@@ -23,6 +23,7 @@ export function createDatabasePasswordHandlers(deps: {
       requestDatabasePassword(deps.db, await deps.resolveRequestActor(request), params.id, body, {
         systems: deps.config.systems,
         outbox: deps.outbox,
+        emailEnabled: deps.config.notify.email?.enabled === true,
         clock: deps.clock,
         correlationId: getAuditCorrelationId(),
         secretValues: deps.secretValues,

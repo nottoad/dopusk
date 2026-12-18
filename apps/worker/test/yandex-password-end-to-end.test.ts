@@ -152,7 +152,17 @@ test("reconciliation completes an expired or interrupted password end after memb
           }),
         },
       },
-      { yandexMdbLockUrl: tdb.appUrl, clock, fetch },
+      {
+        yandexMdbLockUrl: tdb.appUrl,
+        clock,
+        fetch,
+        clearPasswordPickup: async (client, accountId) => {
+          await client.query(
+            "DELETE FROM database_password_pickup WHERE order_id IN (SELECT id FROM database_password_order WHERE external_account_id = $1)",
+            [accountId],
+          );
+        },
+      },
     );
     const ctx = {
       db,

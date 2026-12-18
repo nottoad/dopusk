@@ -19,12 +19,14 @@ import {
 import type { Clock } from "../clock";
 import { findSystemConnection } from "../connector-schemas";
 import { AppError } from "../errors";
+import { resolveNotificationMailboxes } from "../notification-mailboxes";
 import type { OutboxService } from "../outbox";
 import { requireUser } from "../requests/common";
 
 export interface DatabasePasswordOrderOptions {
   readonly systems: readonly SystemConfig[];
   readonly outbox: OutboxService;
+  readonly emailEnabled: boolean;
   readonly clock?: Clock;
   readonly correlationId?: string;
   readonly secretValues?: readonly string[];
@@ -167,6 +169,10 @@ export async function requestDatabasePassword(
         .executeTakeFirst();
       if (connection.data.auth.reissue === "once" && previousDelivery) {
         return refuse("password_reissue_off");
+      }
+      if (!options.emailEnabled) return refuse("mail_not_configured");
+      if ((await resolveNotificationMailboxes(trx, [personId])).size !== 1) {
+        return refuse("email_missing");
       }
       const previousIssue = await trx
         .selectFrom("database_password_order")

@@ -22,6 +22,7 @@ export const NOTIFICATION_EVENTS = [
   "secret.expiring",
   "secret.rejected",
   "vpn.device_created",
+  "database_password.issued",
   "vpn.profile_failed",
   "role.granted",
   "role.removed",
@@ -49,6 +50,7 @@ export type NotificationEventName = (typeof NOTIFICATION_EVENTS)[number];
 export const EMAIL_ONLY_EVENTS: readonly NotificationEventName[] = [
   "request.submitted",
   "vpn.device_created",
+  "database_password.issued",
 ];
 
 const nonEmptyString = z.string().trim().min(1);
@@ -185,6 +187,13 @@ export const notificationPayloadSchemas = {
     deviceId: idString,
     deviceName: nonEmptyString,
     resource: nonEmptyString,
+    occurredAt: isoString,
+  }),
+  "database_password.issued": z.object({
+    credentialId: idString,
+    grantId: idString,
+    systemName: nonEmptyString,
+    username: nonEmptyString,
     occurredAt: isoString,
   }),
   "vpn.profile_failed": z.object({

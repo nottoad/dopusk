@@ -2892,6 +2892,7 @@
                         "error": {
                           "type": "string",
                           "enum": [
+                            "grant_not_active",
                             "last_group_owner",
                             "account_missing",
                             "group_missing",
@@ -2996,6 +2997,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -3048,6 +3050,7 @@
                                     "error": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -3113,6 +3116,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -3174,6 +3178,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -3283,6 +3288,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -3335,6 +3341,7 @@
                                     "error": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -4286,6 +4293,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -4375,6 +4383,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -4636,6 +4645,7 @@
                     "error": {
                       "type": "string",
                       "enum": [
+                        "grant_not_active",
                         "last_group_owner",
                         "account_missing",
                         "group_missing",
@@ -6873,6 +6883,7 @@
                     "lastApplyError": {
                       "type": "string",
                       "enum": [
+                        "grant_not_active",
                         "last_group_owner",
                         "account_missing",
                         "group_missing",
@@ -7154,6 +7165,7 @@
                           "lastRevokeError": {
                             "type": "string",
                             "enum": [
+                              "grant_not_active",
                               "last_group_owner",
                               "account_missing",
                               "group_missing",
@@ -7650,6 +7662,7 @@
                           "lastApplyError": {
                             "type": "string",
                             "enum": [
+                              "grant_not_active",
                               "last_group_owner",
                               "account_missing",
                               "group_missing",
@@ -8294,6 +8307,7 @@
                     "lastApplyError": {
                       "type": "string",
                       "enum": [
+                        "grant_not_active",
                         "last_group_owner",
                         "account_missing",
                         "group_missing",
@@ -9563,6 +9577,7 @@
                         "lastApplyError": {
                           "type": "string",
                           "enum": [
+                            "grant_not_active",
                             "last_group_owner",
                             "account_missing",
                             "group_missing",
@@ -10919,6 +10934,7 @@
                     "lastApplyError": {
                       "type": "string",
                       "enum": [
+                        "grant_not_active",
                         "last_group_owner",
                         "account_missing",
                         "group_missing",
@@ -11735,6 +11751,7 @@
                     "lastApplyError": {
                       "type": "string",
                       "enum": [
+                        "grant_not_active",
                         "last_group_owner",
                         "account_missing",
                         "group_missing",
@@ -12557,6 +12574,7 @@
                     "lastApplyError": {
                       "type": "string",
                       "enum": [
+                        "grant_not_active",
                         "last_group_owner",
                         "account_missing",
                         "group_missing",
@@ -18268,6 +18286,7 @@
                         "error": {
                           "type": "string",
                           "enum": [
+                            "grant_not_active",
                             "last_group_owner",
                             "account_missing",
                             "group_missing",
@@ -18372,6 +18391,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -18424,6 +18444,7 @@
                                     "error": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -18489,6 +18510,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -18550,6 +18572,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -18659,6 +18682,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -18711,6 +18735,7 @@
                                     "error": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -19662,6 +19687,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -19751,6 +19777,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -20663,6 +20690,7 @@
                         "error": {
                           "type": "string",
                           "enum": [
+                            "grant_not_active",
                             "last_group_owner",
                             "account_missing",
                             "group_missing",
@@ -20767,6 +20795,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -20819,6 +20848,7 @@
                                     "error": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -20884,6 +20914,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -20945,6 +20976,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -21054,6 +21086,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -21106,6 +21139,7 @@
                                     "error": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -22057,6 +22091,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -22146,6 +22181,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -22556,6 +22592,7 @@
                         "error": {
                           "type": "string",
                           "enum": [
+                            "grant_not_active",
                             "last_group_owner",
                             "account_missing",
                             "group_missing",
@@ -22660,6 +22697,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -22712,6 +22750,7 @@
                                     "error": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -22777,6 +22816,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -22838,6 +22878,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -22947,6 +22988,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -22999,6 +23041,7 @@
                                     "error": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -23950,6 +23993,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -24039,6 +24083,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -24490,6 +24535,7 @@
                         "error": {
                           "type": "string",
                           "enum": [
+                            "grant_not_active",
                             "last_group_owner",
                             "account_missing",
                             "group_missing",
@@ -24594,6 +24640,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -24646,6 +24693,7 @@
                                     "error": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -24711,6 +24759,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -24772,6 +24821,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -24881,6 +24931,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -24933,6 +24984,7 @@
                                     "error": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -25884,6 +25936,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -25973,6 +26026,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -26424,6 +26478,7 @@
                         "error": {
                           "type": "string",
                           "enum": [
+                            "grant_not_active",
                             "last_group_owner",
                             "account_missing",
                             "group_missing",
@@ -26528,6 +26583,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -26580,6 +26636,7 @@
                                     "error": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -26645,6 +26702,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -26706,6 +26764,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -26815,6 +26874,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -26867,6 +26927,7 @@
                                     "error": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -27818,6 +27879,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -27907,6 +27969,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -29073,6 +29136,7 @@
                               "reason": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -29162,6 +29226,7 @@
                               "reason": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -31377,6 +31442,7 @@
                                   "reason": {
                                     "type": "string",
                                     "enum": [
+                                      "grant_not_active",
                                       "last_group_owner",
                                       "account_missing",
                                       "group_missing",
@@ -31466,6 +31532,7 @@
                                   "reason": {
                                     "type": "string",
                                     "enum": [
+                                      "grant_not_active",
                                       "last_group_owner",
                                       "account_missing",
                                       "group_missing",
@@ -34110,6 +34177,7 @@
                           "lastRevokeError": {
                             "type": "string",
                             "enum": [
+                              "grant_not_active",
                               "last_group_owner",
                               "account_missing",
                               "group_missing",
@@ -35444,6 +35512,7 @@
                         "error": {
                           "type": "string",
                           "enum": [
+                            "grant_not_active",
                             "last_group_owner",
                             "account_missing",
                             "group_missing",
@@ -35548,6 +35617,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -35600,6 +35670,7 @@
                                     "error": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -35665,6 +35736,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -35726,6 +35798,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -35835,6 +35908,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -35887,6 +35961,7 @@
                                     "error": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -36838,6 +36913,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -36927,6 +37003,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -37624,6 +37701,7 @@
                         "error": {
                           "type": "string",
                           "enum": [
+                            "grant_not_active",
                             "last_group_owner",
                             "account_missing",
                             "group_missing",
@@ -37728,6 +37806,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -37780,6 +37859,7 @@
                                     "error": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -37845,6 +37925,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -37906,6 +37987,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -38015,6 +38097,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -38067,6 +38150,7 @@
                                     "error": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -39018,6 +39102,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -39107,6 +39192,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -39582,6 +39668,7 @@
                         "error": {
                           "type": "string",
                           "enum": [
+                            "grant_not_active",
                             "last_group_owner",
                             "account_missing",
                             "group_missing",
@@ -39686,6 +39773,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -39738,6 +39826,7 @@
                                     "error": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -39803,6 +39892,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -39864,6 +39954,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -39973,6 +40064,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -40025,6 +40117,7 @@
                                     "error": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -40976,6 +41069,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -41065,6 +41159,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -44752,6 +44847,7 @@
                           "lastRevokeError": {
                             "type": "string",
                             "enum": [
+                              "grant_not_active",
                               "last_group_owner",
                               "account_missing",
                               "group_missing",
@@ -45559,6 +45655,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -45616,6 +45713,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -45677,6 +45775,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -45788,6 +45887,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -46847,6 +46947,7 @@
                         "error": {
                           "type": "string",
                           "enum": [
+                            "grant_not_active",
                             "last_group_owner",
                             "account_missing",
                             "group_missing",
@@ -46951,6 +47052,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -47003,6 +47105,7 @@
                                     "error": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -47068,6 +47171,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -47129,6 +47233,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -47238,6 +47343,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -47290,6 +47396,7 @@
                                     "error": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -48241,6 +48348,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -48330,6 +48438,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -50484,6 +50593,7 @@
                         "error": {
                           "type": "string",
                           "enum": [
+                            "grant_not_active",
                             "last_group_owner",
                             "account_missing",
                             "group_missing",
@@ -50588,6 +50698,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -50640,6 +50751,7 @@
                                     "error": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -50705,6 +50817,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -50766,6 +50879,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -50875,6 +50989,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -50927,6 +51042,7 @@
                                     "error": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -51878,6 +51994,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -51967,6 +52084,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -55554,6 +55672,7 @@
                         "error": {
                           "type": "string",
                           "enum": [
+                            "grant_not_active",
                             "last_group_owner",
                             "account_missing",
                             "group_missing",
@@ -55658,6 +55777,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -55710,6 +55830,7 @@
                                     "error": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -55775,6 +55896,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -55836,6 +55958,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -55945,6 +56068,7 @@
                               "error": {
                                 "type": "string",
                                 "enum": [
+                                  "grant_not_active",
                                   "last_group_owner",
                                   "account_missing",
                                   "group_missing",
@@ -55997,6 +56121,7 @@
                                     "error": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -56948,6 +57073,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -57037,6 +57163,7 @@
                                     "reason": {
                                       "type": "string",
                                       "enum": [
+                                        "grant_not_active",
                                         "last_group_owner",
                                         "account_missing",
                                         "group_missing",
@@ -58705,6 +58832,7 @@
                                       "code": {
                                         "type": "string",
                                         "enum": [
+                                          "grant_not_active",
                                           "last_group_owner",
                                           "account_missing",
                                           "group_missing",
@@ -64379,6 +64507,7 @@
                           "lastError": {
                             "type": "string",
                             "enum": [
+                              "grant_not_active",
                               "last_group_owner",
                               "account_missing",
                               "group_missing",
@@ -65471,6 +65600,7 @@
                         "lastError": {
                           "type": "string",
                           "enum": [
+                            "grant_not_active",
                             "last_group_owner",
                             "account_missing",
                             "group_missing",
@@ -71000,6 +71130,8 @@
                   "grant_not_active",
                   "password_reissue_off",
                   "password_order_pending",
+                  "mail_not_configured",
+                  "email_missing",
                   "yandex_mdb_user_conflict",
                   "yandex_mdb_auth_method_mismatch",
                   "vpn_endpoint_unknown",

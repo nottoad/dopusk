@@ -130,6 +130,8 @@ export const REJECTION_REASONS = [
   "grant_not_active",
   "password_reissue_off",
   "password_order_pending",
+  "mail_not_configured",
+  "email_missing",
   "yandex_mdb_user_conflict",
   "yandex_mdb_auth_method_mismatch",
   "vpn_endpoint_unknown",
@@ -385,6 +387,7 @@ export const revokeReasonSchema = z.enum(["expired", "manual", "given_up", "offb
 export type RevokeReason = z.infer<typeof revokeReasonSchema>;
 
 export const connectorErrorReasonSchema = z.enum([
+  "grant_not_active",
   "last_group_owner",
   "account_missing",
   "group_missing",

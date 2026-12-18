@@ -325,8 +325,11 @@ export const reason = {
   "reason.auth.protected_account": "Защищённую учётную запись менять нельзя",
   "reason.auth.no_external_account": "У\u00a0расхождения нет учётной записи в\u00a0системе",
   "reason.auth.grant_not_active": "Доступ уже не\u00a0действует",
+  "reason.connector.grant_not_active": "доступ уже не\u00a0действует",
   "reason.auth.password_reissue_off": "Пароль уже выдан в\u00a0этом периоде доступа",
   "reason.auth.password_order_pending": "Заказ пароля уже выполняется",
+  "reason.auth.mail_not_configured": "Отправка писем не\u00a0настроена",
+  "reason.auth.email_missing": "Для учётной записи не\u00a0указан подходящий адрес почты",
   "reason.auth.yandex_mdb_user_conflict": "Не\u00a0удалось подтвердить учётную запись базы данных",
   "reason.auth.yandex_mdb_auth_method_mismatch":
     "В\u00a0базе данных используется другой способ входа",

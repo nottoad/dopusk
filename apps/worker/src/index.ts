@@ -40,6 +40,7 @@ import {
 import { registerApplyHandler } from "./handlers/apply";
 import { createCredentialPickupCleanupSchedule } from "./handlers/credential-pickup-cleanup";
 import { registerServiceCredentialHandler } from "./handlers/credentials";
+import { registerDatabasePasswordHandler } from "./handlers/database-password";
 import { createDatabasePasswordPickupCleanupSchedule } from "./handlers/database-password-pickup-cleanup";
 import { createExpirySchedule } from "./handlers/expiry";
 import type { FaviconFetchFn } from "./handlers/favicon";
@@ -366,6 +367,15 @@ export function createWorker(deps: WorkerDeps): WorkerRuntime {
         reportSecretRejected(secretAlerts, systemCode, error),
     });
     registerServiceCredentialHandler(registry, {
+      resolveConnector,
+      secretValues,
+      logger,
+      onSecretRejected: (systemCode, error) =>
+        reportSecretRejected(secretAlerts, systemCode, error),
+    });
+    registerDatabasePasswordHandler(registry, {
+      config: deps.config,
+      notifier,
       resolveConnector,
       secretValues,
       logger,

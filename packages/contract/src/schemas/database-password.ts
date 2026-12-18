@@ -17,5 +17,7 @@ export const databasePasswordRefusedReasonSchema = z.enum([
   "account_missing",
   "yandex_mdb_user_conflict",
   "yandex_mdb_auth_method_mismatch",
+  "mail_not_configured",
+  "email_missing",
 ]);
 export type DatabasePasswordRefusedReason = z.output<typeof databasePasswordRefusedReasonSchema>;

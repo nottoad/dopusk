@@ -131,6 +131,12 @@ test("a grant turns sign-in on with a fresh password after the previous password
   };
   const options = {
     yandexMdbLockUrl: database.appUrl,
+    clearPasswordPickup: async (client: Client, accountId: string) => {
+      await client.query(
+        "DELETE FROM database_password_pickup WHERE order_id IN (SELECT id FROM database_password_order WHERE external_account_id = $1)",
+        [accountId],
+      );
+    },
     clock: new ManualClock("2026-01-01T00:00:00Z"),
     yandexMdb: { pollIntervalMs: 1, maxPollAttempts: 2, sleep: async () => {} },
     fetch,

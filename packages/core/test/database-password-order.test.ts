@@ -22,13 +22,19 @@ for (const reason of [
   "grant_not_active",
   "password_order_pending",
   "password_reissue_off",
+  "mail_not_configured",
+  "email_missing",
 ] as const) {
   test(`order commits audit before refusing ${reason}`, async () => {
     const db = database.appDb;
     const clock = new ManualClock("2026-01-01T00:00:00Z");
     const person = await db
       .insertInto("person")
-      .values({ login: `u-${reason}`, full_name: "User" })
+      .values({
+        login: `u-${reason}`,
+        full_name: "User",
+        email: reason === "email_missing" ? null : `${reason}@example.com`,
+      })
       .returning("id")
       .executeTakeFirstOrThrow();
     const system = await db
@@ -156,6 +162,7 @@ for (const reason of [
         {
           systems: config.systems,
           clock,
+          emailEnabled: reason !== "mail_not_configured",
           outbox: {
             enqueue: async () => {
               throw new Error("Unexpected enqueue");
@@ -188,7 +195,7 @@ test("only the holder can claim once and a new access period permits a new order
   try {
     const person = await db
       .insertInto("person")
-      .values({ login: "pickup-user", full_name: "User" })
+      .values({ login: "pickup-user", full_name: "User", email: "pickup-user@example.com" })
       .returning("id")
       .executeTakeFirstOrThrow();
     const other = await db
@@ -323,7 +330,7 @@ test("only the holder can claim once and a new access period permits a new order
       login: "pickup-other",
       role: "admin",
     };
-    const options = { systems: config.systems, clock };
+    const options = { systems: config.systems, clock, emailEnabled: true };
     await expect(
       pickupDatabasePassword(db, foreign, Number(order.id), options),
     ).rejects.toMatchObject({ code: "not_found" });

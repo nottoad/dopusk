@@ -212,6 +212,10 @@ panelSystems:
   allowedHosts:
     - gitlab.example.com
 notify:
+  email:
+    enabled: true
+    from: dopusk@example.com
+    smtp: { host: smtp.example.com, port: 587, security: starttls }
   channels:
     - name: test-log
       adapter: log

@@ -4,12 +4,12 @@ import {
   type DbId,
   type EnqueueOptions,
   enqueueOutboxTask,
+  resolveNotificationMailboxes,
   validateOutboxPayload,
 } from "@dopusk/core";
 import type { DB } from "@dopusk/db";
 import type { Transaction } from "kysely";
 import type { PgBoss } from "pg-boss";
-import { plainAddress } from "./email";
 import {
   EMAIL_ONLY_EVENTS,
   type NotificationPayloadMap,
@@ -115,35 +115,6 @@ async function resolveChannelRecipientId(
   return id;
 }
 
-// Notifications addressed to an owned service identity are routed to its human owner.
-async function resolveEmailRecipientIds(
-  trx: Transaction<DB>,
-  personIds: readonly string[],
-): Promise<string[]> {
-  if (personIds.length === 0) {
-    return [];
-  }
-  const rows = await trx
-    .selectFrom("person")
-    .select(["id", "kind", "owner_id"])
-    .where("id", "in", [...personIds])
-    .execute();
-  const byId = new Map(rows.map((row) => [row.id, row]));
-  const resolved = new Set<string>();
-  for (const id of personIds) {
-    const row = byId.get(id);
-    if (!row) {
-      continue;
-    }
-    if (row.kind === "service" && row.owner_id !== null) {
-      resolved.add(row.owner_id);
-    } else {
-      resolved.add(row.id);
-    }
-  }
-  return [...resolved];
-}
-
 async function writeChannelRow(
   trx: Transaction<DB>,
   event: NotifyEventInput,
@@ -210,34 +181,7 @@ async function writeEmailRows(
     return 0;
   }
 
-  const resolvedIds = await resolveEmailRecipientIds(trx, personIds);
-  if (resolvedIds.length === 0) {
-    return 0;
-  }
-
-  const people = await trx
-    .selectFrom("person")
-    .select(["id", "email"])
-    .where("id", "in", resolvedIds)
-    .where("status", "=", "active")
-    .orderBy("id")
-    .execute();
-
-  // People sharing an address get one email. The key names the mailbox, so a repeat sends
-  // nothing new; the row keeps all of them, and the worker decides who may still see it.
-  const mailboxes = new Map<string, [string, ...string[]]>();
-  for (const person of people) {
-    const address = plainAddress(person.email)?.toLowerCase();
-    if (address === undefined) {
-      continue;
-    }
-    const sharing = mailboxes.get(address);
-    if (sharing) {
-      sharing.push(person.id);
-    } else {
-      mailboxes.set(address, [person.id]);
-    }
-  }
+  const mailboxes = await resolveNotificationMailboxes(trx, personIds);
   if (mailboxes.size === 0) {
     return 0;
   }
