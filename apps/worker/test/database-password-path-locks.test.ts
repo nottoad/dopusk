@@ -1,17 +1,32 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { loadConfig } from "@dopusk/config";
+import type { PasswordIssuanceConnector } from "@dopusk/connector-postgres";
+import { createPostgresConnectorSchema } from "@dopusk/connector-postgres/schema";
 import {
   createOutbox,
   createOutboxRegistry,
   mergePersons,
   pickupDatabasePassword,
   requestDatabasePassword,
+  revokeGrant,
 } from "@dopusk/core";
 import { createApiBoss, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
 import { createNotifier } from "@dopusk/notify";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import type { PgBoss } from "pg-boss";
+import { registerDatabasePasswordHandler } from "../src/handlers/database-password";
+import { createExpirySchedule } from "../src/handlers/expiry";
+import { registerGrantHandlers } from "../src/handlers/grants";
 import { registerResolveDriftHandler } from "../src/handlers/resolve-drift";
+
+type KemSubtle = SubtleCrypto & {
+  generateKey(
+    algorithm: "ML-KEM-768",
+    extractable: false,
+    usages: ["decapsulateBits"],
+  ): Promise<CryptoKeyPair>;
+  exportKey(format: "raw-public", key: CryptoKey): Promise<ArrayBuffer>;
+};
 
 let database: TestDatabase;
 let boss: PgBoss;
@@ -46,6 +61,9 @@ const config = loadConfig(
           },
         },
       ],
+      notify: {
+        email: { enabled: true, from: "dopusk@example.com", smtp: { host: "smtp.example.com" } },
+      },
     }),
   },
 );
@@ -56,6 +74,10 @@ beforeAll(async () => {
   await grantAppRolePrivileges(database.ownerDb);
   boss = createApiBoss(database.appUrl);
   await boss.start();
+  await database.appDb
+    .insertInto("target_system")
+    .values({ code: "db-locks", name: "Database", connector_type: "postgres", mark: 0 })
+    .execute();
 });
 afterAll(async () => {
   await boss?.stop();
@@ -94,7 +116,10 @@ async function settleWithoutCycle(
   return results;
 }
 
-async function fixture(label: string) {
+async function fixture(
+  label: string,
+  terms: { status?: "active" | "pending"; expiresAt?: Date; mode?: "observe" | "off" } = {},
+) {
   const db = database.appDb;
   const person = await db
     .insertInto("person")
@@ -118,6 +143,7 @@ async function fixture(label: string) {
       code: `read-${label}`,
       name: "Read",
       external_ref: JSON.stringify({ object: `app_ro_${label.replaceAll("-", "_")}` }),
+      ...(terms.mode ? { reconcile_mode: terms.mode } : {}),
     })
     .returning("id")
     .executeTakeFirstOrThrow();
@@ -127,8 +153,9 @@ async function fixture(label: string) {
       person_id: person.id,
       entitlement_id: entitlement.id,
       origin: "import",
-      status: "active",
+      status: terms.status ?? "active",
       valid_from: clock.now(),
+      expires_at: terms.expiresAt ?? null,
     })
     .returning("id")
     .executeTakeFirstOrThrow();
@@ -152,12 +179,241 @@ async function fixture(label: string) {
   return { person, system, account, entitlement, grant, holder };
 }
 
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+
+async function recipientKey(): Promise<string> {
+  const subtle = crypto.subtle as KemSubtle;
+  const mlKem = await subtle.generateKey("ML-KEM-768", false, ["decapsulateBits"]);
+  const x25519 = await crypto.subtle.generateKey("X25519", false, ["deriveBits"]);
+  const ml = new Uint8Array(await subtle.exportKey("raw-public", mlKem.publicKey));
+  const x = new Uint8Array(await subtle.exportKey("raw", x25519.publicKey));
+  return Buffer.concat([ml, x]).toString("base64url");
+}
+
+function gate() {
+  let open: () => void = () => {};
+  let enter: () => void = () => {};
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  const entered = new Promise<void>((resolve) => {
+    enter = resolve;
+  });
+  return {
+    entered,
+    open,
+    pass: async () => {
+      enter();
+      await opened;
+    },
+  };
+}
+
+async function passwordOrder(
+  row: Fixture,
+  label: string,
+  grantId: string,
+  input: { issued: boolean; recipientKey?: string },
+) {
+  const db = database.appDb;
+  const task = await db
+    .insertInto("outbox_task")
+    .values({
+      operation: "issue_database_password",
+      grant_id: grantId,
+      requested_by: row.person.id,
+      idempotency_key: `password-${label}`,
+      ...(input.recipientKey
+        ? { payload: JSON.stringify({ recipientKey: input.recipientKey }) }
+        : {}),
+      ...(input.issued ? { status: "done" as const, finished_at: clock.now() } : {}),
+    })
+    .returningAll()
+    .executeTakeFirstOrThrow();
+  const order = await db
+    .insertInto("database_password_order")
+    .values({
+      external_account_id: row.account.id,
+      person_id: row.person.id,
+      grant_id: grantId,
+      task_id: task.id,
+      access_period: 1,
+      ordered_at: clock.now(),
+      issued_at: input.issued ? clock.now() : null,
+      reason: "password_first",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  if (input.issued)
+    await db
+      .insertInto("database_password_pickup")
+      .values({
+        order_id: order.id,
+        owner_person_id: row.person.id,
+        sealed: Buffer.alloc(1150, 3),
+        expires_at: new Date(clock.now().getTime() + 60_000),
+      })
+      .execute();
+  return { task, order };
+}
+
+function stubConnector(hooks: {
+  grant?: () => Promise<void>;
+  revoke?: () => Promise<void>;
+  afterWrite?: () => Promise<void>;
+  accountId?: string;
+}): PasswordIssuanceConnector {
+  const connection = config.systems[0]?.connection ?? {};
+  return {
+    describe: () => createPostgresConnectorSchema(connection),
+    check: async () => ({ reachable: true, warnings: [], missingPermissions: [] }),
+    listObjects: async () => [],
+    listMembers: async () => [],
+    grant: async () => {
+      await hooks.grant?.();
+      return { result: "changed" };
+    },
+    revoke: async () => {
+      await hooks.revoke?.();
+      return { result: "changed" };
+    },
+    ensurePasswordAccount: async () => {
+      throw new Error("Unexpected ensure");
+    },
+    issuePassword: async ({ beforeWrite, onPasswordGenerated }) => {
+      const refusal = await beforeWrite();
+      if (refusal) return { refused: refusal };
+      const password = "FixturePassword0123456789abcdefgh";
+      const writeKey = crypto.randomUUID();
+      onPasswordGenerated(password);
+      await database.appDb
+        .updateTable("yandex_mdb_password_state")
+        .set({
+          write_key: writeKey,
+          write_kind: "issue",
+          write_outcome: "succeeded",
+          operation_id: "fixture-operation",
+        })
+        .where("external_account_id", "=", hooks.accountId ?? "0")
+        .execute();
+      await hooks.afterWrite?.();
+      return { password, writeKey };
+    },
+  };
+}
+
+function handlerContext() {
+  return {
+    db: database.appDb,
+    clock,
+    signal: new AbortController().signal,
+    attempt: 1,
+    retryCount: 0,
+    retryLimit: 2,
+  };
+}
+
+function syncGrantHandler(connector: PasswordIssuanceConnector) {
+  const handler = registerGrantHandlers(createOutboxRegistry(), {
+    config,
+    boss,
+    resolveConnector: () => connector,
+    onSecretRejected: async () => {},
+  }).getInternal("sync_grant");
+  if (!handler) throw new Error("Missing sync_grant handler");
+  return handler;
+}
+
+function issueHandler(connector: PasswordIssuanceConnector) {
+  const registry = createOutboxRegistry();
+  registerDatabasePasswordHandler(registry, {
+    config,
+    notifier: createNotifier({ boss, config }),
+    resolveConnector: () => connector,
+    onSecretRejected: async () => {},
+  });
+  const handler = registry.getInternal("issue_database_password");
+  if (!handler) throw new Error("Missing issue_database_password handler");
+  return handler;
+}
+
+function runExpiry() {
+  return createExpirySchedule({ config, boss }).handler({
+    db: database.appDb,
+    clock,
+    signal: new AbortController().signal,
+  });
+}
+
+async function adminActor(label: string) {
+  const row = await database.appDb
+    .insertInto("person")
+    .values({ login: `admin-${label}`, full_name: "Admin" })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  return {
+    kind: "user" as const,
+    userId: `admin-${label}`,
+    personId: Number(row.id),
+    login: `admin-${label}`,
+    role: "admin" as const,
+  };
+}
+
+async function revokeAndQueueSync(row: Fixture, label: string) {
+  await revokeGrant(
+    database.appDb,
+    await adminActor(label),
+    Number(row.grant.id),
+    { comment: "Access ended" },
+    { clock, outbox: createOutbox({ boss }), systems: config.systems, notify: async () => {} },
+  );
+  return database.appDb
+    .selectFrom("outbox_task")
+    .selectAll()
+    .where("operation", "=", "sync_grant")
+    .where("grant_id", "=", row.grant.id)
+    .where("status", "=", "queued")
+    .executeTakeFirstOrThrow();
+}
+
+async function holdRow(sql: string, id: string) {
+  const blocker = await database.appPool.connect();
+  await blocker.query("BEGIN");
+  await blocker.query(sql, [id]);
+  let released = false;
+  return {
+    release: async () => {
+      if (released) return;
+      released = true;
+      try {
+        await blocker.query("COMMIT");
+      } finally {
+        blocker.release();
+      }
+    },
+  };
+}
+
+function orderPassword(row: Fixture, grantId: string) {
+  return requestDatabasePassword(
+    database.appDb,
+    row.holder,
+    Number(grantId),
+    { recipientKey: Buffer.alloc(1216).toString("base64url") },
+    { clock, systems: config.systems, emailEnabled: true, outbox: createOutbox({ boss }) },
+  );
+}
+
+function claimPassword(row: Fixture, orderId: string) {
+  return pickupDatabasePassword(database.appDb, row.holder, Number(orderId), {
+    clock,
+    systems: config.systems,
+  });
+}
+
 test("an order and a queued extra-membership resolution finish in either arrival order", async () => {
   const db = database.appDb;
-  await db
-    .insertInto("target_system")
-    .values({ code: "db-locks", name: "Database", connector_type: "postgres", mark: 0 })
-    .execute();
   const row = await fixture("drift");
   const run = await db
     .insertInto("reconcile_run")
@@ -333,3 +589,208 @@ test("merge and pickup finish in either arrival order", async () => {
     if (claimed.status === "rejected") expect(claimed.reason).toMatchObject({ code: "not_found" });
   }
 });
+
+test("a pickup and a sync_grant revocation of its grant finish without a lock cycle", async () => {
+  const row = await fixture("sync-pickup");
+  const issued = await passwordOrder(row, "sync-pickup", row.grant.id, { issued: true });
+  const task = await revokeAndQueueSync(row, "sync-pickup");
+  const revoke = gate();
+  const synced = syncGrantHandler(stubConnector({ revoke: revoke.pass })).execute(
+    task,
+    handlerContext(),
+  );
+  let claimed: Promise<unknown> | undefined;
+  try {
+    await revoke.entered;
+    claimed = claimPassword(row, issued.order.id);
+    await waitForLockCount(1);
+  } finally {
+    revoke.open();
+  }
+  const [sync, claim] = await settleWithoutCycle([synced, claimed]);
+  expect(sync).toMatchObject({ status: "fulfilled", value: { status: "revoked" } });
+  expect(claim).toMatchObject({ status: "rejected", reason: { code: "not_found" } });
+});
+
+for (const mode of ["observe", "off"] as const) {
+  test(`a pickup and expiry in ${mode} finish without a lock cycle`, async () => {
+    const label = `expiry-pickup-${mode}`;
+    const row = await fixture(label, { expiresAt: new Date(clock.now().getTime() + 1000), mode });
+    const issued = await passwordOrder(row, label, row.grant.id, { issued: true });
+    clock.advanceBy(2000);
+    const blocker = await holdRow(
+      "SELECT id FROM database_password_order WHERE id = $1 FOR UPDATE",
+      issued.order.id,
+    );
+    let expired: Promise<unknown> | undefined;
+    let claimed: Promise<unknown> | undefined;
+    try {
+      expired = runExpiry();
+      await waitForLockCount(1);
+      claimed = claimPassword(row, issued.order.id);
+      await waitForLockCount(2);
+    } finally {
+      await blocker.release();
+    }
+    const [expiry, claim] = await settleWithoutCycle([expired, claimed]);
+    expect(expiry.status).toBe("fulfilled");
+    expect(claim).toMatchObject({ status: "rejected", reason: { code: "not_found" } });
+    const grant = await database.appDb
+      .selectFrom("access_grant")
+      .select("status")
+      .where("id", "=", row.grant.id)
+      .executeTakeFirstOrThrow();
+    expect(grant.status).toBe("revoked");
+  });
+
+  test(`an order through another grant and expiry in ${mode} of the ordering grant finish without a lock cycle`, async () => {
+    const db = database.appDb;
+    const label = `expiry-order-${mode}`;
+    const row = await fixture(label, { expiresAt: new Date(clock.now().getTime() + 1000), mode });
+    const other = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: row.system.id,
+        code: `write-${label}`,
+        name: "Write",
+        external_ref: JSON.stringify({ object: `app_rw_${label.replaceAll("-", "_")}` }),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const keeping = await db
+      .insertInto("access_grant")
+      .values({
+        person_id: row.person.id,
+        entitlement_id: other.id,
+        origin: "import",
+        status: "active",
+        valid_from: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const pending = await passwordOrder(row, label, row.grant.id, { issued: false });
+    clock.advanceBy(2000);
+    const blocker = await holdRow(
+      "SELECT external_account_id FROM yandex_mdb_password_state WHERE external_account_id = $1 FOR UPDATE",
+      row.account.id,
+    );
+    let ordered: Promise<unknown> | undefined;
+    let expired: Promise<unknown> | undefined;
+    try {
+      ordered = orderPassword(row, keeping.id);
+      await waitForLockCount(1);
+      expired = runExpiry();
+      await waitForLockCount(2);
+    } finally {
+      await blocker.release();
+    }
+    const [placed, expiry] = await settleWithoutCycle([ordered, expired]);
+    expect(placed.status).toBe("fulfilled");
+    expect(expiry.status).toBe("fulfilled");
+    const orders = await db
+      .selectFrom("database_password_order")
+      .select(["id", "grant_id", "closed_at"])
+      .where("external_account_id", "=", row.account.id)
+      .orderBy("id")
+      .execute();
+    expect(orders).toMatchObject([
+      { id: pending.order.id, closed_at: clock.now() },
+      { grant_id: keeping.id, closed_at: null },
+    ]);
+  });
+}
+
+test("an order and the sync_grant activation of its grant finish without a lock cycle", async () => {
+  const row = await fixture("sync-order", { status: "pending" });
+  const task = await database.appDb.transaction().execute((trx) =>
+    createOutbox({ boss }).enqueue(trx, {
+      operation: "sync_grant",
+      grantId: row.grant.id,
+      grantStatus: "pending",
+    }),
+  );
+  const queued = await database.appDb
+    .selectFrom("outbox_task")
+    .selectAll()
+    .where("id", "=", task.id)
+    .executeTakeFirstOrThrow();
+  const granting = gate();
+  const synced = syncGrantHandler(stubConnector({ grant: granting.pass })).execute(
+    queued,
+    handlerContext(),
+  );
+  let ordered: Promise<unknown> | undefined;
+  try {
+    await granting.entered;
+    ordered = orderPassword(row, row.grant.id);
+    await waitForLockCount(1);
+  } finally {
+    granting.open();
+  }
+  const [sync, placed] = await settleWithoutCycle([synced, ordered]);
+  expect(sync).toMatchObject({ status: "fulfilled", value: { status: "active" } });
+  expect(placed.status).toBe("fulfilled");
+});
+
+for (const ending of ["revoke", "observe", "off"] as const) {
+  test(`the issuance commit and a ${ending} ending of its grant finish without a lock cycle`, async () => {
+    const label = `issue-${ending}`;
+    const row = await fixture(
+      label,
+      ending === "revoke"
+        ? {}
+        : { expiresAt: new Date(clock.now().getTime() + 1000), mode: ending },
+    );
+    const issuing = await passwordOrder(row, label, row.grant.id, {
+      issued: false,
+      recipientKey: await recipientKey(),
+    });
+    const revoke = gate();
+    let ended: Promise<unknown> | undefined;
+    let blocker: Awaited<ReturnType<typeof holdRow>> | undefined;
+    const connector = stubConnector({
+      accountId: row.account.id,
+      revoke: revoke.pass,
+      afterWrite: async () => {
+        if (ending === "revoke") {
+          const task = await revokeAndQueueSync(row, label);
+          ended = syncGrantHandler(connector).execute(task, handlerContext());
+          await revoke.entered;
+          return;
+        }
+        clock.advanceBy(2000);
+        blocker = await holdRow(
+          "SELECT id FROM database_password_order WHERE id = $1 FOR UPDATE",
+          issuing.order.id,
+        );
+        ended = runExpiry();
+        await waitForLockCount(1);
+      },
+    });
+    const issued = issueHandler(connector).execute(issuing.task, handlerContext());
+    try {
+      if (ending === "revoke") {
+        await revoke.entered;
+        await waitForLockCount(1);
+      } else {
+        await waitForLockCount(2);
+      }
+    } finally {
+      revoke.open();
+      await blocker?.release();
+    }
+    const [issue, end] = await settleWithoutCycle([issued, ended]);
+    expect(issue).toMatchObject({
+      status: "rejected",
+      reason: { kind: "permanent", code: "grant_not_active" },
+    });
+    expect(end.status).toBe("fulfilled");
+    expect(
+      await database.appDb
+        .selectFrom("database_password_pickup")
+        .select("order_id")
+        .where("order_id", "=", issuing.order.id)
+        .execute(),
+    ).toHaveLength(0);
+  });
+}

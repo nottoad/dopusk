@@ -15,6 +15,7 @@ import type { Clock } from "../clock";
 import { findSystemConnection } from "../connector-schemas";
 import { AppError } from "../errors";
 import { requireUser } from "../requests/common";
+import { lockPasswordOrderRows } from "./locks";
 
 export interface DatabasePasswordPickupOptions {
   readonly systems: readonly SystemConfig[];
@@ -47,17 +48,21 @@ export async function pickupDatabasePassword(
         .where("id", "=", String(credentialId))
         .executeTakeFirst();
       if (!preview || preview.person_id !== personId) throw notFound();
+      await lockPasswordOrderRows(trx, {
+        personId,
+        grantId: preview.grant_id,
+        account: { id: preview.external_account_id },
+        order: { id: String(credentialId) },
+      });
       const person = await trx
         .selectFrom("person")
         .select(["id", "status", "merged_into"])
         .where("id", "=", personId)
-        .forUpdate()
         .executeTakeFirst();
       const account = await trx
         .selectFrom("external_account")
         .select(["id", "person_id", "system_id", "external_id"])
         .where("id", "=", preview.external_account_id)
-        .forUpdate()
         .executeTakeFirst();
       const grant = await trx
         .selectFrom("access_grant as grant")
@@ -73,7 +78,6 @@ export async function pickupDatabasePassword(
           "system.connector_type",
         ])
         .where("grant.id", "=", preview.grant_id)
-        .forUpdate("grant")
         .executeTakeFirst();
       const order = await trx
         .selectFrom("database_password_order as orders")
@@ -91,7 +95,6 @@ export async function pickupDatabasePassword(
           "task.status as task_status",
         ])
         .where("orders.id", "=", String(credentialId))
-        .forUpdate("orders")
         .executeTakeFirst();
       if (
         !order ||
@@ -142,7 +145,6 @@ export async function pickupDatabasePassword(
         .selectFrom("yandex_mdb_password_state")
         .select(["access_period", "role_oid"])
         .where("external_account_id", "=", account.id)
-        .forUpdate()
         .executeTakeFirst();
       if (!state?.role_oid || state.access_period !== order.access_period) return close();
       if (order.issued_at === null) return null;

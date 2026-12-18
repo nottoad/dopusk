@@ -22,6 +22,7 @@ import { AppError } from "../errors";
 import { resolveNotificationMailboxes } from "../notification-mailboxes";
 import type { OutboxService } from "../outbox";
 import { requireUser } from "../requests/common";
+import { lockPasswordOrderRows } from "./locks";
 
 export interface DatabasePasswordOrderOptions {
   readonly systems: readonly SystemConfig[];
@@ -60,20 +61,26 @@ export async function requestDatabasePassword(
         .where("grant.id", "=", String(grantId))
         .executeTakeFirst();
       if (!preview || preview.person_id !== personId) throw notFound();
+      const accountId = await lockPasswordOrderRows(trx, {
+        personId,
+        grantId: String(grantId),
+        account: { systemId: preview.system_id },
+        order: "open",
+      });
       const person = await trx
         .selectFrom("person")
         .select(["id", "status", "merged_into"])
         .where("id", "=", personId)
-        .forUpdate()
         .executeTakeFirst();
       if (!person) throw notFound();
-      const account = await trx
-        .selectFrom("external_account")
-        .select(["id", "person_id"])
-        .where("person_id", "=", personId)
-        .where("system_id", "=", preview.system_id)
-        .forUpdate()
-        .executeTakeFirst();
+      const account =
+        accountId === undefined
+          ? undefined
+          : await trx
+              .selectFrom("external_account")
+              .select(["id", "person_id"])
+              .where("id", "=", accountId)
+              .executeTakeFirst();
       const grant = await trx
         .selectFrom("access_grant as grant")
         .innerJoin("entitlement", "entitlement.id", "grant.entitlement_id")
@@ -88,7 +95,6 @@ export async function requestDatabasePassword(
           "system.connector_type",
         ])
         .where("grant.id", "=", String(grantId))
-        .forUpdate("grant")
         .executeTakeFirst();
       if (!grant || grant.person_id !== personId || grant.system_id !== preview.system_id) {
         throw notFound();
@@ -124,7 +130,6 @@ export async function requestDatabasePassword(
         .selectFrom("yandex_mdb_password_state")
         .select(["access_period", "role_oid"])
         .where("external_account_id", "=", account.id)
-        .forUpdate()
         .executeTakeFirst();
       if (!state?.role_oid) return refuse("yandex_mdb_user_conflict");
       if (
@@ -156,7 +161,6 @@ export async function requestDatabasePassword(
         .where("orders.external_account_id", "=", account.id)
         .where("orders.delivered_at", "is", null)
         .where("orders.closed_at", "is", null)
-        .forUpdate("orders")
         .executeTakeFirst();
       if (open) {
         if (
