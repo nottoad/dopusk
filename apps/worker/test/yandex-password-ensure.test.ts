@@ -4,7 +4,8 @@ import { loadConfig } from "@dopusk/config";
 import { type Connector, ConnectorError } from "@dopusk/connector-kit";
 import { createPostgresConnector } from "@dopusk/connector-postgres";
 import { createPostgresConnectorSchema } from "@dopusk/connector-postgres/schema";
-import { createOutboxRegistry } from "@dopusk/core";
+import { createOutbox, createOutboxRegistry, requestDatabasePassword } from "@dopusk/core";
+import { createApiBoss, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import { registerAccountHandlers } from "../src/handlers/accounts";
 
@@ -17,9 +18,10 @@ afterAll(async () => {
 });
 
 test("worker persists the creation claim before a lost answer and links the confirmed instance once", async () => {
+  const clock = new ManualClock("2026-01-01T00:00:00Z");
   const person = await database.appDb
     .insertInto("person")
-    .values({ login: "jane", full_name: "Jane" })
+    .values({ login: "jane", full_name: "Jane", email: "jane@example.com" })
     .returning("id")
     .executeTakeFirstOrThrow();
   const system = await database.appDb
@@ -38,13 +40,13 @@ test("worker persists the creation claim before a lost answer and links the conf
       external_account_id: previousAccount.id,
       cluster_id: "cluster1",
       name: "dopusk_jane",
-      access_period: 4,
+      access_period: 1,
     })
     .execute();
   const connection = {
     accounts: "jit",
     roles: ["app_ro"],
-    auth: { provider: "yandex_mdb", clusterId: "cluster1", method: "password" },
+    auth: { provider: "yandex_mdb", clusterId: "cluster1", method: "password", reissue: "once" },
   };
   const config = loadConfig(
     { DOPUSK_ENV: "test" },
@@ -66,6 +68,7 @@ test("worker persists the creation claim before a lost answer and links the conf
         "        provider: yandex_mdb",
         "        clusterId: cluster1",
         "        method: password",
+        "        reissue: once",
       ].join("\n"),
     },
   );
@@ -101,7 +104,54 @@ test("worker persists the creation claim before a lost answer and links the conf
       return { claimKey: input.claimKey, roleOid: 12345 };
     },
   };
-  const clock = new ManualClock("2026-01-01T00:00:00Z");
+  const entitlement = await database.appDb
+    .insertInto("entitlement")
+    .values({
+      system_id: system.id,
+      code: "read",
+      name: "Read",
+      external_ref: JSON.stringify({ object: "app_ro" }),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const previousGrant = await database.appDb
+    .insertInto("access_grant")
+    .values({
+      person_id: person.id,
+      entitlement_id: entitlement.id,
+      origin: "import",
+      status: "revoked",
+      valid_from: clock.now(),
+      revoked_at: clock.now(),
+      revoke_reason: "manual",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const previousTask = await database.appDb
+    .insertInto("outbox_task")
+    .values({
+      operation: "issue_database_password",
+      grant_id: previousGrant.id,
+      idempotency_key: "previous-password",
+      status: "done",
+      finished_at: clock.now(),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await database.appDb
+    .insertInto("database_password_order")
+    .values({
+      external_account_id: previousAccount.id,
+      person_id: person.id,
+      grant_id: previousGrant.id,
+      task_id: previousTask.id,
+      access_period: 1,
+      ordered_at: clock.now(),
+      issued_at: clock.now(),
+      delivered_at: clock.now(),
+      reason: "password_first",
+    })
+    .execute();
   const handler = registerAccountHandlers(createOutboxRegistry(), {
     config,
     resolveConnector: () => connector,
@@ -167,14 +217,47 @@ test("worker persists the creation claim before a lost answer and links the conf
     .executeTakeFirstOrThrow();
   expect(event.details).toMatchObject({ operation: "ensure_account", authMethod: "password" });
   expect(
-    await database.appDb
-      .selectFrom("yandex_mdb_password_state")
-      .select(["role_oid", "access_period"])
-      .execute(),
-  ).toEqual([{ role_oid: "12345", access_period: "4" }]);
-  expect(
     await database.appDb.selectFrom("yandex_mdb_creation_claim").select("name").execute(),
   ).toHaveLength(0);
+
+  const newGrant = await database.appDb
+    .insertInto("access_grant")
+    .values({
+      person_id: person.id,
+      entitlement_id: entitlement.id,
+      origin: "import",
+      status: "active",
+      valid_from: clock.now(),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await database.ownerPool.query(
+    "UPDATE yandex_mdb_password_state SET access_period = access_period + 1 WHERE external_account_id = $1",
+    [account.id],
+  );
+  await migratePgBoss(database.url);
+  await grantAppRolePrivileges(database.ownerDb);
+  const boss = createApiBoss(database.appUrl);
+  await boss.start();
+  try {
+    const ordered = await requestDatabasePassword(
+      database.appDb,
+      { kind: "user", userId: "jane", personId: Number(person.id), login: "jane", role: "user" },
+      Number(newGrant.id),
+      { recipientKey: Buffer.alloc(1216).toString("base64url") },
+      { clock, systems: config.systems, emailEnabled: true, outbox: createOutbox({ boss }) },
+    );
+    expect(ordered.taskId).toBeGreaterThan(0);
+    expect(
+      await database.appDb
+        .selectFrom("yandex_mdb_password_state")
+        .select(["role_oid", "access_period"])
+        .where("external_account_id", "=", account.id)
+        .executeTakeFirstOrThrow(),
+    ).toEqual({ role_oid: "12345", access_period: "2" });
+  } finally {
+    await boss.stop();
+  }
 
   const second = await database.appDb
     .insertInto("person")
