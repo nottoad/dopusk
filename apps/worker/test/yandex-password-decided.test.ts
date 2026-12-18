@@ -25,7 +25,7 @@ class DecidedConnector extends FakeConnector {
   }
 }
 
-test("manual revocation completes a decided end while an expiry respects deferred modes", async () => {
+test("routes a manual revocation to the decided end and an expiry to the ordinary revoke", async () => {
   const tdb = await createTestDatabase();
   const db = tdb.appDb;
   const boss = createApiBoss(tdb.appUrl);
