@@ -8,6 +8,7 @@ const RDS_HOSTNAME_RE =
   /^(?:\[[0-9a-f:.]+\]|[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)$/;
 export const YANDEX_CLUSTER_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9-]{0,63}$/;
 export const YANDEX_DATABASE_NAME_RE = /^[A-Za-z0-9_-]{1,63}$/;
+const YANDEX_PASSWORD_LOGIN_RE = /^[a-z0-9_.@-]{1,56}$/;
 const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 const FORBIDDEN_YANDEX_HOSTNAMES = new Set([
   "localhost",
@@ -30,6 +31,11 @@ export const YANDEX_MDB_CA_URL = "https://storage.yandexcloud.net/cloud-certs/CA
 
 export function yandexMdbPrimaryHost(clusterId: string): string {
   return `c-${clusterId}.rw.mdb.yandexcloud.net`;
+}
+
+export function yandexMdbPasswordUserName(login: string): string | null {
+  const normalized = login.toLowerCase();
+  return YANDEX_PASSWORD_LOGIN_RE.test(normalized) ? `dopusk_${normalized}` : null;
 }
 
 function isForbiddenIpv4Octets(a: number, b: number, c: number, d: number): boolean {

@@ -34,6 +34,7 @@ import {
 } from "./audit";
 import type { Clock } from "./clock";
 import { AppError } from "./errors";
+import { clearPasswordAccountInstance } from "./external-accounts/set-person";
 import { supportedLocale } from "./locale";
 import {
   composeFullName,
@@ -645,15 +646,19 @@ export async function ensureIdentityExternalAccount(
 
   if (existingBySub) {
     if (existingBySub.person_id === null && !existingForPerson) {
-      await db
-        .updateTable("external_account")
-        .set({
-          person_id: params.personId,
-          ...(existingBySub.login === null && params.login ? { login: params.login } : {}),
-        })
-        .where("id", "=", existingBySub.id)
-        .where("person_id", "is", null)
-        .execute();
+      await db.transaction().execute(async (trx) => {
+        const linked = await trx
+          .updateTable("external_account")
+          .set({
+            person_id: params.personId,
+            ...(existingBySub.login === null && params.login ? { login: params.login } : {}),
+          })
+          .where("id", "=", existingBySub.id)
+          .where("person_id", "is", null)
+          .returning("id")
+          .executeTakeFirst();
+        if (linked) await clearPasswordAccountInstance(trx, linked.id);
+      });
     }
     return;
   }

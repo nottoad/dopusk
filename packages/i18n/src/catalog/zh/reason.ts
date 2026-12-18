@@ -96,6 +96,13 @@ export const reason = {
   "reason.connector.yandex_mdb_iam_subject_conflict": "IAM 主体 ID 冲突",
   "reason.connector.yandex_mdb_iam_subject_conflict.action":
     "核对 IAM 主体 ID 的归属以及集群中的同名用户，迁移旧账号，然后重试",
+  "reason.connector.yandex_mdb_user_conflict": "无法确认集群用户的归属",
+  "reason.connector.yandex_mdb_user_conflict.action": "请集群管理员检查该用户，然后重试",
+  "reason.connector.yandex_mdb_auth_method_mismatch": "集群用户的登录方式不匹配",
+  "reason.connector.yandex_mdb_auth_method_mismatch.action": "将该人员迁移至登录方式匹配的系统",
+  "reason.connector.yandex_mdb_user_name_invalid": "该登录名不能用作集群用户名",
+  "reason.connector.yandex_mdb_user_name_invalid.action":
+    "登录名请使用不超过 56 个拉丁字母、数字、点、连字符、下划线或 @，然后重试",
   "reason.connector.system_unavailable": "系统不可用",
   "reason.connector.system_unavailable.action": "稍后重试",
   "reason.connector.ssh_grant_inactive": "所选 SSH 权限已失效",

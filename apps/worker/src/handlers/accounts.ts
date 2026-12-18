@@ -15,6 +15,11 @@ import {
   type FederatedUserResult,
   type MutationResult,
 } from "@dopusk/connector-kit";
+import { isPasswordAccountConnector } from "@dopusk/connector-postgres";
+import {
+  postgresConnectionSchema,
+  yandexMdbPasswordUserName,
+} from "@dopusk/connector-postgres/schema";
 import {
   type AccountDirectRoleRemoval,
   type Actor,
@@ -23,6 +28,7 @@ import {
   type AuditDetails,
   audit,
   type Clock,
+  clearPasswordAccountInstance,
   extractOffboardingDirectRoleResult,
   extractOffboardingMembershipResult,
   filterInScopeSnapshotMemberships,
@@ -78,6 +84,226 @@ export interface AccountHandlerDeps {
   secretValues?: readonly string[];
   logger?: WorkerLogger;
   onSecretRejected: (systemCode: string, error: unknown) => Promise<void>;
+}
+
+async function ensurePasswordAccount(
+  task: OutboxTaskFor<"ensure_account">,
+  ctx: OutboxHandlerContext,
+  deps: AccountHandlerDeps,
+  system: { systemId: string; systemCode: string; connector: Connector },
+): Promise<{ result: "changed" | "already" | "skipped"; externalId?: string }> {
+  if (!isPasswordAccountConnector(system.connector)) {
+    throw new TaskError("permanent", "The connector does not support password account creation", {
+      code: "system_denied",
+    });
+  }
+  const connector = system.connector;
+  const prepared = await ctx.db.transaction().execute(async (trx) => {
+    const person = await trx
+      .selectFrom("person")
+      .select(["id", "login", "status"])
+      .where("id", "=", task.personId)
+      .forUpdate()
+      .executeTakeFirst();
+    if (!person) throw new TaskError("permanent", "Person was not found", { code: "unknown" });
+    if (person.status !== "active") return { result: "skipped" as const };
+    const existing = await trx
+      .selectFrom("external_account")
+      .select("external_id")
+      .where("system_id", "=", system.systemId)
+      .where("person_id", "=", person.id)
+      .executeTakeFirst();
+    if (existing) return { result: "already" as const, externalId: existing.external_id };
+    let claim = await trx
+      .selectFrom("yandex_mdb_creation_claim")
+      .select(["name", "attempt_key"])
+      .where("system_id", "=", system.systemId)
+      .where("person_id", "=", person.id)
+      .executeTakeFirst();
+    if (!claim) {
+      const name = yandexMdbPasswordUserName(person.login);
+      if (!name)
+        throw new TaskError("permanent", "The login cannot name a Yandex Managed PostgreSQL user", {
+          code: "yandex_mdb_user_name_invalid",
+        });
+      const holder = await trx
+        .selectFrom("external_account")
+        .select("person_id")
+        .where("system_id", "=", system.systemId)
+        .where("external_id", "=", name)
+        .executeTakeFirst();
+      if (holder?.person_id && holder.person_id !== person.id) {
+        throw new TaskError("permanent", "The cluster user name belongs to another person", {
+          code: "yandex_mdb_user_conflict",
+        });
+      }
+      await trx
+        .insertInto("yandex_mdb_creation_claim")
+        .values({
+          system_id: system.systemId,
+          person_id: person.id,
+          name,
+          attempt_key: crypto.randomUUID(),
+        })
+        .onConflict((conflict) => conflict.doNothing())
+        .execute();
+      claim = await trx
+        .selectFrom("yandex_mdb_creation_claim")
+        .select(["name", "attempt_key"])
+        .where("system_id", "=", system.systemId)
+        .where("person_id", "=", person.id)
+        .executeTakeFirst();
+      if (!claim)
+        throw new TaskError("permanent", "Another person claimed the cluster user name", {
+          code: "yandex_mdb_user_conflict",
+        });
+    }
+    return {
+      result: "claim" as const,
+      name: claim.name,
+      claimKey: claim.attempt_key,
+      personId: person.id,
+    };
+  });
+  if (prepared.result !== "claim") return prepared;
+
+  let proof: Awaited<ReturnType<typeof connector.ensurePasswordAccount>>;
+  try {
+    proof = await connector.ensurePasswordAccount({
+      systemId: system.systemId,
+      personId: prepared.personId,
+      name: prepared.name,
+      claimKey: prepared.claimKey,
+    });
+  } catch (error) {
+    await deps.onSecretRejected(system.systemCode, error);
+    toTaskError(error, deps.secretValues ?? [], system.systemCode);
+  }
+
+  let committedTrx: DbTransaction | undefined;
+  const outcome = await ctx.db.transaction().execute(async (trx) => {
+    committedTrx = trx;
+    const person = await trx
+      .selectFrom("person")
+      .select(["id", "status"])
+      .where("id", "=", prepared.personId)
+      .forUpdate()
+      .executeTakeFirst();
+    if (person?.status !== "active") return { result: "skipped" as const };
+    const claim = await trx
+      .selectFrom("yandex_mdb_creation_claim")
+      .select(["attempt_key"])
+      .where("system_id", "=", system.systemId)
+      .where("person_id", "=", person.id)
+      .where("name", "=", prepared.name)
+      .forUpdate()
+      .executeTakeFirst();
+    if (!claim || claim.attempt_key !== proof.claimKey) {
+      const existing = await trx
+        .selectFrom("external_account")
+        .select("external_id")
+        .where("system_id", "=", system.systemId)
+        .where("person_id", "=", person.id)
+        .executeTakeFirst();
+      if (existing?.external_id === prepared.name)
+        return { result: "already" as const, externalId: existing.external_id };
+      throw new TaskError("retryable", "The password account creation claim changed", {
+        code: "system_unavailable",
+      });
+    }
+    const existing = await trx
+      .selectFrom("external_account")
+      .select(["id", "person_id"])
+      .where("system_id", "=", system.systemId)
+      .where("external_id", "=", prepared.name)
+      .forUpdate()
+      .executeTakeFirst();
+    if (existing?.person_id && existing.person_id !== person.id)
+      throw new TaskError("permanent", "The cluster user belongs to another person", {
+        code: "yandex_mdb_user_conflict",
+      });
+    const account = existing
+      ? await trx
+          .updateTable("external_account")
+          .set({ person_id: person.id, login: prepared.name, created_by_dopusk: true })
+          .where("id", "=", existing.id)
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      : await trx
+          .insertInto("external_account")
+          .values({
+            system_id: system.systemId,
+            person_id: person.id,
+            external_id: prepared.name,
+            login: prepared.name,
+            created_by_dopusk: true,
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow();
+    const connection = deps.config.systems.find(
+      (entry) => entry.code === system.systemCode,
+    )?.connection;
+    const parsed = postgresConnectionSchema.safeParse(connection);
+    if (
+      !parsed.success ||
+      parsed.data.auth?.provider !== "yandex_mdb" ||
+      parsed.data.auth.method !== "password"
+    ) {
+      throw new TaskError("permanent", "The system no longer uses password authentication", {
+        code: "yandex_mdb_auth_method_mismatch",
+      });
+    }
+    await trx
+      .insertInto("yandex_mdb_password_state")
+      .values({
+        external_account_id: account.id,
+        cluster_id: parsed.data.auth.clusterId,
+        name: prepared.name,
+        role_oid: proof.roleOid,
+      })
+      .onConflict((conflict) =>
+        conflict.column("external_account_id").doUpdateSet({
+          cluster_id: parsed.data.auth?.provider === "yandex_mdb" ? parsed.data.auth.clusterId : "",
+          name: prepared.name,
+          role_oid: proof.roleOid,
+          access_period: 0,
+          write_key: null,
+          operation_id: null,
+          write_kind: null,
+          write_login: null,
+          write_outcome: null,
+        }),
+      )
+      .execute();
+    await trx
+      .deleteFrom("yandex_mdb_creation_claim")
+      .where("system_id", "=", system.systemId)
+      .where("person_id", "=", person.id)
+      .where("name", "=", prepared.name)
+      .where("attempt_key", "=", proof.claimKey)
+      .execute();
+    await audit(
+      trx,
+      SYSTEM_ACTOR,
+      {
+        action: AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP,
+        objectType: AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT,
+        objectId: Number(account.id),
+        details: {
+          operation: "ensure_account",
+          result: "changed",
+          systemCode: system.systemCode,
+          personId: person.id,
+          externalId: prepared.name,
+          createdByDopusk: true,
+        },
+      },
+      { clock: ctx.clock, secretValues: deps.secretValues ?? [] },
+    );
+    return { result: "changed" as const, externalId: prepared.name };
+  });
+  if (committedTrx) flushTransactionAuditLogs(committedTrx, deps.logger);
+  return outcome;
 }
 
 function isPlainRecord(value: Json): value is Record<string, Json | undefined> {
@@ -879,6 +1105,17 @@ export function registerAccountHandlers(
       const systemConfig = deps.config.systems.find((entry) => entry.code === systemCode);
       const resendEmail = isResendEmailTask(task);
 
+      if (!resendEmail && systemConfig?.type === "postgres") {
+        const parsed = postgresConnectionSchema.safeParse(systemConfig.connection);
+        if (
+          parsed.success &&
+          parsed.data.auth?.provider === "yandex_mdb" &&
+          parsed.data.auth.method === "password"
+        ) {
+          return ensurePasswordAccount(task, ctx, deps, { systemId, systemCode, connector });
+        }
+      }
+
       let committedTrx: DbTransaction | undefined;
       const outcome = await ctx.db.transaction().execute(async (trx) => {
         committedTrx = trx;
@@ -1110,6 +1347,7 @@ export function registerAccountHandlers(
               })
               .where("id", "=", existingByExternal.id)
               .execute();
+            await clearPasswordAccountInstance(trx, existingByExternal.id);
             accountId = existingByExternal.id;
           } else {
             createdByDopusk = ensured.result === "changed";

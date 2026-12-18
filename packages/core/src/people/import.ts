@@ -24,6 +24,7 @@ import {
 import type { Clock } from "../clock";
 import { getConnectorSchema } from "../connector-schemas";
 import { AppError } from "../errors";
+import { clearPasswordAccountInstance } from "../external-accounts/set-person";
 import { getSystemSnapshotMeta } from "../snapshot";
 import { composeFullName } from "./sync";
 
@@ -382,6 +383,7 @@ async function applyAttempt(
           });
           continue;
         }
+        await clearPasswordAccountInstance(trx, linked.id);
         if (matched) {
           result.linked += 1;
           people.withAccount.add(person.id);

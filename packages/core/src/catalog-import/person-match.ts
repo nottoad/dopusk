@@ -3,6 +3,7 @@ import type { ImportMemberCandidate, ImportMemberOrphan, PersonKind } from "@dop
 import type { DB, DopuskDatabase, Json } from "@dopusk/db";
 import type { Transaction } from "kysely";
 import { AppError } from "../errors";
+import { clearPasswordAccountInstance } from "../external-accounts/set-person";
 import { derivedAccount } from "../grants/derived-account";
 
 type ImportDb = DopuskDatabase | Transaction<DB>;
@@ -197,7 +198,7 @@ export async function attachAccountToPerson(
   personId: string,
 ): Promise<void> {
   if (member.accountId === null) {
-    await trx
+    const linked = await trx
       .insertInto("external_account")
       .values({
         system_id: systemId,
@@ -212,15 +213,19 @@ export async function attachAccountToPerson(
           .doUpdateSet({ person_id: personId })
           .where("external_account.person_id", "is", null),
       )
-      .execute();
+      .returning("id")
+      .executeTakeFirst();
+    if (linked) await clearPasswordAccountInstance(trx, linked.id);
     return;
   }
-  await trx
+  const linked = await trx
     .updateTable("external_account")
     .set({ person_id: personId })
     .where("id", "=", member.accountId)
     .where("person_id", "is", null)
-    .execute();
+    .returning("id")
+    .executeTakeFirst();
+  if (linked) await clearPasswordAccountInstance(trx, linked.id);
 }
 
 export function matchExistingPerson(

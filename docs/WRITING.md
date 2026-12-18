@@ -247,6 +247,9 @@ Prefixed by operation outcome: `Not granted`, `Not revoked`, `Not applied`, `Acc
 | `yandex_mdb_connection_budget_exceeded` | connection limit exhausted | Check the sum of user connection limits against max_connections, free reserved connections or lower connLimit, then retry |
 | `yandex_mdb_iam_subject_missing` | no IAM subject ID | Set the person's IAM subject ID or, with a federation, enable their account in the sign-in system, refresh its snapshot, then retry |
 | `yandex_mdb_iam_subject_conflict` | IAM subject ID conflict | Check the owner of the IAM subject ID and the cluster user of that name, move the old account, then retry |
+| `yandex_mdb_user_conflict` | cluster user ownership cannot be confirmed | Ask a cluster administrator to inspect the user before retrying |
+| `yandex_mdb_auth_method_mismatch` | cluster user has a different sign-in method | Move the person to a system with the matching sign-in method |
+| `yandex_mdb_user_name_invalid` | the login cannot name a cluster user | Use up to 56 Latin letters, digits, dots, hyphens, underscores, or @ in the login, then retry |
 | `system_unavailable` | the system is unavailable | Retry later |
 | `ssh_grant_inactive` | the selected SSH access is no longer active | Select active SSH access and try again |
 | `ssh_key_unsupported` | this SSH public key cannot be used | Choose a supported SSH public key and try again |

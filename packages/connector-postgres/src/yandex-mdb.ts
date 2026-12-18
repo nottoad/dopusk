@@ -133,13 +133,20 @@ export interface YandexMdbCluster {
   readonly health?: string;
 }
 
-export interface YandexMdbCreateUserSpec {
+export type YandexMdbCreateUserSpec = {
   readonly name: string;
   readonly login: boolean;
   readonly grants?: readonly string[];
   readonly permissions?: readonly { readonly databaseName: string }[];
-  readonly authMethod?: "AUTH_METHOD_IAM" | "AUTH_METHOD_PASSWORD";
-}
+} & (
+  | { readonly authMethod?: "AUTH_METHOD_IAM" }
+  | {
+      readonly authMethod: "AUTH_METHOD_PASSWORD";
+      readonly login: false;
+      readonly password: string;
+      readonly idempotencyKey: string;
+    }
+);
 
 export interface YandexMdbUpdateUserPatch {
   readonly login?: boolean;
@@ -542,7 +549,11 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
 
   async function requestJson<T>(
     url: string,
-    init: { readonly method: "GET" | "POST" | "PATCH" | "DELETE"; readonly body?: unknown },
+    init: {
+      readonly method: "GET" | "POST" | "PATCH" | "DELETE";
+      readonly body?: unknown;
+      readonly idempotencyKey?: string;
+    },
     schema: z.ZodType<T>,
     opts: {
       readonly notFoundAsNull?: boolean;
@@ -558,6 +569,9 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
           headers: {
             authorization: `Bearer ${token}`,
             ...(init.body !== undefined ? { "content-type": "application/json" } : {}),
+            ...(init.idempotencyKey !== undefined
+              ? { "Idempotency-Key": init.idempotencyKey }
+              : {}),
           },
           ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
           redirect: "manual",
@@ -760,12 +774,21 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
         usersUrl,
         {
           method: "POST",
+          ...(spec.authMethod === "AUTH_METHOD_PASSWORD"
+            ? { idempotencyKey: spec.idempotencyKey }
+            : {}),
           body: {
             userSpec: {
               name: spec.name,
               login: spec.login,
               connLimit: String(options.connLimit),
               authMethod: spec.authMethod ?? "AUTH_METHOD_IAM",
+              ...(spec.authMethod === "AUTH_METHOD_PASSWORD"
+                ? {
+                    password: spec.password,
+                    userPasswordEncryption: "USER_PASSWORD_ENCRYPTION_SCRAM_SHA_256",
+                  }
+                : {}),
               ...(spec.grants && spec.grants.length > 0 ? { grants: [...spec.grants] } : {}),
               ...(spec.permissions && spec.permissions.length > 0
                 ? { permissions: [...spec.permissions] }

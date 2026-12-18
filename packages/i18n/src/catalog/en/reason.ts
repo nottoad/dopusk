@@ -101,6 +101,15 @@ export const reason = {
   "reason.connector.yandex_mdb_iam_subject_conflict": "IAM subject ID conflict",
   "reason.connector.yandex_mdb_iam_subject_conflict.action":
     "Check the owner of the IAM subject ID and the cluster user of that name, move the old account, then retry",
+  "reason.connector.yandex_mdb_user_conflict": "cluster user ownership cannot be confirmed",
+  "reason.connector.yandex_mdb_user_conflict.action":
+    "Ask a cluster administrator to inspect the user before retrying",
+  "reason.connector.yandex_mdb_auth_method_mismatch": "cluster user has a different sign-in method",
+  "reason.connector.yandex_mdb_auth_method_mismatch.action":
+    "Move the person to a system with the matching sign-in method",
+  "reason.connector.yandex_mdb_user_name_invalid": "the login cannot name a cluster user",
+  "reason.connector.yandex_mdb_user_name_invalid.action":
+    "Use up to 56 Latin letters, digits, dots, hyphens, underscores, or @ in the login, then retry",
   "reason.connector.system_unavailable": "the system is unavailable",
   "reason.connector.system_unavailable.action": "Retry later",
   "reason.connector.ssh_grant_inactive": "the selected SSH access is no longer active",

@@ -107,6 +107,17 @@ export const reason = {
   "reason.connector.yandex_mdb_iam_subject_conflict": "IAMサブジェクトIDが競合しています",
   "reason.connector.yandex_mdb_iam_subject_conflict.action":
     "IAMサブジェクトIDの所有者とクラスターの同名ユーザーを確認し、古いアカウントを移行してから再試行してください",
+  "reason.connector.yandex_mdb_user_conflict": "クラスターのユーザーの所有者を確認できません",
+  "reason.connector.yandex_mdb_user_conflict.action":
+    "クラスター管理者にユーザーの確認を依頼してから再試行してください",
+  "reason.connector.yandex_mdb_auth_method_mismatch":
+    "クラスターのユーザーのサインイン方法が異なります",
+  "reason.connector.yandex_mdb_auth_method_mismatch.action":
+    "対象者を該当するサインイン方法のシステムに移行してください",
+  "reason.connector.yandex_mdb_user_name_invalid":
+    "ログイン名をクラスターのユーザー名に使用できません",
+  "reason.connector.yandex_mdb_user_name_invalid.action":
+    "英字、数字、ドット、ハイフン、アンダースコア、@を使った56文字以内のログイン名を設定してから再試行してください",
   "reason.connector.system_unavailable": "システムを利用できません",
   "reason.connector.system_unavailable.action": "しばらくしてから再試行してください",
   "reason.connector.ssh_grant_inactive": "選択したSSHアクセスは有効ではなくなりました",

@@ -1424,6 +1424,41 @@ WITH (autovacuum_vacuum_threshold='0', autovacuum_vacuum_scale_factor='0', toast
 
 
 --
+-- Name: yandex_mdb_creation_claim; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.yandex_mdb_creation_claim (
+    system_id bigint NOT NULL,
+    person_id bigint NOT NULL,
+    name text NOT NULL,
+    attempt_key uuid NOT NULL
+);
+
+
+--
+-- Name: yandex_mdb_password_state; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.yandex_mdb_password_state (
+    external_account_id bigint NOT NULL,
+    cluster_id text NOT NULL,
+    name text NOT NULL,
+    role_oid bigint,
+    access_period bigint DEFAULT 0 NOT NULL,
+    write_key uuid,
+    operation_id text,
+    write_kind text,
+    write_login boolean,
+    write_outcome text,
+    CONSTRAINT yandex_mdb_password_state_access_period_check CHECK ((access_period >= 0)),
+    CONSTRAINT yandex_mdb_password_state_check CHECK ((((write_key IS NULL) AND (operation_id IS NULL) AND (write_kind IS NULL) AND (write_login IS NULL) AND (write_outcome IS NULL)) OR ((write_key IS NOT NULL) AND (write_kind IS NOT NULL) AND (write_outcome IS NOT NULL) AND (((write_kind = 'issue'::text) AND (write_login IS NULL)) OR ((write_kind = 'enable'::text) AND (write_login IS TRUE)) OR ((write_kind = 'end'::text) AND (write_login IS FALSE)))))),
+    CONSTRAINT yandex_mdb_password_state_role_oid_check CHECK (((role_oid >= 1) AND (role_oid <= '4294967295'::bigint))),
+    CONSTRAINT yandex_mdb_password_state_write_kind_check CHECK ((write_kind = ANY (ARRAY['enable'::text, 'end'::text, 'issue'::text]))),
+    CONSTRAINT yandex_mdb_password_state_write_outcome_check CHECK ((write_outcome = ANY (ARRAY['pending'::text, 'succeeded'::text, 'failed'::text])))
+);
+
+
+--
 -- Name: chain_head chain_head_pkey; Type: CONSTRAINT; Schema: dopusk_audit; Owner: -
 --
 
@@ -1941,6 +1976,38 @@ ALTER TABLE ONLY public.vpn_device
 
 ALTER TABLE ONLY public.vpn_profile_pickup
     ADD CONSTRAINT vpn_profile_pickup_pkey PRIMARY KEY (device_id);
+
+
+--
+-- Name: yandex_mdb_creation_claim yandex_mdb_creation_claim_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.yandex_mdb_creation_claim
+    ADD CONSTRAINT yandex_mdb_creation_claim_pkey PRIMARY KEY (system_id, name);
+
+
+--
+-- Name: yandex_mdb_creation_claim yandex_mdb_creation_claim_system_id_person_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.yandex_mdb_creation_claim
+    ADD CONSTRAINT yandex_mdb_creation_claim_system_id_person_id_key UNIQUE (system_id, person_id);
+
+
+--
+-- Name: yandex_mdb_password_state yandex_mdb_password_state_cluster_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.yandex_mdb_password_state
+    ADD CONSTRAINT yandex_mdb_password_state_cluster_id_name_key UNIQUE (cluster_id, name);
+
+
+--
+-- Name: yandex_mdb_password_state yandex_mdb_password_state_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.yandex_mdb_password_state
+    ADD CONSTRAINT yandex_mdb_password_state_pkey PRIMARY KEY (external_account_id);
 
 
 --
@@ -3123,6 +3190,30 @@ ALTER TABLE ONLY public.vpn_profile_pickup
 
 
 --
+-- Name: yandex_mdb_creation_claim yandex_mdb_creation_claim_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.yandex_mdb_creation_claim
+    ADD CONSTRAINT yandex_mdb_creation_claim_person_id_fkey FOREIGN KEY (person_id) REFERENCES public.person(id);
+
+
+--
+-- Name: yandex_mdb_creation_claim yandex_mdb_creation_claim_system_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.yandex_mdb_creation_claim
+    ADD CONSTRAINT yandex_mdb_creation_claim_system_id_fkey FOREIGN KEY (system_id) REFERENCES public.target_system(id);
+
+
+--
+-- Name: yandex_mdb_password_state yandex_mdb_password_state_external_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.yandex_mdb_password_state
+    ADD CONSTRAINT yandex_mdb_password_state_external_account_id_fkey FOREIGN KEY (external_account_id) REFERENCES public.external_account(id) ON DELETE CASCADE;
+
+
+--
 -- Name: FUNCTION advance_head(); Type: ACL; Schema: dopusk_audit; Owner: -
 --
 
@@ -3589,6 +3680,20 @@ GRANT USAGE ON SEQUENCE public.vpn_device_id_seq TO dopusk_app;
 --
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.vpn_profile_pickup TO dopusk_app;
+
+
+--
+-- Name: TABLE yandex_mdb_creation_claim; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.yandex_mdb_creation_claim TO dopusk_app;
+
+
+--
+-- Name: TABLE yandex_mdb_password_state; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.yandex_mdb_password_state TO dopusk_app;
 
 
 --
