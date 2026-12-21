@@ -70,7 +70,7 @@ dopusk 不在工具的登录认证路径中：即使 dopusk 暂时不可用，�
 - **Kubernetes** — 按配置的 `ClusterRole` 权限阶梯为 OIDC 用户管理限定命名空间内的 `RoleBinding` 授权，并受 RBAC 与 `ValidatingAdmissionPolicy` 边界保护。
 - **Tailscale** — 通过 OAuth 管理已有 tailnet 策略组中的受限成员，支持 ETag 并发校验与已关联用户导入。
 - **Headscale** — 通过 API 密钥管理自托管 Headscale 策略组中的受限成员，支持版本检查与已关联用户导入。
-- **PostgreSQL** — 管理已配置分组角色的 SQL 成员关系，支持无密码个人账号或 JIT 账号；JIT 账号在最后一个受管授权被回收后自动禁用登录并终止会话。配合 Keycloak SAML 联邦，dopusk 还可管理人员的 Yandex Cloud 账号，用于临时访问 Managed PostgreSQL。
+- **PostgreSQL** — 管理已配置分组角色的 SQL 成员关系，支持无密码个人账号或 JIT 账号；JIT 账号在最后一个受管授权被回收后自动禁用登录并终止会话。配合 Keycloak SAML 联邦，dopusk 还可管理人员的 Yandex Cloud 账号，用于临时访问 Managed PostgreSQL，并在 **My access** 中向每位持有人显示 **How to connect** 区块，包含主机、TLS、数据库和 `yc` 命令。对于 Yandex Managed PostgreSQL，`yandex_mdb` 系统还可以使用密码方式：dopusk 将集群用户创建为 `dopusk_<lowercased login>`，按请求在浏览器中一次性交付生成的密码（领取期限为五分钟），并在访问结束时替换密码并禁用登录，因此人员无需 Yandex Cloud 账号或 IAM 绑定。
 - **SSH 证书** — 由仅运行在 `worker` 中的 Ed25519 CA 为有效主机组授权签发短期 OpenSSH 用户证书。
 - **WireGuard / AmneziaWG** — 通过独立网关代理管理对等节点（peer）；支持通过邮件发送 `.conf` 配置文件与二维码，或由持有人在浏览器中一次性领取下载 `.conf` 或查看二维码。
 - **Google Workspace** — 支持 Google OIDC 登录以及通过 Directory API 管理限定范围的 Google Groups 直接成员。
