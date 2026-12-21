@@ -752,3 +752,238 @@ test("recoverPasswordEnd rechecks deferred state and blocking grants under the c
   expect(holdsAdvisoryLock).toBe(true);
   expect(endWrites).toBe(2);
 });
+
+test("recoverPasswordEnd classifies lockClient Query read timeout as retryable, marks the lock lost, and keeps permanent errors permanent", async () => {
+  await database.ownerPool.query(
+    `CREATE ROLE app_qto_ro NOLOGIN; CREATE ROLE dopusk_qto NOLOGIN; GRANT pg_signal_backend TO ${DB_APP_ROLE}`,
+  );
+  const role = await database.ownerPool.query<{ oid: string }>(
+    "SELECT oid::bigint AS oid FROM pg_roles WHERE rolname = $1",
+    ["dopusk_qto"],
+  );
+  const oid = role.rows[0]?.oid;
+  if (!oid) throw new Error("fixture role missing");
+
+  const person = await database.appDb
+    .insertInto("person")
+    .values({ login: "qto", full_name: "Qto" })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const system = await database.appDb
+    .insertInto("target_system")
+    .values({ code: "password-qto-db", name: "Qto DB", connector_type: "postgres", mark: 0 })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const account = await database.appDb
+    .insertInto("external_account")
+    .values({
+      system_id: system.id,
+      person_id: person.id,
+      external_id: "dopusk_qto",
+      login: "dopusk_qto",
+      created_by_dopusk: true,
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const entitlement = await database.appDb
+    .insertInto("entitlement")
+    .values({
+      system_id: system.id,
+      code: "app-qto",
+      name: "App Qto",
+      external_ref: { object: "app_qto_ro" },
+      reconcile_mode: "enforce",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await database.appDb
+    .insertInto("yandex_mdb_password_state")
+    .values({
+      external_account_id: account.id,
+      cluster_id: "cluster-qto",
+      name: "dopusk_qto",
+      role_oid: oid,
+      access_period: 1,
+      deferred_entitlement_ids: [entitlement.id],
+      end_requested: false,
+      end_role: null,
+      sessions_ended: false,
+      write_key: crypto.randomUUID(),
+      write_kind: "enable",
+      write_login: true,
+      write_outcome: "succeeded",
+    })
+    .execute();
+
+  const clock = new ManualClock("2026-01-01T00:00:00Z");
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  let login = true;
+  let endWrites = 0;
+  const dbName = new URL(database.appUrl).pathname.slice(1);
+  const fetch: YandexFetch = async (url, init) => {
+    if (url.endsWith("/iam/v1/tokens")) {
+      return Response.json({ iamToken: "fixture-token", expiresAt: "2027-01-01T00:00:00Z" });
+    }
+    if (init?.method === "GET" && url.endsWith("/users/dopusk_qto")) {
+      return Response.json({
+        name: "dopusk_qto",
+        login,
+        grants: [],
+        permissions: [{ databaseName: dbName }],
+        authMethod: "AUTH_METHOD_PASSWORD",
+      });
+    }
+    if (init?.method === "PATCH" && url.endsWith("/users/dopusk_qto")) {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      if (typeof body.password === "string" && body.login === false) {
+        endWrites += 1;
+        login = false;
+      }
+      return Response.json({ id: `qto-op-${endWrites}`, done: true });
+    }
+    return Response.json({}, { status: 500 });
+  };
+  const connector = createPostgresConnector(
+    {
+      connection: {
+        accounts: "jit",
+        roles: ["app_qto_ro"],
+        auth: { provider: "yandex_mdb", clusterId: "cluster-qto", method: "password" },
+      },
+      secrets: {
+        urlEnv: database.appUrl,
+        yandexSaKeyJsonEnv: JSON.stringify({
+          id: "key",
+          service_account_id: "account",
+          private_key: privateKey,
+        }),
+      },
+    },
+    {
+      yandexMdbLockUrl: database.appUrl,
+      yandexMdbLockTimeoutMs: 200,
+      clock,
+      fetch,
+      yandexMdb: { pollIntervalMs: 1, maxPollAttempts: 2, sleep: async () => {} },
+      clearPasswordPickup: async (client, accountId) => {
+        await client.query(
+          "DELETE FROM database_password_pickup WHERE order_id IN (SELECT id FROM database_password_order WHERE external_account_id = $1)",
+          [accountId],
+        );
+      },
+    },
+  );
+
+  const waitForLockRelease = async () => {
+    for (let attempt = 0; attempt < 160; attempt += 1) {
+      const { rows } = await database.ownerPool.query<{ held: boolean }>(
+        `SELECT EXISTS (
+           SELECT 1
+             FROM pg_locks
+            WHERE locktype = 'advisory'
+              AND objsubid = 1
+              AND granted
+         ) AS held`,
+      );
+      if (!rows[0]?.held) return;
+      await Bun.sleep(50);
+    }
+    throw new Error("Timed out waiting for advisory lock release");
+  };
+
+  // Uncaught Query read timeout on lockClient maps to retryable/system_unavailable with zero writes.
+  await expect(
+    connector.recoverPasswordEnd(
+      { externalId: "dopusk_qto" },
+      { object: "app_qto_ro" },
+      async (lockClient) => {
+        await lockClient.query("SELECT pg_sleep(6.5)");
+        return true;
+      },
+    ),
+  ).rejects.toMatchObject({ kind: "retryable", reason: "system_unavailable" });
+  expect(endWrites).toBe(0);
+  expect(login).toBe(true);
+  await waitForLockRelease();
+
+  // Even if shouldRecover catches Query read timeout, lockClient is marked lost and rejects further queries and writes.
+  let secondQueryError: unknown;
+  await expect(
+    connector.recoverPasswordEnd(
+      { externalId: "dopusk_qto" },
+      { object: "app_qto_ro" },
+      async (lockClient) => {
+        try {
+          await lockClient.query("SELECT pg_sleep(6.5)");
+        } catch {
+          try {
+            await lockClient.query("SELECT 1");
+          } catch (followUp) {
+            secondQueryError = followUp;
+          }
+          return true;
+        }
+        return true;
+      },
+    ),
+  ).rejects.toMatchObject({ kind: "retryable", reason: "system_unavailable" });
+  expect(secondQueryError).toMatchObject({ kind: "retryable", reason: "system_unavailable" });
+  expect(endWrites).toBe(0);
+  expect(login).toBe(true);
+  await waitForLockRelease();
+
+  // Permanent SQL errors and invalid row schemas stay permanent and are not masked as retryable.
+  await expect(
+    connector.recoverPasswordEnd(
+      { externalId: "dopusk_qto" },
+      { object: "app_qto_ro" },
+      async (lockClient) => {
+        await lockClient.query(
+          "DO $$ BEGIN RAISE EXCEPTION 'Query read timeout' USING ERRCODE = '42501'; END $$",
+        );
+        return true;
+      },
+    ),
+  ).rejects.toMatchObject({ kind: "permanent", reason: "system_denied" });
+  await expect(
+    connector.recoverPasswordEnd(
+      { externalId: "dopusk_qto" },
+      { object: "app_qto_ro" },
+      async (lockClient) => {
+        await lockClient.query(
+          "DO $$ BEGIN RAISE EXCEPTION 'missing role' USING ERRCODE = '42704'; END $$",
+        );
+        return true;
+      },
+    ),
+  ).rejects.toMatchObject({ kind: "permanent", reason: "role_missing" });
+  await expect(
+    connector.recoverPasswordEnd(
+      { externalId: "dopusk_qto" },
+      { object: "app_qto_ro" },
+      async () => {
+        throw new TypeError("Expected string for status");
+      },
+    ),
+  ).rejects.toMatchObject({ kind: "permanent", reason: "unknown" });
+  expect(endWrites).toBe(0);
+  expect(login).toBe(true);
+
+  // Subsequent recovery without delay completes the end write.
+  await expect(
+    connector.recoverPasswordEnd(
+      { externalId: "dopusk_qto" },
+      { object: "app_qto_ro" },
+      async (lockClient) => {
+        const { rows } = await lockClient.query("SELECT 1 AS ok");
+        return rows[0]?.ok === 1;
+      },
+    ),
+  ).resolves.toEqual({ result: "changed" });
+  expect(endWrites).toBe(1);
+  expect(login).toBe(false);
+}, 60_000);

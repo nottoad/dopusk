@@ -207,6 +207,7 @@ function makeStubConnector(
   },
   clock: ManualClock,
   fetch: NonNullable<PostgresConnectorOptions["fetch"]>,
+  extraOptions?: Partial<Pick<PostgresConnectorOptions, "yandexMdbLockTimeoutMs">>,
 ) {
   return createPostgresConnector(
     {
@@ -222,6 +223,7 @@ function makeStubConnector(
     },
     {
       yandexMdbLockUrl: database.appUrl,
+      ...extraOptions,
       clock,
       fetch,
       yandexMdb: { pollIntervalMs: 1, maxPollAttempts: 2, sleep: async () => {} },
@@ -233,6 +235,23 @@ function makeStubConnector(
       },
     },
   );
+}
+
+async function waitForAdvisoryLockRelease(): Promise<void> {
+  for (let attempt = 0; attempt < 160; attempt += 1) {
+    const { rows } = await database.ownerPool.query<{ held: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1
+           FROM pg_locks
+          WHERE locktype = 'advisory'
+            AND objsubid = 1
+            AND granted
+       ) AS held`,
+    );
+    if (!rows[0]?.held) return;
+    await Bun.sleep(50);
+  }
+  throw new Error("Timed out waiting for advisory lock release after read timeout");
 }
 
 test("R635-1a: recovery finishes password end and sessions after disableAccount fails 503 before password write", async () => {
@@ -743,4 +762,163 @@ test("R635-2: recovery rechecks under lock without borrowing from a 1-connection
   } finally {
     await workerDb.destroy().catch(() => {});
   }
+}, 60_000);
+
+test("R635-3: query_timeout on lockClient target recheck is retryable/system_unavailable and recovery succeeds on retry", async () => {
+  const db = database.appDb;
+  const clock = new ManualClock("2026-10-01T10:00:00Z");
+  const fixture = await seedPasswordAccount({
+    slug: "qto",
+    roles: ["app_qto_ro"],
+    primaryRole: "app_qto_ro",
+  });
+  const dbName = new URL(database.appUrl).pathname.slice(1);
+  let login = true;
+  let endWrites = 0;
+  const realConnector = makeStubConnector(
+    fixture.connection,
+    clock,
+    async (url, init) => {
+      if (url.endsWith("/iam/v1/tokens")) {
+        return Response.json({ iamToken: "fixture-token", expiresAt: "2027-01-01T00:00:00Z" });
+      }
+      if (init?.method === "GET" && url.endsWith(`/users/${fixture.userName}`)) {
+        return Response.json({
+          name: fixture.userName,
+          login,
+          grants: [],
+          permissions: [{ databaseName: dbName }],
+          authMethod: "AUTH_METHOD_PASSWORD",
+        });
+      }
+      if (init?.method === "PATCH" && url.endsWith(`/users/${fixture.userName}`)) {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        if (typeof body.password === "string" && body.login === false) {
+          endWrites += 1;
+          login = false;
+        }
+        return Response.json({ id: `qto-op-${endWrites}`, done: true });
+      }
+      return Response.json({}, { status: 500 });
+    },
+    { yandexMdbLockTimeoutMs: 200 },
+  );
+
+  let delayQueryNumber = 1;
+  let lockQueries = 0;
+  const hookedConnector: Connector = new Proxy(realConnector, {
+    get(target, prop, receiver) {
+      if (prop === "recoverPasswordEnd") {
+        return (
+          accountArg: Parameters<typeof target.recoverPasswordEnd>[0],
+          refArg: Parameters<typeof target.recoverPasswordEnd>[1],
+          shouldRecover?: Parameters<typeof target.recoverPasswordEnd>[2],
+        ) =>
+          target.recoverPasswordEnd(
+            accountArg,
+            refArg,
+            shouldRecover
+              ? async (lockClient) =>
+                  shouldRecover({
+                    query: (text, values) => {
+                      lockQueries += 1;
+                      const sql =
+                        delayQueryNumber > 0 && lockQueries === delayQueryNumber
+                          ? `WITH delay AS MATERIALIZED (SELECT pg_sleep(6.5)) SELECT q.* FROM (${text}) AS q WHERE EXISTS (SELECT 1 FROM delay)`
+                          : text;
+                      return lockClient.query(sql, values);
+                    },
+                  })
+              : undefined,
+          );
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+
+  const handler = registerAccountHandlers(createOutboxRegistry(), {
+    config: fixture.config,
+    resolveConnector: () => hookedConnector,
+    onSecretRejected: async () => {},
+  }).getInternal("remove_account_access");
+  if (!handler) throw new Error("missing handler");
+  const ctx = {
+    db,
+    clock,
+    signal: new AbortController().signal,
+    attempt: 1,
+    retryCount: 0,
+    retryLimit: 2,
+  };
+
+  await expect(
+    handler.execute(
+      makeRecoveryTask("301", "qto-timeout", fixture.system.id, fixture.account.id, clock.now()),
+      ctx,
+    ),
+  ).rejects.toMatchObject({
+    kind: "retryable",
+    code: "system_unavailable",
+  });
+  expect(lockQueries).toBe(1);
+  expect(endWrites).toBe(0);
+  expect(login).toBe(true);
+  const afterTimeout = await db
+    .selectFrom("yandex_mdb_password_state")
+    .select(["write_kind", "write_outcome", "sessions_ended", "end_requested"])
+    .where("external_account_id", "=", fixture.account.id)
+    .executeTakeFirstOrThrow();
+  expect(afterTimeout).toEqual({
+    write_kind: "enable",
+    write_outcome: "succeeded",
+    sessions_ended: false,
+    end_requested: false,
+  });
+  const auditsBeforeRetry = await db
+    .selectFrom("audit_event")
+    .select("id")
+    .where("action", "=", AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP)
+    .where("object_id", "=", fixture.account.id)
+    .execute();
+  expect(auditsBeforeRetry).toHaveLength(0);
+
+  await waitForAdvisoryLockRelease();
+
+  delayQueryNumber = 0;
+  lockQueries = 0;
+  expect(
+    await handler.execute(
+      makeRecoveryTask("302", "qto-retry", fixture.system.id, fixture.account.id, clock.now()),
+      ctx,
+    ),
+  ).toEqual({ result: "changed" });
+  expect(lockQueries).toBe(3);
+  expect(endWrites).toBe(1);
+  expect(login).toBe(false);
+  const afterRetry = await db
+    .selectFrom("yandex_mdb_password_state")
+    .select([
+      "write_kind",
+      "write_outcome",
+      "sessions_ended",
+      "end_requested",
+      "deferred_entitlement_ids",
+    ])
+    .where("external_account_id", "=", fixture.account.id)
+    .executeTakeFirstOrThrow();
+  expect(afterRetry).toEqual({
+    write_kind: "end",
+    write_outcome: "succeeded",
+    sessions_ended: true,
+    end_requested: false,
+    deferred_entitlement_ids: [],
+  });
+  const auditsAfterRetry = await db
+    .selectFrom("audit_event")
+    .select("id")
+    .where("action", "=", AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP)
+    .where("object_id", "=", fixture.account.id)
+    .execute();
+  expect(auditsAfterRetry).toHaveLength(1);
 }, 60_000);
