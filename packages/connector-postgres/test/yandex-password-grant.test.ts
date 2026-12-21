@@ -674,4 +674,49 @@ test("recoverPasswordEnd rechecks deferred state and blocking grants under the c
   ).resolves.toEqual({ result: "changed" });
   expect(login).toBe(false);
   expect(endWrites).toBe(1);
+
+  // Interrupted disableAccount leaves end_requested=true and end_role=NULL with deferred enforce targets:
+  // recovery still completes the end write while preserving non-NULL end_role specificity.
+  login = true;
+  grants = [];
+  await database.appDb
+    .updateTable("yandex_mdb_password_state")
+    .set({
+      deferred_entitlement_ids: [entitlement.id],
+      end_requested: true,
+      end_role: null,
+      write_key: crypto.randomUUID(),
+      write_kind: "enable",
+      write_login: true,
+      write_outcome: "succeeded",
+      sessions_ended: false,
+    })
+    .where("external_account_id", "=", account.id)
+    .execute();
+  await expect(
+    connector.recoverPasswordEnd({ externalId: "dopusk_rec" }, { object: "app_rec_ro" }),
+  ).resolves.toEqual({ result: "changed" });
+  expect(login).toBe(false);
+  expect(endWrites).toBe(2);
+
+  login = true;
+  await database.appDb
+    .updateTable("yandex_mdb_password_state")
+    .set({
+      deferred_entitlement_ids: [entitlement.id],
+      end_requested: true,
+      end_role: "app_rec_other",
+      write_key: crypto.randomUUID(),
+      write_kind: "enable",
+      write_login: true,
+      write_outcome: "succeeded",
+      sessions_ended: false,
+    })
+    .where("external_account_id", "=", account.id)
+    .execute();
+  await expect(
+    connector.recoverPasswordEnd({ externalId: "dopusk_rec" }, { object: "app_rec_ro" }),
+  ).resolves.toEqual({ result: "already" });
+  expect(login).toBe(true);
+  expect(endWrites).toBe(2);
 });

@@ -168,6 +168,19 @@ test("deferred expiry waits for all modes and schedules recovery without members
   expect(await getTargets("enforce")).toEqual([]);
   await db
     .updateTable("yandex_mdb_password_state")
+    .set({ end_requested: true, end_role: null })
+    .where("external_account_id", "=", account.id)
+    .execute();
+  expect(await getTargets("enforce")).toEqual([]);
+  await db.updateTable("entitlement").set({ retired_at: null }).where("id", "=", a.id).execute();
+  expect(await getTargets("enforce")).toEqual([{ object: "role_a" }]);
+  await db
+    .updateTable("entitlement")
+    .set({ retired_at: clock.now() })
+    .where("id", "=", a.id)
+    .execute();
+  await db
+    .updateTable("yandex_mdb_password_state")
     .set({ end_requested: true, end_role: "role_b" })
     .where("external_account_id", "=", account.id)
     .execute();

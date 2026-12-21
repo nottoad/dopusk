@@ -1143,9 +1143,9 @@ class PostgresConnector implements Connector {
               )
          )
          AND (
-           (state.end_requested AND state.end_role = $3)
+           (state.end_requested AND state.end_role IS NOT NULL AND state.end_role = $3)
            OR (
-             NOT state.end_requested
+             (NOT state.end_requested OR state.end_role IS NULL OR state.end_role = '')
              AND cardinality(state.deferred_entitlement_ids) > 0
              AND NOT EXISTS (
                SELECT 1
@@ -1155,6 +1155,9 @@ class PostgresConnector implements Connector {
                 WHERE target.id IS NULL
                    OR target.retired_at IS NOT NULL
                    OR target.reconcile_mode <> 'enforce'
+                   OR jsonb_typeof(target.external_ref) <> 'object'
+                   OR jsonb_typeof(target.external_ref->'object') <> 'string'
+                   OR btrim(target.external_ref->>'object') = ''
              )
              AND EXISTS (
                SELECT 1
