@@ -2,7 +2,7 @@ import { positiveIdSchema, type TaskResponse } from "@dopusk/contract";
 import { getReasonText } from "@dopusk/i18n/client";
 import { Banner, Button, FormDialog } from "@dopusk/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ComponentProps, useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import {
@@ -25,11 +25,15 @@ export function DatabasePasswordDialog({
   personId,
   canOrder,
   onClose,
+  popupClassName,
+  finalFocus,
 }: {
   grantId: number;
   personId: number;
   canOrder: boolean;
   onClose: () => void;
+  popupClassName?: string;
+  finalFocus?: ComponentProps<typeof FormDialog>["finalFocus"];
 }) {
   const { t, locale } = useI18n();
   const queryClient = useQueryClient();
@@ -184,6 +188,8 @@ export function DatabasePasswordDialog({
         }
       }}
       title={t("myAccess.databasePassword.title")}
+      popupClassName={popupClassName}
+      finalFocus={finalFocus}
     >
       {password !== null ? (
         <div className="col gap-ui-16">

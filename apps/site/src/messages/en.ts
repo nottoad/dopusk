@@ -243,7 +243,7 @@ export const en = {
         icon: "database",
         title: "PostgreSQL",
         badge: "Available",
-        text: "SQL membership in configured group roles with passwordless personal or JIT accounts; JIT disables sign-in and ends sessions after the last managed grant is revoked. With a Keycloak SAML federation, dopusk also manages people's Yandex Cloud accounts for temporary Managed PostgreSQL access, and My access shows each holder a How to connect section with the host, TLS, databases and yc commands. For Yandex Managed PostgreSQL, the password method creates cluster users with passwords dopusk generates, delivers a password once in the browser on request, and replaces it and disables sign-in when access ends, with no Yandex Cloud account or IAM binding needed.",
+        text: "SQL membership in configured group roles with passwordless personal or JIT accounts; JIT disables sign-in and ends sessions after the last managed grant is revoked. With a Keycloak SAML federation, dopusk also manages people's Yandex Cloud accounts for temporary Managed PostgreSQL access, and My access shows each holder a How to connect button that opens a dialog with the host, TLS, databases and yc commands. For Yandex Managed PostgreSQL, the password method creates cluster users with passwords dopusk generates, delivers a password once in the browser on request, and replaces it and disables sign-in when access ends, with no Yandex Cloud account or IAM binding needed.",
         link: { label: "Guide", docs: "INSTALL#connecting-a-postgresql-target" },
       },
       {

@@ -36,7 +36,7 @@ import { computeDaysLeft, computeTotalDays } from "../my-access/grantDates";
 import { accessLevelLabel } from "../request-form/accessLevel";
 import { BlockErrorState } from "../shell/StateScreens";
 import { RetryRevokeButton } from "./RetryRevokeButton";
-import { RevokeHolderDialog } from "./RevokeHolderDialog";
+import { RevokeHolderDialog, usePendingRevokeGrantIds } from "./RevokeHolderDialog";
 
 export interface HoldersTabProps {
   detail: CatalogDetail;
@@ -70,6 +70,7 @@ export function HoldersTab({
   const { data: settings } = useEffectiveSettings();
   const [revokeTarget, setRevokeTarget] = useState<EntitlementHolder | null>(null);
   const [levelTarget, setLevelTarget] = useState<EntitlementHolder | null>(null);
+  const pendingRevokeGrantIds = usePendingRevokeGrantIds(detail.id);
   const getHolderKey = useCallback((holder: EntitlementHolder) => holder.grantId, []);
 
   const {
@@ -212,6 +213,7 @@ export function HoldersTab({
             if (!canRevoke || holder.status !== "active") {
               return null;
             }
+            const isRevokePending = pendingRevokeGrantIds.has(holder.grantId);
             return (
               <span className="acts">
                 {hasAlternateLevel(detail, holder.level) ? (
@@ -219,7 +221,14 @@ export function HoldersTab({
                     {t("myAccess.level.action")}
                   </Button>
                 ) : null}
-                <Button variant="danger" size="sm" onClick={() => setRevokeTarget(holder)}>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  disabled={isRevokePending}
+                  onClick={() => {
+                    if (!isRevokePending) setRevokeTarget(holder);
+                  }}
+                >
                   {t("resourceCard.action.revoke")}
                 </Button>
               </span>
@@ -230,7 +239,17 @@ export function HoldersTab({
     }
 
     return baseCols;
-  }, [canRevoke, canRetryRevoke, detail, locale, me, referenceTimeMs, settings, t]);
+  }, [
+    canRevoke,
+    canRetryRevoke,
+    detail,
+    locale,
+    me,
+    pendingRevokeGrantIds,
+    referenceTimeMs,
+    settings,
+    t,
+  ]);
 
   const table = useTable({
     features: holdersTableFeatures,
