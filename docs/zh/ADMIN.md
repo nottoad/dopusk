@@ -109,7 +109,7 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-lo
 
 提供方的 `require` 条件（OIDC 提供方为 `claim` 与 `anyOf`，GitHub 提供方为 `org` 与 `teams`）仅是一道登录门禁，而非权限授予机制：身份提供方的群组或声明永远不会在 `dopusk` 中授予 `admin` 或其他角色，也不能替代首次登录时的注册模式。`dopusk` 会在每次登录（首次和后续登录）时从已验签的 ID 令牌评估 `require`，因此即使存在已关联的 `auth_account`，将某人从所需群组中移除也会阻止其下一次通过该提供方登录；同一用户关联的其他提供方则适用各自独立的 `require` 条件。已打开的会话在 `auth.sessionLifetime`（默认 12 小时）到期前仍保持有效；如需立即跨所有提供方终止访问，请执行离职回收或点击 **Block sign-in**。
 
-GitHub 提供方（`type: github`）仅按数字形式的 GitHub 用户 ID 匹配人员：其登录名与邮箱地址从不用于匹配、注册或关联，且 `emailTrust` 始终为 `never`。若提供方的 `system` 中没有该 ID 对应的受信任 `external_account`，则通过 GitHub 的首次登录需要使用注册模式 **Everyone the sign-in service lets in**。在 `open` 模式下使用 `emailTrust: never` 时，`person.email` 保持为 `null`，但来自 GitHub 的未验证主邮箱或备用邮箱仍会写入 `auth_user.email`（`email_verified: false`），这可能会因 `auth_user_email_key` 唯一约束而阻止拥有相同邮箱的同事首次通过 OIDC 登录（`account_not_linked`）。
+GitHub 提供方（`type: github`）仅按数字形式的 GitHub 用户 ID 匹配人员：其登录名与邮箱地址从不用于匹配、注册或关联，且 `emailTrust` 始终为 `never`。若提供方的 `system` 中没有该 ID 对应的受信任 `external_account`，则通过 GitHub 的首次登录需要使用注册模式 **Everyone the sign-in service lets in**。在 `open` 模式下使用 `emailTrust: never` 时，`person.email` 保持为 `null`，但来自 GitHub 的传入的主邮箱或备用邮箱仍会写入 `auth_user.email`（`email_verified: false`），这可能会因 `auth_user_email_key` 唯一约束而阻止拥有相同邮箱的同事首次通过 OIDC 登录（`account_not_linked`）。
 
 ### 在登录提供方之间迁移
 

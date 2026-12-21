@@ -362,7 +362,7 @@ Source: `details.reason` on `forbidden`, `conflict`, and `unauthenticated` respo
 | `last_admin` | There is only one admin: add a second one | Users and roles, person card, governance settings |
 | `last_group_owner` | This is the only owner of the top-level group: add another owner in GitLab first | Level change, revocation, extension |
 | `yandex_mdb_iam_subject_missing` | The holder has no usable IAM subject ID: set it in the sign-in system, refresh its snapshot, then retry | Extension |
-| `yandex_mdb_iam_subject_conflict` | The holder's IAM subject ID differs from the linked cluster account: move the old account first, then retry | Extension |
+| `yandex_mdb_iam_subject_conflict` | The holder's IAM subject ID differs from the linked cluster account, or the same ID is set on another account in the sign-in system snapshot: check the owner of the IAM subject ID and the cluster user of that name, move the old account, then retry | Extension |
 | `own_account` | Your own account: another admin decides | Reconciliation, governance approvals |
 | `author_only` | Only the requester can cancel | Request progress |
 | `already_decided` | Already decided by {person}; governance: This governance request has already been decided. | Approval queue; governance decision |
