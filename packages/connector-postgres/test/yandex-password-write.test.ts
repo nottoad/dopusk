@@ -118,7 +118,7 @@ test("a password write refused during another operation is retryable without exp
       () => null,
       (caught: unknown) => caught,
     );
-  expect(error).toMatchObject({ kind: "retryable" });
+  expect(error).toMatchObject({ kind: "retryable", reason: "system_unavailable" });
   expect(error instanceof Error && error.message.includes(password)).toBe(false);
 });
 

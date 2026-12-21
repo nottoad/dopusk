@@ -943,7 +943,7 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
           ...(updateOptions.idempotencyKey ? { idempotencyKey: updateOptions.idempotencyKey } : {}),
         },
         yandexOperationSchema,
-        { notFoundReason: "account_missing", conflictAsRetryable: true },
+        { notFoundReason: "account_missing", conflictAsRetryable: patch.password !== undefined },
       );
       if (!op) {
         throw new ConnectorError(

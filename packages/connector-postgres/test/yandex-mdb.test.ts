@@ -547,6 +547,14 @@ describe("createYandexMdbClient", () => {
     await expect(client.createUser({ name: "alice", login: true })).rejects.toBeInstanceOf(
       YandexMdbUserAlreadyExistsError,
     );
+    await expect(client.updateUser("alice", { login: false })).rejects.toMatchObject({
+      kind: "permanent",
+      reason: "system_denied",
+    });
+    await expect(client.updateUser("alice", { grants: ["app_ro"] })).rejects.toMatchObject({
+      kind: "permanent",
+      reason: "system_denied",
+    });
 
     mode = "rate_limit";
     await expect(client.listUsers()).rejects.toMatchObject({
