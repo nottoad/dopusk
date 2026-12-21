@@ -1,5 +1,8 @@
+// @vitest-environment happy-dom-native-fetch
+import { webcrypto } from "node:crypto";
+import { sealForRecipient } from "@dopusk/connector-kit";
 import type { MyGrant } from "@dopusk/contract";
-import { createMeResponse, createMyGrant } from "@dopusk/contract/testing";
+import { createMeResponse, createMyGrant, createTaskResponse } from "@dopusk/contract/testing";
 import { ThemeProvider, ToastProvider } from "@dopusk/ui";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
@@ -91,6 +94,7 @@ function fillerGrants(count: number, firstId = 800): MyGrant[] {
 }
 
 beforeAll(() => {
+  vi.stubGlobal("crypto", webcrypto);
   mockServer.listen({ onUnhandledFrame: "error" });
 });
 
@@ -104,6 +108,7 @@ afterEach(() => {
 
 afterAll(() => {
   mockServer.close();
+  vi.unstubAllGlobals();
 });
 
 function useGrants(read: () => MyGrant[]) {
@@ -149,6 +154,37 @@ async function openSection(scope: ReturnType<typeof within> = screen) {
   return within(details);
 }
 
+it("shows password availability without the IAM sign-in instructions", async () => {
+  renderMyAccess([
+    mdbGrant({
+      databaseConnection: {
+        ...connection(),
+        auth: {
+          method: "password",
+          login: "dopusk_example",
+          canOrder: false,
+          lastDeliveredAt: "2026-12-01T10:00:00Z",
+        },
+      },
+    }),
+  ]);
+  const section = await openSection();
+  expect(section.getByText("dopusk_example")).toBeTruthy();
+  expect(section.getByText(/Last received:/)).toBeTruthy();
+  expect(section.getByRole("button", { name: "Get password" }).hasAttribute("disabled")).toBe(true);
+  expect(section.getByText("A new password isn’t available right now.")).toBeTruthy();
+  expect(section.queryByText("Sign in to Yandex Cloud once:")).toBeNull();
+  expect(section.queryByText(/The way checked for IAM/)).toBeNull();
+});
+
+it("keeps IAM connection instructions without a password action", async () => {
+  renderMyAccess([mdbGrant()]);
+  const section = await openSection();
+  expect(section.getByText("Sign in to Yandex Cloud once:")).toBeTruthy();
+  expect(section.getByText(/The way checked for IAM/)).toBeTruthy();
+  expect(section.queryByRole("button", { name: "Get password" })).toBeNull();
+});
+
 async function openTwoConnectionSections() {
   renderMyAccess([
     mdbGrant(),
@@ -172,6 +208,138 @@ async function refresh(queryClient: {
 function groupTitles() {
   return Array.from(document.querySelectorAll("tr.grp-row"), (row) => row.textContent ?? "");
 }
+
+function passwordGrant(overrides: Partial<MyGrant> = {}) {
+  return mdbGrant({
+    databaseConnection: {
+      ...connection(),
+      auth: { method: "password", login: "dopusk_example", canOrder: true },
+    },
+    ...overrides,
+  });
+}
+
+const passwordFixture = "fictional-password-for-regrouping";
+
+function mockPasswordDelivery({
+  onOrder,
+  beforeTaskDone,
+  onPickup,
+}: {
+  onOrder?: () => void;
+  beforeTaskDone?: Promise<void>;
+  onPickup?: () => void;
+} = {}) {
+  let sealed = "";
+  const ordered = vi.fn();
+  mockServer.use(
+    http.post("*/api/grants/701/database-password", async ({ request }) => {
+      ordered();
+      const { recipientKey } = (await request.json()) as { recipientKey: string };
+      sealed = Buffer.from(
+        await sealForRecipient(
+          passwordFixture,
+          Buffer.from(recipientKey, "base64url"),
+          "dopusk/database-password/v1",
+          ["81", "701", "91", String(createMeResponse().person.id)],
+        ),
+      ).toString("base64url");
+      onOrder?.();
+      return HttpResponse.json({ taskId: 91 }, { status: 202 });
+    }),
+    http.get("*/api/tasks/91", async () => {
+      await beforeTaskDone;
+      return HttpResponse.json(
+        createTaskResponse({
+          id: 91,
+          operation: "issue_database_password",
+          result: { credentialId: 81 },
+        }),
+      );
+    }),
+    http.post("*/api/database-passwords/81/pickup", () => {
+      onPickup?.();
+      return HttpResponse.json({ sealed });
+    }),
+  );
+  return ordered;
+}
+
+async function openPasswordDialog() {
+  const section = await openSection();
+  fireEvent.click(section.getByRole("button", { name: "Get password" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  const confirm = dialog.getByRole("button", { name: "Get password" });
+  await waitFor(() => expect(confirm.hasAttribute("disabled")).toBe(false));
+  return confirm;
+}
+
+it("keeps polling for the password when the order refresh adds group headers", async () => {
+  let items = [passwordGrant(), ...fillerGrants(5)];
+  const task = Promise.withResolvers<void>();
+  const ordered = mockPasswordDelivery({
+    onOrder: () => {
+      items = [...items, ...fillerGrants(1, 820)];
+    },
+    beforeTaskDone: task.promise,
+  });
+  renderMyAccess(() => items);
+  const confirm = await openPasswordDialog();
+  expect(groupTitles()).toEqual([]);
+
+  try {
+    act(() => {
+      fireEvent.click(confirm);
+      fireEvent.click(confirm);
+    });
+    await waitFor(() => expect(groupTitles()).toHaveLength(1));
+    expect(screen.queryByRole("dialog")).not.toBeNull();
+    expect(screen.queryByText(passwordFixture)).toBeNull();
+  } finally {
+    task.resolve();
+  }
+
+  expect(await screen.findByText(passwordFixture)).toBeDefined();
+  expect(ordered).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the displayed password when the pickup refresh moves the grant to another group", async () => {
+  const fillers = fillerGrants(6);
+  let items = [passwordGrant(), ...fillers];
+  mockPasswordDelivery({
+    onPickup: () => {
+      items = [passwordGrant({ expiresAt: "2027-06-01T00:00:00Z" }), ...fillers];
+    },
+  });
+  const { queryClient } = renderMyAccess(() => items);
+  const confirm = await openPasswordDialog();
+  expect(groupTitles()).toHaveLength(1);
+
+  fireEvent.click(confirm);
+  expect(await screen.findByText(passwordFixture)).toBeDefined();
+  await waitFor(() => expect(groupTitles()).toHaveLength(2));
+  expect(screen.queryByText(passwordFixture)).not.toBeNull();
+
+  items = fillers;
+  await refresh(queryClient);
+  await waitFor(() => expect(screen.queryByText("Orders read-only")).toBeNull());
+  expect(screen.queryByText(passwordFixture)).not.toBeNull();
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+  expect(screen.queryByText(passwordFixture)).toBeNull();
+});
+
+it("disables a new order in the open dialog when the grant disappears", async () => {
+  let items = [passwordGrant(), ...fillerGrants(1)];
+  const { queryClient } = renderMyAccess(() => items);
+  await openPasswordDialog();
+
+  items = items.slice(1);
+  await refresh(queryClient);
+  await waitFor(() => expect(screen.queryByText("Orders read-only")).toBeNull());
+  expect(screen.queryByRole("dialog")).not.toBeNull();
+  const confirm = within(screen.getByRole("dialog")).getByRole("button", { name: "Get password" });
+  expect(confirm.hasAttribute("disabled")).toBe(true);
+});
 
 // The sign-in block comes first and the connect block last; a grant without a federation has one.
 function connectStatus(section: ReturnType<typeof within>) {

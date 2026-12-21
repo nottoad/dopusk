@@ -676,6 +676,44 @@ systems:
 
 下次授权或延期时，dopusk 会把配置列表中缺失的数据库添加到已有用户的权限中。手动授予的、通过另一个 dopusk 系统授予的或先前列入列表的数据库，用户仍保留访问权限。多个系统共用同一集群时，各系统授予的访问权限会叠加。用户在每个数据库中能执行哪些操作，仍由群组的 SQL 权限决定。
 
+### Yandex Managed PostgreSQL 密码登录
+
+在 `yandex_mdb` 系统上，`connection.auth.method` 选择登录方式：`iam`（默认）或 `password`。使用 `password` 时，dopusk 将每个集群用户创建为 `dopusk_<lowercased login>` 并设置由其生成的密码，通过浏览器向持有人一次性交付该密码，并在访问变化时替换或禁用密码。人员无需 Yandex Cloud 账号，也无需 IAM 绑定。该方式有其自身规则：
+
+- `connection.auth.reissue` 设置有效授权是否可以订购新密码：`repeatable`（默认）允许已接受的订单随时签发新密码，每个账号同时只能有一个未关闭的订单；`once` 在每个访问周期交付一个密码，周期内交付后再下订单会以 `password_reissue_off` 拒绝。领取过期且未被领取的签发不计入。`method: iam` 时会拒绝该键。
+- 密码订单和签发要求启用邮件投递：按[邮件](#邮件通知)启用 `notify.email`，并确保每位持有人的人员记录中有可用的邮箱地址。邮件投递被禁用时订单以 `409 mail_not_configured` 拒绝，持有人没有可用地址时以 `409 email_missing` 拒绝；`worker` 在写入密码前检查同样的两个条件，发现任一条件不满足的任务会以相应代码失败且不写入任何内容。已接受的订单会入队一项任务；该任务先向集群用户写入新密码，然后在一个事务中入队发给持有人的通知（一条 `pending` 通知记录及其 `notify` 任务）并保存密封的领取数据。如果写入后无法入队通知，则不保存领取数据，因此只要邮件通知未入队就不会交付密码。通知任务随后发送邮件：通知入队后若 SMTP 不可用，签发和领取仍可完成，但邮件尚未发出。邮件仅写明系统、用户名和签发时间，绝不包含密码。
+- 必须使用 `accounts: jit`：同时设置 `method: password` 与 `accounts: personal` 时启动即失败。`method: password` 会拒绝 `federationId`，该键仅适用于 `method: iam`；`adoptExisting` 不适用。
+- 每个集群只能有一个密码系统：同一 `clusterId` 上的两个 `yandex_mdb` 系统不能同时使用 `method: password`，否则启动失败。同一集群上的两个 `yandex_mdb` 系统中若有一个使用密码方式，则双方各自的 `roles` 都不能与另一方的 `roles` 和 `accountRoles` 重叠；任一方向重叠都会在启动时失败。双方的 `accountRoles` 可以重叠。请将权限复制到单独的群组角色供密码系统使用。
+- 在包含密码系统的集群中，`dopusk_` 前缀保留给 dopusk 使用。用户名由 `dopusk_` 加上经 `toLowerCase` 转换为小写的登录名组成，最多 63 个字符。转换后的登录名必须为 1 至 56 个字符，只能包含小写拉丁字母 `a-z`、数字、`_`、`-`、`.` 和 `@`；检查针对转换后的字符串，因此大写字母会转为小写，其小写形式不在该字符集内的字符或转换后超过 56 个字符的登录名会被拒绝。无法生成有效用户名的登录名会在发起任何集群调用前以 `yandex_mdb_user_name_invalid` 失败。Yandex Cloud 的 `users.create` 是否接受 `.` 和 `@` 将在发布后于真实安装环境中验证；若不接受，字符集将缩小为小写拉丁字母、数字、`_` 和 `-`。该名称在账号生命周期内保持不变，之后修改登录名不会重命名用户。请勿手动创建或替换 `dopusk_` 用户：所有权检查依赖该保留前缀。
+- `worker` 服务账号需要集群上的 `managed-postgresql.editor`，`dopusk_conn` 的 Managed PostgreSQL 用户 `grants` 需要 `mdb_admin`（该角色提供 `pg_signal_backend`），与 IAM 用户相同。密码方式不需要组织级角色，也不需要 Lockbox 角色；dopusk 不使用 Connection Manager。请允许 `worker` 出站访问 Yandex Cloud API 端点（`iamEndpoint`、`mdbEndpoint`、`operationEndpoint`）以及集群主机的 6432 端口。客户端应使用 `sslmode=verify-full` 通过 6432 端口访问集群主机。
+
+```yaml
+systems:
+  - code: pg-mdb-password
+    name: Managed PostgreSQL password
+    type: postgres
+    connection:
+      accounts: jit
+      roles: [app_ro_password]
+      accountRoles: []
+      auth:
+        provider: yandex_mdb
+        clusterId: c9q1234567890abcdef1
+        method: password
+        # 每次订购新密码（默认），或每个访问周期只允许交付一个密码：
+        reissue: repeatable
+        # 可选自定义 HTTPS API 端点（默认：iam/mdb/operation.api.cloud.yandex.net）：
+        # iamEndpoint: https://iam.api.cloud.yandex.net
+        # mdbEndpoint: https://mdb.api.cloud.yandex.net
+        # operationEndpoint: https://operation.api.cloud.yandex.net
+    secrets:
+      urlEnv: DOPUSK_PG_MDB_PASSWORD_URL # postgresql://dopusk_conn@<cluster-host>:6432/<db>?sslmode=verify-full
+      yandexSaKeyJsonEnv: DOPUSK_PG_MDB_SA_KEY_JSON
+    reconcileCeiling: observe
+```
+
+`connLimit`、`databases` 和自定义 API 端点的工作方式与上方 IAM 示例相同。[ADR-0022](../adr/0022-yandex-mdb-password-credentials.md#verification-on-a-live-installation) 的实机检查（包括 `login: false` 拒绝连接、写入密码将 MD5 用户迁移到 SCRAM，以及 `users.create` 是否接受 `.` 和 `@`）将在发布后在真实安装环境中执行。
+
 ### 用户的 Yandex IAM 主体 ID
 
 使用 IAM 令牌登录集群时，集群用户名必须与用户的 IAM 主体 ID 完全一致，包括大小写。dopusk 按原值为新用户命名，无需缩短，也不会用登录名、Keycloak 用户 ID 或邮箱作此 ID。ID 的来源取决于 `yandex_mdb` 系统的配置：

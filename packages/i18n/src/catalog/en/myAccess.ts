@@ -1,4 +1,7 @@
+import { databasePassword } from "./databasePassword";
+
 export const myAccess = {
+  ...databasePassword,
   // My access (/)
   "myAccess.title": "My access",
   "myAccess.kubernetes.username": "Cluster username",

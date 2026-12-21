@@ -702,6 +702,44 @@ If you omit `databases`, new users receive access to the database in `secrets.ur
 
 On the next grant or extension, dopusk adds any missing databases from the configured list to the existing user's permissions. Users keep access to databases granted manually, through another dopusk system, or previously included in the list. When several systems share a `clusterId`, concurrent grants for the same IAM user preserve the database permissions and roles added by each system, even when their `urlEnv` values point to different databases. The group's SQL privileges still determine what users can do in each database.
 
+### Yandex Managed PostgreSQL password sign-in
+
+On a `yandex_mdb` system, `connection.auth.method` selects the sign-in method: `iam` (default) or `password`. With `password`, dopusk creates each cluster user as `dopusk_<lowercased login>` with a password it generates, delivers the password to its holder once through the browser, and replaces or disables it when access changes. People need no Yandex Cloud account and no IAM binding. The method has its own rules:
+
+- `connection.auth.reissue` sets whether an effective grant may order a new password: `repeatable` (default) lets an accepted order issue a new password at any time, one open order per account; `once` delivers one password per access period, and an order after a delivery in the period is refused with `password_reissue_off`. An issuance whose pickup expires unclaimed does not count. The key is rejected with `method: iam`.
+- Email delivery is required for a password order and issuance: enable `notify.email` as in [Email](#email) and keep a usable email address on each holder's person record. An order is refused with `409 mail_not_configured` when email delivery is disabled or `409 email_missing` when the holder has no usable address; the worker checks the same two conditions before the password write, and a task that finds either fails with that code and makes no write. An accepted order enqueues a task; the task writes a new password to the cluster user, and then in one transaction enqueues the notification to the holder (a `pending` notification row and its `notify` task) and saves the sealed pickup. If the notification cannot be enqueued after the write, no pickup is stored, so no password is delivered without its email notification being enqueued. The notification task sends the email afterwards: when SMTP becomes unavailable after the notification is enqueued, the issuance and pickup can still complete while the email has not been sent. The email names only the system, the user name and the time of the issuance, never the password.
+- `accounts: jit` is required: `method: password` with `accounts: personal` fails at startup. `federationId` is rejected with `method: password` and applies only to `method: iam`; `adoptExisting` does not apply.
+- One password system per cluster: two `yandex_mdb` systems on the same `clusterId` cannot both use `method: password`, which fails at startup. Two `yandex_mdb` systems on one cluster, one of them with the password method, must keep the `roles` of each apart from both the `roles` and the `accountRoles` of the other; an overlap in either direction fails at startup. Their `accountRoles` may overlap. Duplicate the privileges into a separate group role for the password system.
+- `dopusk_` is reserved for dopusk on clusters with a password system. The user name is `dopusk_` followed by the login converted to lowercase with `toLowerCase`, at most 63 characters. The converted login must be 1 to 56 characters of lowercase Latin letters `a-z`, digits, `_`, `-`, `.` and `@`; the check applies to the converted string, so uppercase letters become lowercase, and a character whose lowercase is outside that set or a converted login longer than 56 characters is rejected. A login that gives no valid name fails with `yandex_mdb_user_name_invalid` before any cluster call. Whether Yandex Cloud `users.create` accepts `.` and `@` is verified on a live installation after release; without them the alphabet narrows to lowercase Latin letters, digits, `_` and `-`. The name is kept for the life of the account, and a later login change does not rename it. Do not create or replace `dopusk_` users by hand: the ownership check relies on that reservation.
+- The worker service account needs `managed-postgresql.editor` on the cluster and `dopusk_conn` needs `mdb_admin` in its Managed PostgreSQL user `grants` (which provides `pg_signal_backend`), as for IAM users. The password method needs no organization-level role and no Lockbox role; dopusk does not use Connection Manager. Allow `worker` egress to the Yandex Cloud API endpoints (`iamEndpoint`, `mdbEndpoint`, `operationEndpoint`) and to the cluster host on port 6432. Let clients reach the cluster host on port 6432 with `sslmode=verify-full`.
+
+```yaml
+systems:
+  - code: pg-mdb-password
+    name: Managed PostgreSQL password
+    type: postgres
+    connection:
+      accounts: jit
+      roles: [app_ro_password]
+      accountRoles: []
+      auth:
+        provider: yandex_mdb
+        clusterId: c9q1234567890abcdef1
+        method: password
+        # Order a new password each time (default), or allow one delivered password per access period:
+        reissue: repeatable
+        # Optional custom HTTPS API origins (defaults: iam/mdb/operation.api.cloud.yandex.net):
+        # iamEndpoint: https://iam.api.cloud.yandex.net
+        # mdbEndpoint: https://mdb.api.cloud.yandex.net
+        # operationEndpoint: https://operation.api.cloud.yandex.net
+    secrets:
+      urlEnv: DOPUSK_PG_MDB_PASSWORD_URL # postgresql://dopusk_conn@<cluster-host>:6432/<db>?sslmode=verify-full
+      yandexSaKeyJsonEnv: DOPUSK_PG_MDB_SA_KEY_JSON
+    reconcileCeiling: observe
+```
+
+`connLimit`, `databases` and custom API origins work as in the IAM example above. The live checks of [ADR-0022](./adr/0022-yandex-mdb-password-credentials.md#verification-on-a-live-installation), including `login: false` refusing connections, a password write moving an MD5 user to SCRAM, and whether `users.create` accepts `.` and `@`, are run on a live installation after release.
+
 ### Yandex IAM subject ID of a person
 
 A person signs in to the cluster with an IAM token only as a user named with their IAM subject ID, in its exact case. dopusk never uses the login, the Keycloak user ID, or the email as that ID. It names each cluster user it creates with the ID, never with the login: the user name keeps the exact case and is not shortened. Where the ID comes from depends on the `yandex_mdb` system:

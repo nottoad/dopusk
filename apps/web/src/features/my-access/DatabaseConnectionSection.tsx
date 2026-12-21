@@ -1,5 +1,6 @@
 import { YANDEX_CLUSTER_ID_RE, YANDEX_DATABASE_NAME_RE } from "@dopusk/connector-postgres/schema";
 import type { MyGrant } from "@dopusk/contract";
+import { formatDateTime } from "@dopusk/i18n";
 import { Button, RadioGroup } from "@dopusk/ui";
 import { useI18n } from "../../lib/i18n";
 import type { DatabaseConnectionUi } from "./connectionUi";
@@ -56,14 +57,16 @@ export function DatabaseConnectionSection({
   onUiChange,
   copy,
   onCopy,
+  onGetPassword,
 }: {
   connection: DatabaseConnection;
   ui: DatabaseConnectionUi | undefined;
   onUiChange: (patch: DatabaseConnectionUi) => void;
   copy: CopyResult | undefined;
   onCopy: (text: string) => Promise<void>;
+  onGetPassword: (() => void) | undefined;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
 
   const { clusterId, host, port, directTls, databases, role, auth } = connection;
   const selectedIndex = databases?.indexOf(ui?.database ?? "") ?? -1;
@@ -146,60 +149,85 @@ export function DatabaseConnectionSection({
           </div>
         </dl>
 
-        <div className="col gap-ui-8 min-w-0">
-          <p className="b m-0">{t("myAccess.connection.cliTitle")}</p>
-          {auth.method === "iam" && auth.federationId ? (
-            <>
-              <p className="m-0">{t("myAccess.connection.signIn")}</p>
-              {signInCommand ? (
-                <CommandBlock
-                  command={signInCommand}
-                  copyLabel={t("myAccess.connection.copySignInAria")}
-                  copy={copy}
-                  onCopy={onCopy}
-                />
-              ) : (
-                commandUnavailable
-              )}
-            </>
-          ) : (
-            <p className="m-0">{t("myAccess.connection.signInOwnProfile")}</p>
-          )}
-          {database !== undefined && databases ? (
-            <>
-              <p className="m-0">{t("myAccess.connection.connectStep")}</p>
-              {databases.length > 1 ? (
-                <div className="min-w-0 [&_.opt>span:last-child]:wrap-anywhere">
-                  <RadioGroup
-                    label={t("myAccess.connection.databaseChoice")}
-                    value={String(databaseIndex)}
-                    onValueChange={(next) => onUiChange({ database: databases[Number(next)] })}
-                    options={databases.map((name, index) => ({
-                      value: String(index),
-                      label: name,
-                    }))}
+        {auth.method === "password" ? (
+          <div className="col gap-ui-8 min-w-0">
+            <p className="m-0">
+              {auth.lastDeliveredAt
+                ? t("myAccess.databasePassword.lastDelivered", {
+                    date: formatDateTime(auth.lastDeliveredAt, locale),
+                  })
+                : t("myAccess.databasePassword.neverDelivered")}
+            </p>
+            <div>
+              <Button
+                variant="secondary"
+                disabled={!auth.canOrder || !onGetPassword}
+                onClick={onGetPassword}
+              >
+                {t("myAccess.databasePassword.title")}
+              </Button>
+            </div>
+            {!auth.canOrder ? (
+              <p className="hint m-0">{t("myAccess.databasePassword.unavailable")}</p>
+            ) : null}
+          </div>
+        ) : (
+          <div className="col gap-ui-8 min-w-0">
+            <p className="b m-0">{t("myAccess.connection.cliTitle")}</p>
+            {auth.method === "iam" && auth.federationId ? (
+              <>
+                <p className="m-0">{t("myAccess.connection.signIn")}</p>
+                {signInCommand ? (
+                  <CommandBlock
+                    command={signInCommand}
+                    copyLabel={t("myAccess.connection.copySignInAria")}
+                    copy={copy}
+                    onCopy={onCopy}
                   />
-                </div>
-              ) : null}
-              {connectCommand ? (
-                <CommandBlock
-                  command={connectCommand}
-                  copyLabel={t("myAccess.connection.copyConnectAria")}
-                  copy={copy}
-                  onCopy={onCopy}
-                />
-              ) : (
-                commandUnavailable
-              )}
-            </>
-          ) : null}
-        </div>
-
+                ) : (
+                  commandUnavailable
+                )}
+              </>
+            ) : (
+              <p className="m-0">{t("myAccess.connection.signInOwnProfile")}</p>
+            )}
+            {database !== undefined && databases ? (
+              <>
+                <p className="m-0">{t("myAccess.connection.connectStep")}</p>
+                {databases.length > 1 ? (
+                  <div className="min-w-0 [&_.opt>span:last-child]:wrap-anywhere">
+                    <RadioGroup
+                      label={t("myAccess.connection.databaseChoice")}
+                      value={String(databaseIndex)}
+                      onValueChange={(next) => onUiChange({ database: databases[Number(next)] })}
+                      options={databases.map((name, index) => ({
+                        value: String(index),
+                        label: name,
+                      }))}
+                    />
+                  </div>
+                ) : null}
+                {connectCommand ? (
+                  <CommandBlock
+                    command={connectCommand}
+                    copyLabel={t("myAccess.connection.copyConnectAria")}
+                    copy={copy}
+                    onCopy={onCopy}
+                  />
+                ) : (
+                  commandUnavailable
+                )}
+              </>
+            ) : null}
+          </div>
+        )}
         <div className="col gap-ui-8 min-w-0">
           <p className="b m-0">{t("myAccess.connection.guiTitle")}</p>
           <p className="m-0">{t("myAccess.connection.guiDbeaver")}</p>
           <p className="m-0">{t("myAccess.connection.guiDatagrip")}</p>
-          <p className="hint m-0">{t("myAccess.connection.guiCaveat")}</p>
+          {auth.method === "iam" ? (
+            <p className="hint m-0">{t("myAccess.connection.guiCaveat")}</p>
+          ) : null}
         </div>
       </div>
     </details>

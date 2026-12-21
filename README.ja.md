@@ -70,7 +70,7 @@ dopuskがツールのサインイン経路に介在することはありませ�
 - **Kubernetes** — 設定済みの`ClusterRole`の段階に沿って、OIDCユーザーにスコープを限定した名前空間の`RoleBinding`を付与。RBACと`ValidatingAdmissionPolicy`で保護されます。
 - **Tailscale** — OAuth経由で、既存のtailnetポリシーグループへのスコープを限定したメンバーシップを管理。ETagによる安全な更新と、紐付け済みユーザーのインポートに対応。
 - **Headscale** — APIキー経由で、セルフホストのHeadscaleポリシーグループへのスコープを限定したメンバーシップを管理。バージョンチェックと、紐付け済みユーザーのインポートに対応。
-- **PostgreSQL** — 設定済みグループロールのSQLメンバーシップ。パスワードレスの個人アカウントまたはJITアカウントに対応。JITアカウントは、管理対象の最後の付与が取り上げられたあとにサインインを無効化し、セッションを終了します。KeycloakのSAMLフェデレーションと組み合わせることで、dopuskは一時的なManaged PostgreSQLアクセス向けのYandex Cloudアカウントも管理できます。
+- **PostgreSQL** — 設定済みグループロールのSQLメンバーシップ。パスワードレスの個人アカウントまたはJITアカウントに対応。JITアカウントは、管理対象の最後の付与が取り上げられたあとにサインインを無効化し、セッションを終了します。KeycloakのSAMLフェデレーションと組み合わせることで、dopuskは一時的なManaged PostgreSQLアクセス向けのYandex Cloudアカウントも管理できます。また、**My access**には各保持者向けに、ホスト、TLS、データベース、`yc`コマンドを示す**How to connect**セクションが表示されます。Yandex Managed PostgreSQLでは、`yandex_mdb`システムでもパスワード方式を使えます。dopuskはクラスターユーザーを`dopusk_<lowercased login>`として作成し、生成したパスワードを依頼に応じてブラウザで一度だけ届けます（受け取り期限は5分）。アクセスが終了すると、そのパスワードを置き換えてサインインを無効化するため、利用者はYandex CloudアカウントもIAMバインディングも必要ありません。
 - **SSH証明書** — `worker`だけで動作するEd25519 CAが、有効なホストグループの付与に対して短命のOpenSSHユーザー証明書を署名して発行します。
 - **WireGuard / AmneziaWG** — スタンドアロンのゲートウェイエージェントによるピア管理。`.conf`ファイルとQRコードをメールで送るか、保持者がブラウザで一度だけ受け取って、`.conf`をダウンロードしたりQRコードを表示したりできます。
 - **Google Workspace** — GoogleのOIDCサインインと、Directory API経由のスコープを限定したGoogle Groupsへの直接メンバーシップ。
