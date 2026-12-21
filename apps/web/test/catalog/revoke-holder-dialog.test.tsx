@@ -19,6 +19,10 @@ import { HttpResponse, http } from "msw";
 import { useState } from "react";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { HoldersTab } from "../../src/features/resource-card/HoldersTab";
+import {
+  ResourceCardView,
+  type ResourceCardViewProps,
+} from "../../src/features/resource-card/ResourceCardView";
 import { RevokeHolderDialog } from "../../src/features/resource-card/RevokeHolderDialog";
 import { I18nProvider } from "../../src/lib/i18n";
 import { createQueryClient } from "../../src/lib/query";
@@ -92,6 +96,54 @@ function renderHolders(
     </QueryClientProvider>,
   );
   return queryClient;
+}
+
+function renderResourceCard(
+  queryClient = createQueryClient({ retry: false }),
+): ReturnType<typeof createQueryClient> {
+  function ResourceCardHarness() {
+    const [tab, setTab] = useState<ResourceCardViewProps["tab"]>("holders");
+    return <ResourceCardView entitlementId={ENTITLEMENT_ID} tab={tab} onTabChange={setTab} />;
+  }
+  const rootRoute = createRootRoute({
+    component: ResourceCardHarness,
+  });
+  const router = createRouter({
+    routeTree: rootRoute,
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+    context: { productName: "dopusk" },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <I18nProvider initialLocale="en">
+        <ThemeProvider>
+          <ToastProvider closeLabel="Close">
+            <RouterProvider router={router} />
+          </ToastProvider>
+        </ThemeProvider>
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+  return queryClient;
+}
+
+function mockResourceCardEndpoints(holdersCount = 3) {
+  return [
+    ...mockCardContext(),
+    http.get("*/api/catalog/10", () =>
+      HttpResponse.json(
+        createCatalogDetail({
+          id: ENTITLEMENT_ID,
+          name: "Grafana Editor",
+          holdersCount,
+          holdersVisible: true,
+        }),
+      ),
+    ),
+    http.get("*/api/requests", () => HttpResponse.json({ items: [], nextCursor: null })),
+    http.get("*/api/drift", () => HttpResponse.json({ items: [], nextCursor: null })),
+    http.get("*/api/audit", () => HttpResponse.json({ items: [], nextCursor: null })),
+  ];
 }
 
 function rowFor(fullName: string): HTMLElement {
@@ -923,5 +975,436 @@ describe("@dopusk/web holder revocation cache updates (#646)", () => {
     const reopenedDialog = screen.getByRole("alertdialog");
     fireEvent.click(within(reopenedDialog).getByRole("button", { name: "Revoke access" }));
     await waitFor(() => expect(posts).toBe(2));
+  });
+
+  it.each([
+    { mode: "request" as const, label: "peer-approval requestId 200" },
+    { mode: "cache-throw" as const, label: "revoking 200 after synchronous setQueriesData throw" },
+  ])(
+    "keeps row revoke disabled across Holders -> Drift -> Holders until full refetch settles ($label)",
+    async ({ mode }) => {
+      const postedGrantIds: number[] = [];
+      let pageOneReads = 0;
+      let holder303Status: EntitlementHolder["status"] = "active";
+      let releaseRefetch: (() => void) | undefined;
+      const refetchPending = new Promise<void>((resolve) => {
+        releaseRefetch = resolve;
+      });
+
+      mockServer.use(
+        ...mockResourceCardEndpoints(3),
+        http.get("*/api/entitlements/10/holders", async ({ request }) => {
+          const cursor = new URL(request.url).searchParams.get("cursor");
+          if (cursor === "holders-p2") {
+            return HttpResponse.json({
+              items: [holder(305, "Holder Page Two")],
+              nextCursor: null,
+            });
+          }
+          pageOneReads += 1;
+          if (pageOneReads > 1) await refetchPending;
+          return HttpResponse.json({
+            items: [
+              { ...holder(303, "Holder Alpha"), status: holder303Status },
+              holder(304, "Holder Beta"),
+            ],
+            nextCursor: "holders-p2",
+          });
+        }),
+        http.post("*/api/grants/:id/revoke", ({ params }) => {
+          const id = Number(params.id);
+          postedGrantIds.push(id);
+          if (postedGrantIds.filter((grantId) => grantId === 303).length > 1) {
+            return HttpResponse.json(
+              { code: "conflict", message: "Duplicate revoke" },
+              { status: 409 },
+            );
+          }
+          if (mode === "request") {
+            return HttpResponse.json({
+              id,
+              status: "active",
+              revokeReason: "manual",
+              requestId: 711,
+            });
+          }
+          holder303Status = "revoking";
+          return HttpResponse.json({
+            id,
+            status: "revoking",
+            revokeReason: "manual",
+          });
+        }),
+      );
+
+      const queryClient = renderResourceCard();
+      await screen.findByText("Holder Alpha");
+
+      if (mode === "cache-throw") {
+        const originalSetQueriesData = queryClient.setQueriesData.bind(queryClient);
+        vi.spyOn(queryClient, "setQueriesData").mockImplementation((filters, updater, options) => {
+          if (filters.queryKey?.[0] === "catalog" && filters.queryKey[1] === "holders") {
+            throw new Error("cache write failed");
+          }
+          return originalSetQueriesData(filters, updater, options);
+        });
+      }
+
+      const dialog = await openRevokeDialog("Holder Alpha");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Revoke access" }));
+
+      try {
+        await waitFor(() => expect(pageOneReads).toBe(2));
+        await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+        expect(
+          within(rowFor("Holder Alpha")).getByRole<HTMLButtonElement>("button", { name: "Revoke" })
+            .disabled,
+        ).toBe(true);
+
+        fireEvent.click(screen.getByRole("tab", { name: /^Drift/ }));
+        await waitFor(() => expect(screen.queryByText("Holder Alpha")).toBeNull());
+
+        fireEvent.click(screen.getByRole("tab", { name: /^Holders/ }));
+        await screen.findByText("Holder Alpha");
+        await waitFor(() => expect(pageOneReads).toBeGreaterThanOrEqual(3));
+
+        const revokeButtonAfterReturn = within(rowFor("Holder Alpha")).getByRole<HTMLButtonElement>(
+          "button",
+          { name: "Revoke" },
+        );
+        expect(revokeButtonAfterReturn.disabled).toBe(true);
+        fireEvent.click(revokeButtonAfterReturn);
+        expect(screen.queryByRole("alertdialog")).toBeNull();
+        expect(postedGrantIds).toEqual([303]);
+
+        expect(
+          within(rowFor("Holder Beta")).getByRole<HTMLButtonElement>("button", { name: "Revoke" })
+            .disabled,
+        ).toBe(false);
+      } finally {
+        releaseRefetch?.();
+      }
+
+      if (mode === "cache-throw") {
+        await waitFor(() =>
+          expect(
+            within(rowFor("Holder Alpha")).queryByRole("button", { name: "Revoke" }),
+          ).toBeNull(),
+        );
+        expect(within(rowFor("Holder Alpha")).getByText("Revoking")).toBeDefined();
+      } else {
+        await waitFor(() =>
+          expect(
+            within(rowFor("Holder Alpha")).getByRole<HTMLButtonElement>("button", {
+              name: "Revoke",
+            }).disabled,
+          ).toBe(false),
+        );
+      }
+      expect(postedGrantIds).toEqual([303]);
+    },
+  );
+
+  it.each([
+    { mode: "request" as const, label: "peer-approval requestId 200" },
+    { mode: "cache-throw" as const, label: "revoking 200 after synchronous setQueriesData throw" },
+  ])(
+    "keeps row revoke disabled and re-runs full page-1 refetch when Show more loads page 2 during pending refetch ($label)",
+    async ({ mode }) => {
+      const postedGrantIds: number[] = [];
+      let pageOneReads = 0;
+      let pageTwoReads = 0;
+      let holder303Status: EntitlementHolder["status"] = "active";
+      let releaseRefetch: (() => void) | undefined;
+      const refetchPending = new Promise<void>((resolve) => {
+        releaseRefetch = resolve;
+      });
+
+      mockServer.use(
+        ...mockResourceCardEndpoints(3),
+        http.get("*/api/entitlements/10/holders", async ({ request }) => {
+          const cursor = new URL(request.url).searchParams.get("cursor");
+          if (cursor === "holders-p2") {
+            pageTwoReads += 1;
+            return HttpResponse.json({
+              items: [holder(305, "Holder Page Two")],
+              nextCursor: null,
+            });
+          }
+          pageOneReads += 1;
+          if (pageOneReads > 1) await refetchPending;
+          return HttpResponse.json({
+            items: [
+              { ...holder(303, "Holder Alpha"), status: holder303Status },
+              holder(304, "Holder Beta"),
+            ],
+            nextCursor: "holders-p2",
+          });
+        }),
+        http.post("*/api/grants/:id/revoke", ({ params }) => {
+          const id = Number(params.id);
+          postedGrantIds.push(id);
+          if (postedGrantIds.filter((grantId) => grantId === 303).length > 1) {
+            return HttpResponse.json(
+              { code: "conflict", message: "Duplicate revoke" },
+              { status: 409 },
+            );
+          }
+          if (mode === "request") {
+            return HttpResponse.json({
+              id,
+              status: "active",
+              revokeReason: "manual",
+              requestId: 711,
+            });
+          }
+          holder303Status = "revoking";
+          return HttpResponse.json({
+            id,
+            status: "revoking",
+            revokeReason: "manual",
+          });
+        }),
+      );
+
+      const queryClient = renderResourceCard();
+      await screen.findByText("Holder Alpha");
+
+      if (mode === "cache-throw") {
+        const originalSetQueriesData = queryClient.setQueriesData.bind(queryClient);
+        vi.spyOn(queryClient, "setQueriesData").mockImplementation((filters, updater, options) => {
+          if (filters.queryKey?.[0] === "catalog" && filters.queryKey[1] === "holders") {
+            throw new Error("cache write failed");
+          }
+          return originalSetQueriesData(filters, updater, options);
+        });
+      }
+
+      const dialog = await openRevokeDialog("Holder Alpha");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Revoke access" }));
+
+      try {
+        await waitFor(() => expect(pageOneReads).toBe(2));
+        await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+        fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+        await screen.findByText("Holder Page Two");
+        expect(pageTwoReads).toBeGreaterThanOrEqual(1);
+
+        await act(async () => {
+          await Promise.resolve();
+        });
+
+        const revokeButtonAfterShowMore = within(
+          rowFor("Holder Alpha"),
+        ).getByRole<HTMLButtonElement>("button", { name: "Revoke" });
+        expect(revokeButtonAfterShowMore.disabled).toBe(true);
+        fireEvent.click(revokeButtonAfterShowMore);
+        expect(screen.queryByRole("alertdialog")).toBeNull();
+        expect(postedGrantIds).toEqual([303]);
+
+        await waitFor(() => expect(pageOneReads).toBeGreaterThanOrEqual(3));
+        expect(
+          within(rowFor("Holder Alpha")).getByRole<HTMLButtonElement>("button", { name: "Revoke" })
+            .disabled,
+        ).toBe(true);
+      } finally {
+        releaseRefetch?.();
+      }
+
+      if (mode === "cache-throw") {
+        await waitFor(() =>
+          expect(
+            within(rowFor("Holder Alpha")).queryByRole("button", { name: "Revoke" }),
+          ).toBeNull(),
+        );
+        expect(within(rowFor("Holder Alpha")).getByText("Revoking")).toBeDefined();
+        expect(screen.getByText("Holder Page Two")).toBeDefined();
+      } else {
+        await waitFor(() =>
+          expect(
+            within(rowFor("Holder Alpha")).getByRole<HTMLButtonElement>("button", {
+              name: "Revoke",
+            }).disabled,
+          ).toBe(false),
+        );
+      }
+      expect(postedGrantIds).toEqual([303]);
+    },
+  );
+
+  it.each([
+    { action: "tab-switch" as const, label: "Holders -> Drift -> Holders" },
+    { action: "show-more" as const, label: "Show more" },
+  ])(
+    "clears pending guard when the subsequent full refetch fails with HTTP 500 after $label",
+    async ({ action }) => {
+      let pageOneReads = 0;
+      let releaseRefetch: (() => void) | undefined;
+      const refetchPending = new Promise<void>((resolve) => {
+        releaseRefetch = resolve;
+      });
+
+      mockServer.use(
+        ...mockResourceCardEndpoints(3),
+        http.get("*/api/entitlements/10/holders", async ({ request }) => {
+          const cursor = new URL(request.url).searchParams.get("cursor");
+          if (cursor === "holders-p2") {
+            return HttpResponse.json({
+              items: [holder(305, "Holder Page Two")],
+              nextCursor: null,
+            });
+          }
+          pageOneReads += 1;
+          if (pageOneReads > 1) {
+            await refetchPending;
+            return HttpResponse.json(
+              { code: "internal", message: "Refetch failed" },
+              { status: 500 },
+            );
+          }
+          return HttpResponse.json({
+            items: [holder(303, "Holder Alpha"), holder(304, "Holder Beta")],
+            nextCursor: "holders-p2",
+          });
+        }),
+        http.post("*/api/grants/:id/revoke", ({ params }) =>
+          HttpResponse.json({
+            id: Number(params.id),
+            status: "active",
+            revokeReason: "manual",
+            requestId: 714,
+          }),
+        ),
+      );
+
+      renderResourceCard();
+      await screen.findByText("Holder Alpha");
+      const dialog = await openRevokeDialog("Holder Alpha");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Revoke access" }));
+
+      try {
+        await waitFor(() => expect(pageOneReads).toBe(2));
+        await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+        if (action === "tab-switch") {
+          fireEvent.click(screen.getByRole("tab", { name: /^Drift/ }));
+          await waitFor(() => expect(screen.queryByText("Holder Alpha")).toBeNull());
+          fireEvent.click(screen.getByRole("tab", { name: /^Holders/ }));
+          await screen.findByText("Holder Alpha");
+        } else {
+          fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+          await screen.findByText("Holder Page Two");
+          await act(async () => {
+            await Promise.resolve();
+          });
+        }
+
+        expect(
+          within(rowFor("Holder Alpha")).getByRole<HTMLButtonElement>("button", { name: "Revoke" })
+            .disabled,
+        ).toBe(true);
+        await waitFor(() => expect(pageOneReads).toBeGreaterThanOrEqual(3));
+      } finally {
+        releaseRefetch?.();
+      }
+
+      await waitFor(() =>
+        expect(
+          within(rowFor("Holder Alpha")).getByRole<HTMLButtonElement>("button", { name: "Revoke" })
+            .disabled,
+        ).toBe(false),
+      );
+    },
+  );
+
+  it("allows revoking a neighbor grant after Holders -> Drift -> Holders while keeping the first grant locked until refetch settles", async () => {
+    const postedGrantIds: number[] = [];
+    let pageOneReads = 0;
+    const statuses = new Map<number, EntitlementHolder["status"]>([
+      [303, "active"],
+      [304, "active"],
+    ]);
+    let releaseRefetch: (() => void) | undefined;
+    const refetchPending = new Promise<void>((resolve) => {
+      releaseRefetch = resolve;
+    });
+
+    mockServer.use(
+      ...mockResourceCardEndpoints(2),
+      http.get("*/api/entitlements/10/holders", async () => {
+        pageOneReads += 1;
+        if (pageOneReads > 1) await refetchPending;
+        return HttpResponse.json({
+          items: [
+            { ...holder(303, "Holder Alpha"), status: statuses.get(303) ?? "active" },
+            { ...holder(304, "Holder Beta"), status: statuses.get(304) ?? "active" },
+          ],
+          nextCursor: null,
+        });
+      }),
+      http.post("*/api/grants/:id/revoke", ({ params }) => {
+        const id = Number(params.id);
+        postedGrantIds.push(id);
+        if (id === 303) {
+          return HttpResponse.json({
+            id,
+            status: "active",
+            revokeReason: "manual",
+            requestId: 715,
+          });
+        }
+        statuses.set(id, "revoking");
+        return HttpResponse.json({
+          id,
+          status: "revoking",
+          revokeReason: "manual",
+        });
+      }),
+    );
+
+    renderResourceCard();
+    await screen.findByText("Holder Alpha");
+    const firstDialog = await openRevokeDialog("Holder Alpha");
+    fireEvent.click(within(firstDialog).getByRole("button", { name: "Revoke access" }));
+
+    try {
+      await waitFor(() => expect(pageOneReads).toBe(2));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+      fireEvent.click(screen.getByRole("tab", { name: /^Drift/ }));
+      await waitFor(() => expect(screen.queryByText("Holder Alpha")).toBeNull());
+      fireEvent.click(screen.getByRole("tab", { name: /^Holders/ }));
+      await screen.findByText("Holder Alpha");
+
+      expect(
+        within(rowFor("Holder Alpha")).getByRole<HTMLButtonElement>("button", { name: "Revoke" })
+          .disabled,
+      ).toBe(true);
+      expect(
+        within(rowFor("Holder Beta")).getByRole<HTMLButtonElement>("button", { name: "Revoke" })
+          .disabled,
+      ).toBe(false);
+
+      const secondDialog = await openRevokeDialog("Holder Beta");
+      fireEvent.click(within(secondDialog).getByRole("button", { name: "Revoke access" }));
+      await waitFor(() => expect(postedGrantIds).toEqual([303, 304]));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(
+        within(rowFor("Holder Alpha")).getByRole<HTMLButtonElement>("button", { name: "Revoke" })
+          .disabled,
+      ).toBe(true);
+    } finally {
+      releaseRefetch?.();
+    }
+
+    await waitFor(() =>
+      expect(
+        within(rowFor("Holder Alpha")).getByRole<HTMLButtonElement>("button", { name: "Revoke" })
+          .disabled,
+      ).toBe(false),
+    );
+    expect(within(rowFor("Holder Beta")).queryByRole("button", { name: "Revoke" })).toBeNull();
+    expect(postedGrantIds).toEqual([303, 304]);
   });
 });

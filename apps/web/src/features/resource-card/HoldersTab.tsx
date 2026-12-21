@@ -19,7 +19,7 @@ import {
 } from "@dopusk/ui";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import {
@@ -36,7 +36,7 @@ import { computeDaysLeft, computeTotalDays } from "../my-access/grantDates";
 import { accessLevelLabel } from "../request-form/accessLevel";
 import { BlockErrorState } from "../shell/StateScreens";
 import { RetryRevokeButton } from "./RetryRevokeButton";
-import { RevokeHolderDialog } from "./RevokeHolderDialog";
+import { RevokeHolderDialog, usePendingRevokeGrantIds } from "./RevokeHolderDialog";
 
 export interface HoldersTabProps {
   detail: CatalogDetail;
@@ -70,36 +70,8 @@ export function HoldersTab({
   const { data: settings } = useEffectiveSettings();
   const [revokeTarget, setRevokeTarget] = useState<EntitlementHolder | null>(null);
   const [levelTarget, setLevelTarget] = useState<EntitlementHolder | null>(null);
-  const [pendingRevokeGrantIds, setPendingRevokeGrantIds] = useState<ReadonlySet<number>>(
-    () => new Set(),
-  );
-  const mountedRef = useRef(true);
+  const pendingRevokeGrantIds = usePendingRevokeGrantIds(detail.id);
   const getHolderKey = useCallback((holder: EntitlementHolder) => holder.grantId, []);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  const handleRevokeAccepted = useCallback((grantId: number, refetchDone: Promise<unknown>) => {
-    setPendingRevokeGrantIds((prev) => {
-      if (prev.has(grantId)) return prev;
-      const next = new Set(prev);
-      next.add(grantId);
-      return next;
-    });
-    void refetchDone.finally(() => {
-      if (!mountedRef.current) return;
-      setPendingRevokeGrantIds((prev) => {
-        if (!prev.has(grantId)) return prev;
-        const next = new Set(prev);
-        next.delete(grantId);
-        return next;
-      });
-    });
-  }, []);
 
   const {
     query: holdersQuery,
@@ -431,7 +403,6 @@ export function HoldersTab({
         onOpenChange={(open) => {
           if (!open) setRevokeTarget(null);
         }}
-        onRevokeAccepted={handleRevokeAccepted}
       />
     </>
   );
