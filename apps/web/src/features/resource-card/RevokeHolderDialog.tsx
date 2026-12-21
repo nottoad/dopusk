@@ -246,7 +246,7 @@ function recordActiveHoldersFullFetch(
     .findAll({ queryKey: ["catalog", "holders", entitlementId] });
   let observedRealFetch = false;
   for (const query of holderQueries) {
-    if (query.state.fetchStatus === "fetching" && !isFetchMoreMeta(query.state.fetchMeta)) {
+    if (query.state.fetchStatus !== "idle" && !isFetchMoreMeta(query.state.fetchMeta)) {
       store.queryFetchState.set(query, { isFull: true, startSeq: ++store.seq });
       observedRealFetch = true;
       continue;
@@ -268,11 +268,11 @@ function clearPendingRevokeIfUnfetched(
   const store = getPendingRevokeStore(queryClient);
   const pending = store.pendingByEntitlement.get(entitlementId);
   if (!pending || pending.get(grantId) !== acceptedSeq) return;
-  const hasFetchingHoldersQuery = queryClient
+  const hasPendingHoldersQuery = queryClient
     .getQueryCache()
     .findAll({ queryKey: ["catalog", "holders", entitlementId] })
-    .some((q) => q.state.fetchStatus === "fetching");
-  if (hasFetchingHoldersQuery) return;
+    .some((q) => q.state.fetchStatus !== "idle" || q.state.isInvalidated);
+  if (hasPendingHoldersQuery) return;
   pending.delete(grantId);
   updatePendingSnapshot(store, entitlementId);
   notifyPendingStore(store);

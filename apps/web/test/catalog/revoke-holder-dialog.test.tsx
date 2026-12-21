@@ -11,8 +11,10 @@ import { type InfiniteData, QueryClientProvider } from "@tanstack/react-query";
 import {
   createMemoryHistory,
   createRootRoute,
+  createRoute,
   createRouter,
   RouterProvider,
+  useNavigate,
 } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
@@ -125,6 +127,65 @@ function renderResourceCard(
     </QueryClientProvider>,
   );
   return queryClient;
+}
+
+function renderRoutedResourceCard(
+  queryClient = createQueryClient({ retry: false }),
+  initialEntry = "/catalog/10?tab=drift",
+): {
+  queryClient: ReturnType<typeof createQueryClient>;
+  history: ReturnType<typeof createMemoryHistory>;
+} {
+  const rootRoute = createRootRoute();
+  const catalogRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/catalog/$id",
+    validateSearch: (search: Record<string, unknown>): { tab?: ResourceCardViewProps["tab"] } => {
+      const tab = search.tab;
+      return tab === "holders" ||
+        tab === "requests" ||
+        tab === "drift" ||
+        tab === "history" ||
+        tab === "edit"
+        ? { tab }
+        : {};
+    },
+    component: RoutedResourceCard,
+  });
+
+  function RoutedResourceCard() {
+    const { id } = catalogRoute.useParams();
+    const search = catalogRoute.useSearch();
+    const navigate = useNavigate({ from: catalogRoute.fullPath });
+    return (
+      <ResourceCardView
+        entitlementId={Number(id)}
+        tab={search.tab ?? "holders"}
+        onTabChange={(nextTab) => {
+          void navigate({ search: (prev) => ({ ...prev, tab: nextTab }) });
+        }}
+      />
+    );
+  }
+
+  const history = createMemoryHistory({ initialEntries: [initialEntry] });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([catalogRoute]),
+    history,
+    context: { productName: "dopusk" },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <I18nProvider initialLocale="en">
+        <ThemeProvider>
+          <ToastProvider closeLabel="Close">
+            <RouterProvider router={router} />
+          </ToastProvider>
+        </ThemeProvider>
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+  return { queryClient, history };
 }
 
 function mockResourceCardEndpoints(holdersCount = 3) {
@@ -1406,5 +1467,239 @@ describe("@dopusk/web holder revocation cache updates (#646)", () => {
     );
     expect(within(rowFor("Holder Beta")).queryByRole("button", { name: "Revoke" })).toBeNull();
     expect(postedGrantIds).toEqual([303, 304]);
+  });
+
+  it.each([
+    { mode: "request" as const, label: "peer-approval requestId 200" },
+    { mode: "cache-throw" as const, label: "revoking 200 after synchronous setQueriesData throw" },
+  ])(
+    "keeps pending revoke guard when 200 arrives while Holders is inactive and the tab returns via Forward ($label)",
+    async ({ mode }) => {
+      const postedGrantIds: number[] = [];
+      let pageOneReads = 0;
+      let holder303Status: EntitlementHolder["status"] = "active";
+      let releasePost: (() => void) | undefined;
+      const postPending = new Promise<void>((resolve) => {
+        releasePost = resolve;
+      });
+      let postArrived: (() => void) | undefined;
+      const postStarted = new Promise<void>((resolve) => {
+        postArrived = resolve;
+      });
+      let releaseRefetch: (() => void) | undefined;
+      const refetchPending = new Promise<void>((resolve) => {
+        releaseRefetch = resolve;
+      });
+
+      mockServer.use(
+        ...mockResourceCardEndpoints(2),
+        http.get("*/api/entitlements/10/holders", async () => {
+          pageOneReads += 1;
+          if (pageOneReads > 1) await refetchPending;
+          return HttpResponse.json({
+            items: [
+              { ...holder(303, "Holder Alpha"), status: holder303Status },
+              holder(304, "Holder Beta"),
+            ],
+            nextCursor: null,
+          });
+        }),
+        http.post("*/api/grants/:id/revoke", async ({ params }) => {
+          const id = Number(params.id);
+          postedGrantIds.push(id);
+          if (id !== 303) {
+            return HttpResponse.json({
+              id,
+              status: "revoking",
+              revokeReason: "manual",
+            });
+          }
+          if (postedGrantIds.filter((grantId) => grantId === 303).length > 1) {
+            return HttpResponse.json(
+              { code: "conflict", message: "Duplicate revoke" },
+              { status: 409 },
+            );
+          }
+          postArrived?.();
+          await postPending;
+          if (mode === "request") {
+            return HttpResponse.json({
+              id,
+              status: "active",
+              revokeReason: "manual",
+              requestId: 711,
+            });
+          }
+          holder303Status = "revoking";
+          return HttpResponse.json({
+            id,
+            status: "revoking",
+            revokeReason: "manual",
+          });
+        }),
+      );
+
+      const queryClient = createQueryClient({ retry: false });
+      const { history } = renderRoutedResourceCard(queryClient);
+      await screen.findByRole("tab", { name: /^Holders/ });
+      fireEvent.click(screen.getByRole("tab", { name: /^Holders/ }));
+      await screen.findByText("Holder Alpha");
+      expect(pageOneReads).toBe(1);
+
+      if (mode === "cache-throw") {
+        const originalSetQueriesData = queryClient.setQueriesData.bind(queryClient);
+        vi.spyOn(queryClient, "setQueriesData").mockImplementation((filters, updater, options) => {
+          if (filters.queryKey?.[0] === "catalog" && filters.queryKey[1] === "holders") {
+            throw new Error("cache write failed");
+          }
+          return originalSetQueriesData(filters, updater, options);
+        });
+      }
+
+      const dialog = await openRevokeDialog("Holder Alpha");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Revoke access" }));
+      await postStarted;
+
+      history.back();
+      await waitFor(() => expect(screen.queryByText("Holder Alpha")).toBeNull());
+      releasePost?.();
+
+      await waitFor(() => {
+        const holdersQuery = queryClient.getQueryCache().find({ queryKey: HOLDERS_INFINITE_KEY });
+        expect(holdersQuery?.state.isInvalidated).toBe(true);
+        expect(holdersQuery?.state.fetchStatus).toBe("idle");
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      try {
+        history.forward();
+        await screen.findByText("Holder Alpha");
+        await waitFor(() => expect(pageOneReads).toBe(2));
+
+        const revokeButton = within(rowFor("Holder Alpha")).getByRole<HTMLButtonElement>("button", {
+          name: "Revoke",
+        });
+        expect(revokeButton.disabled).toBe(true);
+        fireEvent.click(revokeButton);
+        expect(screen.queryByRole("alertdialog")).toBeNull();
+        expect(postedGrantIds).toEqual([303]);
+        expect(
+          within(rowFor("Holder Beta")).getByRole<HTMLButtonElement>("button", { name: "Revoke" })
+            .disabled,
+        ).toBe(false);
+      } finally {
+        releaseRefetch?.();
+      }
+
+      if (mode === "cache-throw") {
+        await waitFor(() =>
+          expect(
+            within(rowFor("Holder Alpha")).queryByRole("button", { name: "Revoke" }),
+          ).toBeNull(),
+        );
+        expect(within(rowFor("Holder Alpha")).getByText("Revoking")).toBeDefined();
+      } else {
+        await waitFor(() =>
+          expect(
+            within(rowFor("Holder Alpha")).getByRole<HTMLButtonElement>("button", {
+              name: "Revoke",
+            }).disabled,
+          ).toBe(false),
+        );
+      }
+      expect(postedGrantIds).toEqual([303]);
+    },
+  );
+
+  it("clears pending guard when full refetch fails with HTTP 500 after 200 arrived while Holders was inactive", async () => {
+    const postedGrantIds: number[] = [];
+    let pageOneReads = 0;
+    let releasePost: (() => void) | undefined;
+    const postPending = new Promise<void>((resolve) => {
+      releasePost = resolve;
+    });
+    let postArrived: (() => void) | undefined;
+    const postStarted = new Promise<void>((resolve) => {
+      postArrived = resolve;
+    });
+    let releaseRefetch: (() => void) | undefined;
+    const refetchPending = new Promise<void>((resolve) => {
+      releaseRefetch = resolve;
+    });
+
+    mockServer.use(
+      ...mockResourceCardEndpoints(2),
+      http.get("*/api/entitlements/10/holders", async () => {
+        pageOneReads += 1;
+        if (pageOneReads > 1) {
+          await refetchPending;
+          return HttpResponse.json(
+            { code: "internal", message: "Refetch failed" },
+            { status: 500 },
+          );
+        }
+        return HttpResponse.json({
+          items: [holder(303, "Holder Alpha"), holder(304, "Holder Beta")],
+          nextCursor: null,
+        });
+      }),
+      http.post("*/api/grants/:id/revoke", async ({ params }) => {
+        const id = Number(params.id);
+        postedGrantIds.push(id);
+        postArrived?.();
+        await postPending;
+        return HttpResponse.json({
+          id,
+          status: "active",
+          revokeReason: "manual",
+          requestId: 714,
+        });
+      }),
+    );
+
+    const queryClient = createQueryClient({ retry: false });
+    const { history } = renderRoutedResourceCard(queryClient);
+    await screen.findByRole("tab", { name: /^Holders/ });
+    fireEvent.click(screen.getByRole("tab", { name: /^Holders/ }));
+    await screen.findByText("Holder Alpha");
+
+    const dialog = await openRevokeDialog("Holder Alpha");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Revoke access" }));
+    await postStarted;
+
+    history.back();
+    await waitFor(() => expect(screen.queryByText("Holder Alpha")).toBeNull());
+    releasePost?.();
+
+    await waitFor(() => {
+      const holdersQuery = queryClient.getQueryCache().find({ queryKey: HOLDERS_INFINITE_KEY });
+      expect(holdersQuery?.state.isInvalidated).toBe(true);
+      expect(holdersQuery?.state.fetchStatus).toBe("idle");
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    try {
+      history.forward();
+      await screen.findByText("Holder Alpha");
+      await waitFor(() => expect(pageOneReads).toBe(2));
+      expect(
+        within(rowFor("Holder Alpha")).getByRole<HTMLButtonElement>("button", { name: "Revoke" })
+          .disabled,
+      ).toBe(true);
+    } finally {
+      releaseRefetch?.();
+    }
+
+    await waitFor(() =>
+      expect(
+        within(rowFor("Holder Alpha")).getByRole<HTMLButtonElement>("button", { name: "Revoke" })
+          .disabled,
+      ).toBe(false),
+    );
+    expect(postedGrantIds).toEqual([303]);
   });
 });
