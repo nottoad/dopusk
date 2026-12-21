@@ -4,7 +4,7 @@ export const reason = {
   "reason.auth.yandex_mdb_iam_subject_missing":
     "The holder has no usable IAM subject ID: set it in the sign-in system, refresh its snapshot, then retry",
   "reason.auth.yandex_mdb_iam_subject_conflict":
-    "The holder's IAM subject ID differs from the linked cluster account: move the old account first, then retry",
+    "The holder's IAM subject ID differs from the linked cluster account, or the same ID is set on another account in the sign-in system snapshot: check the owner of the IAM subject ID and the cluster user of that name, move the old account, then retry",
   "reason.connector.last_group_owner": "the account is the only owner of the top-level group",
   "reason.connector.last_group_owner.action":
     "Add another owner in GitLab and refresh the snapshot, then retry",
