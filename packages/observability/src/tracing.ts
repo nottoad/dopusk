@@ -12,6 +12,7 @@ import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
 import { NodeSDK, type NodeSDKConfiguration } from "@opentelemetry/sdk-node";
 import { type AppLogger, runWithLogContext } from "./logger";
 import type { TechnicalMetrics } from "./metrics";
+import { scrubString } from "./redact";
 
 export type SpanProcessorLike = NonNullable<NodeSDKConfiguration["spanProcessors"]>[number];
 
@@ -86,16 +87,107 @@ export function createTracingSdk(options: CreateTracingSdkOptions): NodeSDK {
   return new NodeSDK(sdkConfig);
 }
 
+function safeToString(value: unknown, fallback: string): string {
+  if (typeof value === "string") return value;
+  if (value === null || value === undefined || typeof value === "symbol") {
+    return fallback;
+  }
+  try {
+    return String(value);
+  } catch {
+    return fallback;
+  }
+}
+
+function safeScrub(value: string, secretValues: readonly string[]): string {
+  try {
+    return scrubString(value, secretValues);
+  } catch {
+    return "";
+  }
+}
+
+function safeErrorName(error: unknown, secretValues: readonly string[]): string {
+  try {
+    if (error instanceof Error) {
+      const rawName = safeToString(error.name, "");
+      const scrubbed = safeScrub(rawName, secretValues);
+      if (scrubbed.length > 0) return scrubbed;
+    }
+  } catch {
+    // Fall back to default error name if reading error metadata throws.
+  }
+  return "Error";
+}
+
+function safeErrorMessage(error: unknown, secretValues: readonly string[]): string {
+  try {
+    const raw = error instanceof Error ? error.message : error;
+    const text = safeToString(raw, "");
+    return safeScrub(text, secretValues);
+  } catch {
+    return "";
+  }
+}
+
+function recordSafeSpanError(
+  span: Span,
+  error: unknown,
+  redactedMessage: string,
+  secretValues: readonly string[] = [],
+): void {
+  const safeMessage = safeScrub(safeToString(redactedMessage, ""), secretValues);
+  const name = safeErrorName(error, secretValues);
+  try {
+    // Pass an exception object without stack so raw secrets in error.stack are never exported.
+    span.recordException({
+      name,
+      message: safeMessage,
+    });
+  } catch {
+    // Telemetry must never replace the original task or connector error.
+  }
+  try {
+    span.setStatus({ code: SpanStatusCode.ERROR, message: safeMessage });
+  } catch {
+    // Telemetry must never replace the original task or connector error.
+  }
+}
+
+export function recordActiveSpanError(
+  error: unknown,
+  redactedMessage: string,
+  secretValues: readonly string[] = [],
+): void {
+  const span = trace.getActiveSpan();
+  if (!span) return;
+  recordSafeSpanError(span, error, redactedMessage, secretValues);
+}
+
+export function captureActiveSpanErrorRecorder(): (
+  error: unknown,
+  redactedMessage: string,
+  secretValues?: readonly string[],
+) => void {
+  const span = trace.getActiveSpan();
+  return (error, redactedMessage, secretValues = []) => {
+    if (!span) return;
+    recordSafeSpanError(span, error, redactedMessage, secretValues);
+  };
+}
+
 async function withSpan<T>(
   name: string,
   options: {
     kind?: SpanKind;
     attributes?: Attributes;
     tracer?: Tracer;
+    secretValues?: readonly string[];
   },
   fn: (span: Span) => Promise<T> | T,
 ): Promise<T> {
   const tracer = options.tracer ?? getTracer();
+  const secretValues = options.secretValues ?? [];
   return tracer.startActiveSpan(
     name,
     {
@@ -108,12 +200,8 @@ async function withSpan<T>(
         span.setStatus({ code: SpanStatusCode.OK });
         return result;
       } catch (error) {
-        if (error instanceof Error) {
-          span.recordException(error);
-          span.setStatus({ code: SpanStatusCode.ERROR, message: error.message });
-        } else {
-          span.setStatus({ code: SpanStatusCode.ERROR, message: String(error) });
-        }
+        const safeMessage = safeErrorMessage(error, secretValues);
+        recordSafeSpanError(span, error, safeMessage, secretValues);
         throw error;
       } finally {
         span.end();
@@ -386,12 +474,23 @@ export function instrumentPgPool<TPool extends PgPoolLike>(
   return pool;
 }
 
+export interface TraceConnectorCallOptions {
+  tracer?: Tracer;
+  secretValues?: readonly string[];
+}
+
 export async function traceConnectorCall<T>(
   system: string,
   operation: string,
   fn: (span: Span) => Promise<T> | T,
-  tracer: Tracer = getTracer(),
+  tracerOrOptions: Tracer | TraceConnectorCallOptions = getTracer(),
 ): Promise<T> {
+  const isOptions =
+    typeof tracerOrOptions === "object" &&
+    tracerOrOptions !== null &&
+    !("startActiveSpan" in tracerOrOptions);
+  const tracer = isOptions ? (tracerOrOptions.tracer ?? getTracer()) : tracerOrOptions;
+  const secretValues = isOptions ? tracerOrOptions.secretValues : undefined;
   return withSpan(
     `connector.${system}.${operation}`,
     {
@@ -401,6 +500,7 @@ export async function traceConnectorCall<T>(
         "dopusk.operation": operation,
       },
       tracer,
+      secretValues,
     },
     fn,
   );

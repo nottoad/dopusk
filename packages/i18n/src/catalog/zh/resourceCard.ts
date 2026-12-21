@@ -42,6 +42,7 @@ export const resourceCard = {
   "resourceCard.revoke.confirm": "回收权限",
   "resourceCard.revoke.busy": "回收中…",
   "resourceCard.revoke.toast": "权限回收中 · {person}",
+  "resourceCard.revoke.toastRequested": "已提交撤销申请 #{id} · {person}",
   "resourceCard.requests.title": "待审批申请",
   "resourceCard.requests.empty": "此权限没有待审批申请",
   "resourceCard.requests.numberPrefix": "#",

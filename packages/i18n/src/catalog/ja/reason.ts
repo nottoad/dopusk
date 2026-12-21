@@ -4,7 +4,7 @@ export const reason = {
   "reason.auth.yandex_mdb_iam_subject_missing":
     "保持者に有効なIAMサブジェクトIDがありません。サインインシステムで設定し、スナップショットを更新してから再試行してください",
   "reason.auth.yandex_mdb_iam_subject_conflict":
-    "保持者のIAMサブジェクトIDが紐付け済みのクラスターアカウントと一致しません。先に古いアカウントを移行してから再試行してください",
+    "保持者のIAMサブジェクトIDが紐付け済みのクラスターアカウントと一致しないか、サインインシステムのスナップショットで別のアカウントに同じIDが設定されています。IAMサブジェクトIDの所有者とクラスターの同名ユーザーを確認し、古いアカウントを移行してから再試行してください",
   "reason.connector.last_group_owner": "トップレベルグループの唯一のオーナーです",
   "reason.connector.last_group_owner.action":
     "GitLab で別のオーナーを追加してスナップショットを更新し、再試行してください",

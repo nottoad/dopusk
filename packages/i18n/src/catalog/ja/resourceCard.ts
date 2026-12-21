@@ -46,6 +46,7 @@ export const resourceCard = {
   "resourceCard.revoke.confirm": "アクセスを取り上げ",
   "resourceCard.revoke.busy": "取り上げ中…",
   "resourceCard.revoke.toast": "アクセスを取り上げ中 · {person}",
+  "resourceCard.revoke.toastRequested": "取消申請 #{id} を送信しました · {person}",
   "resourceCard.requests.title": "承認待ちの申請",
   "resourceCard.requests.empty": "このアクセスに対する承認待ちの申請はありません",
   "resourceCard.requests.numberPrefix": "#",
