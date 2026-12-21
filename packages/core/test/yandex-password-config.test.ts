@@ -78,7 +78,7 @@ describe("Yandex password system configuration", () => {
     ).toBe(false);
   });
 
-  test("rejects personal accounts and a second password system before the temporary refusal", () => {
+  test("rejects personal password accounts and multiple password systems per cluster", () => {
     expect(errors([system("a", "password", ["a_role"], [], "personal")])).toContain(
       "Password authentication requires JIT accounts",
     );
@@ -101,12 +101,12 @@ describe("Yandex password system configuration", () => {
     expect(errors([system("a", "iam", ["shared"]), system("b", "iam", ["shared"])])).toEqual([]);
   });
 
-  test("allows shared account roles through the role check and refuses password only at the final gate", () => {
+  test("accepts a password system with disjoint roles and shared account roles", () => {
     expect(
       errors([
         system("a", "password", ["a_role"], ["common"]),
         system("b", "iam", ["b_role"], ["common"]),
       ]),
-    ).toEqual(["Password authentication is not available until password delivery is implemented"]);
+    ).toEqual([]);
   });
 });

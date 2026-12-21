@@ -7,6 +7,7 @@ import { createBundleMockHandlers } from "./bundles";
 import { createCatalogAdminMock } from "./catalogAdmin";
 import { createCatalogMockHandlers } from "./catalogHandlers";
 import { getMockController } from "./controller";
+import { createDatabasePasswordMockHandlers } from "./databasePassword";
 import { createDemoMockHandlers } from "./demoHandlers";
 import { createDriftDevHandlers } from "./driftHandlers";
 import { githubMockHandlers } from "./githubHandlers";
@@ -48,6 +49,7 @@ const handlers = [
   ...adminDevHandlers,
   ...createAdminSettingsDevHandlers(catalogAdminMock.getLeadsItemCount),
   ...createServiceIdentitiesMockHandlers(),
+  ...createDatabasePasswordMockHandlers(),
   ...devPeopleHandlers,
   ...peopleImportHandlers,
   ...createBundleMockHandlers(getMockController().handlerMap),

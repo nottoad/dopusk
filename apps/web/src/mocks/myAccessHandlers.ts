@@ -17,6 +17,7 @@ import {
 import { HttpResponse, http } from "msw";
 import { getDevAdminSettings } from "./adminHandlers";
 import { getMockScenario } from "./controller";
+import { getMockDatabasePasswordLastDeliveredAt } from "./databasePassword";
 import { githubMockEntitlement, githubMockSystem } from "./githubHandlers";
 import { getMockAccessLevels, submitMockGrantLevel } from "./grantLevels";
 import {
@@ -456,6 +457,28 @@ const demoDatabaseGrant: MyGrant = {
   },
 };
 
+const demoPasswordGrant: MyGrant = {
+  ...demoDatabaseGrant,
+  id: 120,
+  entitlement: {
+    ...demoDatabaseGrant.entitlement,
+    id: 120,
+    code: "archive-readonly",
+    name: "Archive read-only",
+  },
+  system: { ...demoDatabaseGrant.system, code: "archive-db", name: "Archive database" },
+  databaseConnection: {
+    provider: "yandex_mdb",
+    clusterId: "c9q00000000000000000",
+    host: "c-c9q00000000000000000.rw.mdb.yandexcloud.net",
+    port: 6432,
+    directTls: { mode: "verify-full", caUrl: "https://storage.yandexcloud.net/cloud-certs/CA.pem" },
+    databases: ["archive"],
+    role: "archive_readonly",
+    auth: { method: "password", login: "dopusk_example", canOrder: true },
+  },
+};
+
 export function createMyAccessMock(
   getEntitlement: (id: number) => AdminEntitlementDetail | undefined,
 ) {
@@ -473,14 +496,30 @@ export function createMyAccessMock(
       const all = isHistory
         ? historyGrants
         : import.meta.env.MODE === "demo"
-          ? [...activeGrants, demoVpnGrant, demoOpenVpnGrant, demoDatabaseGrant]
-          : activeGrants;
+          ? [...activeGrants, demoVpnGrant, demoOpenVpnGrant, demoDatabaseGrant, demoPasswordGrant]
+          : [...activeGrants, demoPasswordGrant];
       const limitRaw = Number(sp.get("limit") ?? "50");
       const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? Math.min(100, limitRaw) : 50;
       const cursorRaw = Number(sp.get("cursor") ?? "0");
       const offset = Number.isInteger(cursorRaw) && cursorRaw >= 0 ? cursorRaw : 0;
       const slice = all.slice(offset, offset + limit).map((grant) => {
         if (isHistory) return grant;
+        const lastDeliveredAt = getMockDatabasePasswordLastDeliveredAt();
+        if (
+          grant.id === demoPasswordGrant.id &&
+          grant.databaseConnection?.auth.method === "password"
+        ) {
+          grant = {
+            ...grant,
+            databaseConnection: {
+              ...grant.databaseConnection,
+              auth: {
+                ...grant.databaseConnection.auth,
+                ...(lastDeliveredAt ? { lastDeliveredAt } : {}),
+              },
+            },
+          };
+        }
         const { level, pending } = getMockGrantLevelChange(grant.id);
         const currentLevel = level ?? grant.level;
         const isKubernetes = grant.system.code === kubernetesMockEntitlement.system.code;
