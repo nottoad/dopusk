@@ -442,4 +442,35 @@ test("pending and revoking grants hold password recovery back", async () => {
     .where("id", "=", grant.id)
     .execute();
   expect(await getTargets()).toEqual([{ object: "role_block" }]);
+
+  // Single-connection query client rechecks without FOR UPDATE and rejects lockGrants !== false.
+  const executedSql: string[] = [];
+  const queryClient = {
+    query: async (text: string, values?: readonly unknown[]) => {
+      executedSql.push(text);
+      const result = await tdb.appPool.query<Record<string, unknown>>(
+        text,
+        values ? [...values] : undefined,
+      );
+      return { rows: result.rows };
+    },
+  };
+  await expect(
+    passwordRecoveryTargets(queryClient, {
+      accountId: account.id,
+      systemId: system.id,
+      ceiling: "enforce",
+      now: clock.now(),
+    }),
+  ).rejects.toThrow("lockGrants: false");
+  expect(
+    await passwordRecoveryTargets(queryClient, {
+      accountId: account.id,
+      systemId: system.id,
+      ceiling: "enforce",
+      now: clock.now(),
+      lockGrants: false,
+    }),
+  ).toEqual([{ object: "role_block" }]);
+  expect(executedSql.some((statement) => /\bfor\s+update\b/i.test(statement))).toBe(false);
 }, 60_000);

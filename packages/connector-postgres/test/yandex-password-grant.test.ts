@@ -719,4 +719,36 @@ test("recoverPasswordEnd rechecks deferred state and blocking grants under the c
   ).resolves.toEqual({ result: "already" });
   expect(login).toBe(true);
   expect(endWrites).toBe(2);
+
+  // shouldRecover receives a live query client backed by the advisory-lock connection.
+  await database.appDb
+    .updateTable("yandex_mdb_password_state")
+    .set({
+      deferred_entitlement_ids: [entitlement.id],
+      end_requested: false,
+      end_role: null,
+      write_key: crypto.randomUUID(),
+      write_kind: "enable",
+      write_login: true,
+      write_outcome: "succeeded",
+      sessions_ended: false,
+    })
+    .where("external_account_id", "=", account.id)
+    .execute();
+  let holdsAdvisoryLock = false;
+  await expect(
+    connector.recoverPasswordEnd(
+      { externalId: "dopusk_rec" },
+      { object: "app_rec_ro" },
+      async (lockClient) => {
+        const { rows } = await lockClient.query(
+          "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = pg_backend_pid() AND locktype = 'advisory' AND granted) AS held",
+        );
+        holdsAdvisoryLock = rows[0]?.held === true;
+        return false;
+      },
+    ),
+  ).resolves.toEqual({ result: "already" });
+  expect(holdsAdvisoryLock).toBe(true);
+  expect(endWrites).toBe(2);
 });

@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { DB_APP_ROLE, loadConfig } from "@dopusk/config";
+import type { Connector } from "@dopusk/connector-kit";
 import { createPostgresConnector, type PostgresConnectorOptions } from "@dopusk/connector-postgres";
 import { AUDIT_ACTION, createOutboxRegistry } from "@dopusk/core";
-import { createServicePool } from "@dopusk/db";
+import { createKysely, createServicePool } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import { registerAccountHandlers } from "../src/handlers/accounts";
 
@@ -83,6 +84,27 @@ async function openUserSession(roleName: string): Promise<() => Promise<void>> {
   return async () => {
     await pool.end().catch(() => {});
   };
+}
+
+async function waitForAdvisoryWaiter(pool: ReturnType<typeof createServicePool>): Promise<void> {
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    const { rows } = await database.ownerPool.query<{ waiting: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1
+           FROM pg_locks
+          WHERE locktype = 'advisory'
+            AND objsubid = 1
+            AND NOT granted
+       ) AS waiting`,
+    );
+    if (rows[0]?.waiting && pool.idleCount === 0 && pool.totalCount === 1) {
+      return;
+    }
+    await Bun.sleep(25);
+  }
+  throw new Error(
+    `Timed out waiting for advisory lock contention (idle=${pool.idleCount}, total=${pool.totalCount})`,
+  );
 }
 
 async function seedPasswordAccount(input: {
@@ -523,5 +545,202 @@ test("R635-1b: recovery finishes unfinished sessions after confirmed end write w
   } finally {
     await database.ownerPool.query(`GRANT pg_signal_backend TO ${DB_APP_ROLE}`);
     await closeSession();
+  }
+}, 60_000);
+
+test("R635-2: recovery rechecks under lock without borrowing from a 1-connection worker pool during concurrent grant", async () => {
+  const clock = new ManualClock("2026-10-01T10:00:00Z");
+  const fixture = await seedPasswordAccount({
+    slug: "pool",
+    roles: ["app_pool_ro"],
+    primaryRole: "app_pool_ro",
+  });
+  const dbName = new URL(database.appUrl).pathname.slice(1);
+  let login = true;
+  let grants: string[] = [];
+  let enableWrites = 0;
+  let endWrites = 0;
+  const realConnector = makeStubConnector(fixture.connection, clock, async (url, init) => {
+    if (url.endsWith("/iam/v1/tokens")) {
+      return Response.json({ iamToken: "fixture-token", expiresAt: "2027-01-01T00:00:00Z" });
+    }
+    if (init?.method === "GET" && url.endsWith(`/users/${fixture.userName}`)) {
+      return Response.json({
+        name: fixture.userName,
+        login,
+        grants,
+        permissions: [{ databaseName: dbName }],
+        authMethod: "AUTH_METHOD_PASSWORD",
+      });
+    }
+    if (init?.method === "PATCH" && url.endsWith(`/users/${fixture.userName}`)) {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      if (Array.isArray(body.grants)) {
+        grants = body.grants as string[];
+      }
+      if (typeof body.password === "string") {
+        if (body.login === true) {
+          enableWrites += 1;
+          login = true;
+        } else if (body.login === false) {
+          endWrites += 1;
+          login = false;
+        }
+      }
+      return Response.json({
+        id: `pool-op-${enableWrites + endWrites + grants.length}`,
+        done: true,
+      });
+    }
+    return Response.json({}, { status: 500 });
+  });
+
+  let onShouldRecover: (() => Promise<void>) | undefined;
+  const hookedConnector: Connector = new Proxy(realConnector, {
+    get(target, prop, receiver) {
+      if (prop === "recoverPasswordEnd") {
+        return (
+          accountArg: Parameters<typeof target.recoverPasswordEnd>[0],
+          refArg: Parameters<typeof target.recoverPasswordEnd>[1],
+          shouldRecover?: Parameters<typeof target.recoverPasswordEnd>[2],
+        ) =>
+          target.recoverPasswordEnd(
+            accountArg,
+            refArg,
+            shouldRecover
+              ? async (...args) => {
+                  if (onShouldRecover) {
+                    const hook = onShouldRecover;
+                    onShouldRecover = undefined;
+                    await hook();
+                  }
+                  return shouldRecover(...args);
+                }
+              : undefined,
+          );
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+
+  const workerPool = createServicePool({
+    connectionString: database.appUrl,
+    max: 1,
+    connectionTimeoutMillis: 2_000,
+    onIdleError: () => {},
+  });
+  const workerDb = createKysely(workerPool);
+
+  try {
+    const handler = registerAccountHandlers(createOutboxRegistry(), {
+      config: fixture.config,
+      resolveConnector: () => hookedConnector,
+      onSecretRejected: async () => {},
+    }).getInternal("remove_account_access");
+    if (!handler) throw new Error("missing handler");
+    const ctx = {
+      db: workerDb,
+      clock,
+      signal: new AbortController().signal,
+      attempt: 1,
+      retryCount: 0,
+      retryLimit: 2,
+    };
+
+    // Case 1: recovery holds the advisory lock while a parallel grant holds the single worker pool connection
+    // and waits on the same advisory lock. Both finish without timeout or system_unavailable.
+    let grantPromise: Promise<{ result: "changed" | "already" }> | undefined;
+    onShouldRecover = async () => {
+      grantPromise = workerDb.transaction().execute(async (trx) => {
+        await trx
+          .selectFrom("external_account")
+          .select("id")
+          .where("id", "=", fixture.account.id)
+          .executeTakeFirstOrThrow();
+        return realConnector.grant({ externalId: fixture.userName }, { object: "app_pool_ro" });
+      });
+      await waitForAdvisoryWaiter(workerPool);
+    };
+
+    expect(
+      await handler.execute(
+        makeRecoveryTask("201", "pool-grant", fixture.system.id, fixture.account.id, clock.now()),
+        ctx,
+      ),
+    ).toEqual({ result: "changed" });
+    if (!grantPromise) throw new Error("concurrent grant did not start");
+    expect(await grantPromise).toEqual({ result: "changed" });
+    expect(endWrites).toBe(1);
+    expect(enableWrites).toBe(1);
+    expect(grants).toEqual(["app_pool_ro"]);
+    expect(login).toBe(true);
+
+    // Case 2: a parallel new grant on the same role holds the 1-connection pool (with FOR UPDATE on the grant)
+    // while waiting on the advisory lock; recovery rechecks via lockClient and cancels without disrupting access.
+    grants = [];
+    login = true;
+    await database.appDb
+      .updateTable("yandex_mdb_password_state")
+      .set({
+        deferred_entitlement_ids: [fixture.entitlement.id],
+        end_requested: false,
+        end_role: null,
+        write_key: crypto.randomUUID(),
+        write_kind: "enable",
+        write_login: true,
+        write_outcome: "succeeded",
+        sessions_ended: false,
+      })
+      .where("external_account_id", "=", fixture.account.id)
+      .execute();
+
+    let pendingGrantPromise: Promise<{ result: "changed" | "already" }> | undefined;
+    onShouldRecover = async () => {
+      const pendingGrant = await database.appDb
+        .insertInto("access_grant")
+        .values({
+          person_id: fixture.person.id,
+          entitlement_id: fixture.entitlement.id,
+          origin: "import",
+          status: "pending",
+          valid_from: clock.now(),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      pendingGrantPromise = workerDb.transaction().execute(async (trx) => {
+        await trx
+          .selectFrom("access_grant")
+          .select("id")
+          .where("id", "=", pendingGrant.id)
+          .forUpdate()
+          .executeTakeFirstOrThrow();
+        const result = await realConnector.grant(
+          { externalId: fixture.userName },
+          { object: "app_pool_ro" },
+        );
+        await trx
+          .updateTable("access_grant")
+          .set({ status: "active" })
+          .where("id", "=", pendingGrant.id)
+          .execute();
+        return result;
+      });
+      await waitForAdvisoryWaiter(workerPool);
+    };
+
+    expect(
+      await handler.execute(
+        makeRecoveryTask("202", "pool-pending", fixture.system.id, fixture.account.id, clock.now()),
+        ctx,
+      ),
+    ).toEqual({ result: "already" });
+    if (!pendingGrantPromise) throw new Error("concurrent pending grant did not start");
+    expect(await pendingGrantPromise).toEqual({ result: "changed" });
+    expect(endWrites).toBe(1);
+    expect(grants).toEqual(["app_pool_ro"]);
+    expect(login).toBe(true);
+  } finally {
+    await workerDb.destroy().catch(() => {});
   }
 }, 60_000);

@@ -2367,17 +2367,21 @@ export function registerAccountHandlers(
             let mutation: MutationResult;
             if (isPasswordRecoveryConnector(connector)) {
               let allowed = false;
-              mutation = await connector.recoverPasswordEnd(connectorAccount, target, async () => {
-                const current = await passwordRecoveryTargets(ctx.db, {
-                  accountId: prepared.account.id,
-                  systemId,
-                  ceiling,
-                  now: ctx.clock.now(),
-                  lockGrants: false,
-                });
-                allowed = current.some((entry) => entry.object === target.object);
-                return allowed;
-              });
+              mutation = await connector.recoverPasswordEnd(
+                connectorAccount,
+                target,
+                async (lockClient) => {
+                  const current = await passwordRecoveryTargets(lockClient, {
+                    accountId: prepared.account.id,
+                    systemId,
+                    ceiling,
+                    now: ctx.clock.now(),
+                    lockGrants: false,
+                  });
+                  allowed = current.some((entry) => entry.object === target.object);
+                  return allowed;
+                },
+              );
               recovered ||= allowed;
             } else {
               mutation = await connector.revoke(connectorAccount, target);

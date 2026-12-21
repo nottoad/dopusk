@@ -575,11 +575,18 @@ export interface PasswordAccountConnector extends Connector {
   ensurePasswordAccount(input: PasswordAccountCreation): Promise<PasswordAccountCreationResult>;
 }
 
+export interface PasswordRecoveryQueryClient {
+  query(
+    text: string,
+    values?: readonly unknown[],
+  ): Promise<{ readonly rows: readonly Record<string, unknown>[] }>;
+}
+
 export interface PasswordRecoveryConnector extends Connector {
   recoverPasswordEnd(
     account: ConnectorAccount,
     ref: ExternalRef,
-    shouldRecover?: () => Promise<boolean>,
+    shouldRecover?: (client: PasswordRecoveryQueryClient) => Promise<boolean>,
   ): Promise<MutationResult>;
 }
 
@@ -2109,7 +2116,7 @@ class PostgresConnector implements Connector {
   async recoverPasswordEnd(
     account: ConnectorAccount,
     ref: ExternalRef,
-    shouldRecover?: () => Promise<boolean>,
+    shouldRecover?: (client: PasswordRecoveryQueryClient) => Promise<boolean>,
   ): Promise<MutationResult> {
     const group = this.groupName(ref.object);
     const name = this.accountName(account.externalId);
@@ -2126,7 +2133,7 @@ class PostgresConnector implements Connector {
     group: string,
     options: {
       endAlreadyDecided?: boolean;
-      recovery?: { shouldRecover?: () => Promise<boolean> };
+      recovery?: { shouldRecover?: (client: PasswordRecoveryQueryClient) => Promise<boolean> };
     } = {},
   ): Promise<MutationResult> {
     const endAlreadyDecided = options.endAlreadyDecided === true;
@@ -2162,8 +2169,21 @@ class PostgresConnector implements Connector {
           if (!(await this.canRecoverPasswordEnd(lockClient, state, group))) {
             return { result: "already" };
           }
-          if (options.recovery.shouldRecover && !(await options.recovery.shouldRecover())) {
-            return { result: "already" };
+          if (options.recovery.shouldRecover) {
+            const recoveryClient: PasswordRecoveryQueryClient = {
+              query: async (text, values) => {
+                requireLock();
+                const result = await lockClient.query<Record<string, unknown>>(
+                  text,
+                  values ? [...values] : undefined,
+                );
+                requireLock();
+                return { rows: result.rows };
+              },
+            };
+            if (!(await options.recovery.shouldRecover(recoveryClient))) {
+              return { result: "already" };
+            }
           }
         }
         const server = await readServer(client);
