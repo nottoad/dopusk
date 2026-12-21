@@ -1,6 +1,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { createApiBoss, createWorkerBoss, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
 import {
+  configureLogging,
+  getAppLogger,
   initObservability,
   type ObservabilityRuntime,
   type SpanProcessorLike,
@@ -12,45 +14,16 @@ import {
   createWorkerRunner,
   enqueueOutboxTask,
   TaskError,
-  type WorkerLogger,
 } from "../src/index";
 
 const SPAN_STATUS_ERROR = 2;
 const SECRET_VALUE = "super-secret-outbox-token-9f8e7d";
 const RAW_STACK_MARKER = "at leaked (";
 
-interface CapturedLogEntry {
-  level: "debug" | "info" | "warn" | "error";
-  message: string;
-  details: unknown;
-}
+type ParsedLogEntry = Record<string, unknown>;
 
-function createCapturedLogger(): {
-  logger: WorkerLogger & {
-    debug: (message: string, details?: unknown) => void;
-    warn: (message: string, details?: unknown) => void;
-  };
-  allLogs: CapturedLogEntry[];
-  errorLogs: Array<{ message: string; details: unknown }>;
-} {
-  const allLogs: CapturedLogEntry[] = [];
-  const errorLogs: Array<{ message: string; details: unknown }> = [];
-  const record = (level: CapturedLogEntry["level"], message: string, details?: unknown) => {
-    allLogs.push({ level, message, details });
-    if (level === "error") {
-      errorLogs.push({ message, details });
-    }
-  };
-  return {
-    logger: {
-      debug: (message, details) => record("debug", message, details),
-      info: (message, details) => record("info", message, details),
-      warn: (message, details) => record("warn", message, details),
-      error: (message, details) => record("error", message, details),
-    },
-    allLogs,
-    errorLogs,
-  };
+function parseLogEntries(lines: readonly string[]): ParsedLogEntry[] {
+  return lines.map((line) => JSON.parse(line) as ParsedLogEntry);
 }
 
 interface RecordedSpan {
@@ -178,17 +151,16 @@ describe("outbox worker failure observability", () => {
   it("logs redacted error and marks pg-boss process span ERROR on retryable, permanent, exhausted, and timeout failures", async () => {
     const { processor, spans } = createRecordingSpanProcessor();
     const runtimeLogLines: string[] = [];
-    activeRuntime = await initObservability({
+    const runtime = await initObservability({
       component: "worker",
       enableMetricsServer: false,
-      secretValues: [SECRET_VALUE],
+      secretValues: [],
       writeLogLine: (line) => {
         runtimeLogLines.push(line);
       },
       extraSpanProcessors: [processor],
     });
-
-    const { logger, allLogs, errorLogs } = createCapturedLogger();
+    activeRuntime = runtime;
 
     const registry = createOutboxRegistry();
     let releaseLate: (() => void) | undefined;
@@ -263,7 +235,7 @@ describe("outbox worker failure observability", () => {
       secretValues: [SECRET_VALUE],
       pollingIntervalSeconds: 0.5,
       localConcurrency: 8,
-      logger,
+      logger: runtime.logger,
     });
 
     try {
@@ -396,13 +368,13 @@ describe("outbox worker failure observability", () => {
       expect(emptyRejectionJob).toBeDefined();
 
       const findLogs = (taskId: string) =>
-        errorLogs.filter(
+        parseLogEntries(runtimeLogLines).filter(
           (entry) =>
+            entry.level === "error" &&
             entry.message === "outbox task failed" &&
-            (entry.details as { taskId?: string } | undefined)?.taskId === taskId,
+            entry.taskId === taskId,
         );
-      const findLog = (taskId: string) =>
-        findLogs(taskId)[0]?.details as Record<string, unknown> | undefined;
+      const findLog = (taskId: string) => findLogs(taskId)[0];
 
       await waitUntil(() =>
         [
@@ -537,7 +509,7 @@ describe("outbox worker failure observability", () => {
       // 5. Timeout abort where handler ignores ctx.signal (must log and record app event BEFORE handler returns)
       const lateLogsBeforeRelease = findLogs(lateTask.id);
       expect(lateLogsBeforeRelease).toHaveLength(1);
-      expect(lateLogsBeforeRelease[0]?.details).toMatchObject({
+      expect(lateLogsBeforeRelease[0]).toMatchObject({
         operation: "check_connection",
         taskId: lateTask.id,
         jobId: lateJob?.id,
@@ -558,10 +530,10 @@ describe("outbox worker failure observability", () => {
       );
       expect(lateAppEvent).toBeDefined();
       expect(lateAppEvent?.attributes["exception.stacktrace"]).toBeUndefined();
-      expect(JSON.stringify(allLogs)).not.toContain(SECRET_VALUE);
-      expect(JSON.stringify(allLogs)).not.toContain(RAW_STACK_MARKER);
-      expect(JSON.stringify(spans)).not.toContain(SECRET_VALUE);
+      expect(runtimeLogLines.join("\n")).not.toContain(RAW_STACK_MARKER);
+      expect(runtimeLogLines.join("\n")).not.toContain(SECRET_VALUE);
       expect(JSON.stringify(spans)).not.toContain(RAW_STACK_MARKER);
+      expect(JSON.stringify(spans)).not.toContain(SECRET_VALUE);
       releaseLate?.();
       await Bun.sleep(100);
       expect(findLogs(lateTask.id)).toHaveLength(1);
@@ -593,13 +565,11 @@ describe("outbox worker failure observability", () => {
       expect(emptyEvent).toBeDefined();
       expect(emptyEvent?.attributes["exception.type"]).toBe("Error");
 
-      // Full unfiltered check across all captured logger calls, runtime logs, and exported spans.
-      expect(JSON.stringify(allLogs)).not.toContain(SECRET_VALUE);
-      expect(JSON.stringify(allLogs)).not.toContain(RAW_STACK_MARKER);
-      expect(JSON.stringify(runtimeLogLines)).not.toContain(SECRET_VALUE);
-      expect(JSON.stringify(runtimeLogLines)).not.toContain(RAW_STACK_MARKER);
-      expect(JSON.stringify(spans)).not.toContain(SECRET_VALUE);
+      // Full unfiltered check across all runtime logger output and exported spans.
+      expect(runtimeLogLines.join("\n")).not.toContain(RAW_STACK_MARKER);
+      expect(runtimeLogLines.join("\n")).not.toContain(SECRET_VALUE);
       expect(JSON.stringify(spans)).not.toContain(RAW_STACK_MARKER);
+      expect(JSON.stringify(spans)).not.toContain(SECRET_VALUE);
     } finally {
       releaseLate?.();
       await runner.stop().catch(() => {});
@@ -607,7 +577,22 @@ describe("outbox worker failure observability", () => {
   }, 60_000);
 
   it("logs failure cleanly when tracing is disabled (no active OTel span)", async () => {
-    const { logger, allLogs, errorLogs } = createCapturedLogger();
+    const runtimeLogLines: string[] = [];
+    // Shut down a fresh runtime so no OTel provider from an earlier test remains active.
+    const disabledRuntime = await initObservability({
+      component: "worker",
+      enableMetricsServer: false,
+      writeLogLine: () => {},
+    });
+    await disabledRuntime.shutdown();
+    const disposeLogging = await configureLogging({
+      component: "worker",
+      level: "debug",
+      secretValues: [],
+      writeLine: (line) => {
+        runtimeLogLines.push(line);
+      },
+    });
 
     const registry = createOutboxRegistry();
     registry.register("check_connection", {
@@ -628,7 +613,7 @@ describe("outbox worker failure observability", () => {
       clock: new ManualClock("2026-12-21T10:05:00.000Z"),
       secretValues: [SECRET_VALUE],
       pollingIntervalSeconds: 0.5,
-      logger,
+      logger: getAppLogger("worker"),
     });
 
     try {
@@ -652,22 +637,24 @@ describe("outbox worker failure observability", () => {
         return row.status === "failed";
       });
 
-      const entry = errorLogs.find(
+      const entry = parseLogEntries(runtimeLogLines).find(
         (item) =>
+          item.level === "error" &&
           item.message === "outbox task failed" &&
-          (item.details as { taskId?: string } | undefined)?.taskId === task.id,
+          item.taskId === task.id,
       );
-      expect(entry?.details).toMatchObject({
+      expect(entry).toMatchObject({
         operation: "check_connection",
         taskId: task.id,
         kind: "permanent",
         terminal: true,
         error: "no-span fail with ***",
       });
-      expect(JSON.stringify(allLogs)).not.toContain(SECRET_VALUE);
-      expect(JSON.stringify(allLogs)).not.toContain(RAW_STACK_MARKER);
+      expect(runtimeLogLines.join("\n")).not.toContain(RAW_STACK_MARKER);
+      expect(runtimeLogLines.join("\n")).not.toContain(SECRET_VALUE);
     } finally {
       await runner.stop().catch(() => {});
+      await disposeLogging();
     }
   }, 60_000);
 });
