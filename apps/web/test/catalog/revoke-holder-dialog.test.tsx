@@ -280,10 +280,75 @@ describe("@dopusk/web holder revocation cache updates (#646)", () => {
   );
 
   it("closes the dialog and shows success when cache writing throws after a successful revoke", async () => {
+    let holderStatus: EntitlementHolder["status"] = "active";
+    let reads = 0;
+    mockServer.use(
+      ...mockCardContext(),
+      http.get("*/api/entitlements/10/holders", () => {
+        reads += 1;
+        return HttpResponse.json({
+          items: [{ ...holder(303, "Holder One"), status: holderStatus }],
+          nextCursor: null,
+        });
+      }),
+      http.post("*/api/grants/:id/revoke", ({ params }) => {
+        holderStatus = "revoking";
+        return HttpResponse.json({
+          id: Number(params.id),
+          status: "revoking",
+          revokeReason: "manual",
+        });
+      }),
+    );
+
+    const queryClient = renderHolders();
+    await screen.findByText("Holder One");
+    const dialog = await openRevokeDialog("Holder One");
+    vi.spyOn(queryClient, "setQueriesData").mockImplementation(() => {
+      throw new Error("cache write failed");
+    });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Revoke access" }));
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await screen.findByText("Access revoking · Holder One");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await waitFor(() => expect(reads).toBe(2));
+    expect(invalidateSpy).toHaveBeenCalledTimes(4);
+    await waitFor(() =>
+      expect(within(rowFor("Holder One")).queryByRole("button", { name: "Revoke" })).toBeNull(),
+    );
+    expect(within(rowFor("Holder One")).getByText("Revoking")).toBeDefined();
+  });
+
+  it("skips malformed holder entries while updating valid siblings in flat and infinite caches", async () => {
+    const flatKey = ["catalog", "holders", ENTITLEMENT_ID, "dirty-flat"] as const;
+    const infiniteKey = ["catalog", "holders", ENTITLEMENT_ID, "dirty-infinite"] as const;
+    const target = holder(303, "Holder Dirty Target");
+    const sibling = holder(305, "Holder Dirty Sibling");
+    const malformedPage = { total: 1 };
+    const flatDirty = {
+      items: [null, undefined, target, sibling],
+      nextCursor: "flat-p2",
+    };
+    const infiniteDirty = {
+      pages: [
+        { items: [null, undefined, target, sibling], nextCursor: "pages-p2" },
+        null,
+        undefined,
+        malformedPage,
+      ],
+      pageParams: [undefined],
+    };
+    const queryClient = createQueryClient({ retry: false });
+    queryClient.setQueryData(flatKey, flatDirty);
+    queryClient.setQueryData(infiniteKey, infiniteDirty);
+
     mockServer.use(
       ...mockCardContext(),
       http.get("*/api/entitlements/10/holders", () =>
-        HttpResponse.json({ items: [holder(303, "Holder One")], nextCursor: null }),
+        HttpResponse.json({ items: [holder(303, "Holder Live Target")], nextCursor: null }),
       ),
       http.post("*/api/grants/:id/revoke", ({ params }) =>
         HttpResponse.json({
@@ -294,18 +359,165 @@ describe("@dopusk/web holder revocation cache updates (#646)", () => {
       ),
     );
 
-    const queryClient = renderHolders();
-    await screen.findByText("Holder One");
-    const dialog = await openRevokeDialog("Holder One");
-    vi.spyOn(queryClient, "setQueriesData").mockImplementation(() => {
-      throw new Error("cache write failed");
-    });
-
+    renderHolders(queryClient);
+    await screen.findByText("Holder Live Target");
+    const dialog = await openRevokeDialog("Holder Live Target");
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
     fireEvent.click(within(dialog).getByRole("button", { name: "Revoke access" }));
 
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-    await screen.findByText("Access revoking · Holder One");
+    await screen.findByText("Access revoking · Holder Live Target");
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(invalidateSpy).toHaveBeenCalledTimes(4);
+
+    const flatAfter = queryClient.getQueryData<{
+      items: unknown[];
+      nextCursor: string | null;
+    }>(flatKey);
+    expect(flatAfter?.nextCursor).toBe("flat-p2");
+    expect(flatAfter?.items).toHaveLength(4);
+    expect(flatAfter?.items[0]).toBeNull();
+    expect(flatAfter?.items[1]).toBeUndefined();
+    expect(flatAfter?.items[2]).toMatchObject({ grantId: 303, status: "revoking" });
+    expect(flatAfter?.items[3]).toBe(sibling);
+
+    const infiniteAfter = queryClient.getQueryData<{
+      pages: unknown[];
+      pageParams: unknown[];
+    }>(infiniteKey);
+    expect(infiniteAfter?.pageParams).toEqual([undefined]);
+    expect(infiniteAfter?.pages).toHaveLength(4);
+    expect(infiniteAfter?.pages[1]).toBeNull();
+    expect(infiniteAfter?.pages[2]).toBeUndefined();
+    expect(infiniteAfter?.pages[3]).toBe(malformedPage);
+    const dirtyPage = infiniteAfter?.pages[0];
+    if (
+      typeof dirtyPage !== "object" ||
+      dirtyPage === null ||
+      !("items" in dirtyPage) ||
+      !Array.isArray(dirtyPage.items)
+    ) {
+      throw new Error("Missing dirty holders page");
+    }
+    expect(dirtyPage.items).toHaveLength(4);
+    expect(dirtyPage.items[0]).toBeNull();
+    expect(dirtyPage.items[1]).toBeUndefined();
+    expect(dirtyPage.items[2]).toMatchObject({ grantId: 303, status: "revoking" });
+    expect(dirtyPage.items[3]).toBe(sibling);
+  });
+
+  it("keeps the holder active and announces a request when the server creates a peer-approval request", async () => {
+    mockServer.use(
+      ...mockCardContext(),
+      http.get("*/api/entitlements/10/holders", () =>
+        HttpResponse.json({
+          items: [{ ...holder(303, "Holder Peer Target"), status: "active" }],
+          nextCursor: null,
+        }),
+      ),
+      http.post("*/api/grants/:id/revoke", ({ params }) =>
+        HttpResponse.json({
+          id: Number(params.id),
+          status: "active",
+          revokeReason: "manual",
+          requestId: 711,
+        }),
+      ),
+    );
+
+    const queryClient = createQueryClient({ retry: false });
+    renderHolders(queryClient);
+    await screen.findByText("Holder Peer Target");
+
+    const invalidatedKeys: Array<readonly unknown[] | undefined> = [];
+    let cacheAtInvalidation: HoldersInfiniteData | undefined;
+    const originalInvalidate = queryClient.invalidateQueries.bind(queryClient);
+    vi.spyOn(queryClient, "invalidateQueries").mockImplementation((filters, options) => {
+      invalidatedKeys.push(filters?.queryKey);
+      if (
+        cacheAtInvalidation === undefined &&
+        filters?.queryKey?.[0] === "catalog" &&
+        filters.queryKey[1] === "holders"
+      ) {
+        cacheAtInvalidation = queryClient.getQueryData<HoldersInfiniteData>(HOLDERS_INFINITE_KEY);
+      }
+      return originalInvalidate(filters, options);
+    });
+
+    const dialog = await openRevokeDialog("Holder Peer Target");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Revoke access" }));
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await screen.findByText("Revocation request #711 sent · Holder Peer Target");
+    expect(screen.queryByText("Access revoking · Holder Peer Target")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(cacheAtInvalidation?.pages[0]?.items[0]?.status).toBe("active");
+    expect(invalidatedKeys).toEqual([
+      ["catalog", "holders", ENTITLEMENT_ID],
+      ["catalog", "detail", ENTITLEMENT_ID],
+      ["grants"],
+      ["admin", "audit", { objectType: "entitlement", objectId: ENTITLEMENT_ID }],
+      ["requests"],
+    ]);
+    expect(
+      within(rowFor("Holder Peer Target")).getByRole("button", { name: "Revoke" }),
+    ).toBeDefined();
+  });
+
+  it("closes immediately after 200 and sends only one revoke request while the refetch is pending", async () => {
+    let posts = 0;
+    let reads = 0;
+    let holderStatus: EntitlementHolder["status"] = "active";
+    let releaseRefetch: (() => void) | undefined;
+    const refetchPending = new Promise<void>((resolve) => {
+      releaseRefetch = resolve;
+    });
+    mockServer.use(
+      ...mockCardContext(),
+      http.get("*/api/entitlements/10/holders", async () => {
+        reads += 1;
+        if (reads > 1) await refetchPending;
+        return HttpResponse.json({
+          items: [{ ...holder(303, "Holder Slow Refetch"), status: holderStatus }],
+          nextCursor: null,
+        });
+      }),
+      http.post("*/api/grants/:id/revoke", ({ params }) => {
+        posts += 1;
+        if (posts > 1) {
+          return HttpResponse.json(
+            { code: "conflict", message: "The access is no longer active" },
+            { status: 409 },
+          );
+        }
+        holderStatus = "revoking";
+        return HttpResponse.json({
+          id: Number(params.id),
+          status: "revoking",
+          revokeReason: "manual",
+        });
+      }),
+    );
+
+    renderHolders();
+    await screen.findByText("Holder Slow Refetch");
+    const dialog = await openRevokeDialog("Holder Slow Refetch");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Revoke access" }));
+
+    try {
+      await waitFor(() => expect(reads).toBe(2));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      await screen.findByText("Access revoking · Holder Slow Refetch");
+      expect(posts).toBe(1);
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      releaseRefetch?.();
+    }
+    await waitFor(() =>
+      expect(
+        within(rowFor("Holder Slow Refetch")).queryByRole("button", { name: "Revoke" }),
+      ).toBeNull(),
+    );
   });
 
   it("closes the dialog and shows success when invalidation fails after a successful revoke", async () => {
