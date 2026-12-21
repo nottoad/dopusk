@@ -46,6 +46,8 @@ export const resourceCard = {
   "resourceCard.revoke.confirm": "Отозвать доступ",
   "resourceCard.revoke.busy": "Отзываем…",
   "resourceCard.revoke.toast": "Доступ отзывается\u00a0· {person}",
+  "resourceCard.revoke.toastRequested":
+    "Заявка на\u00a0отзыв №\u00a0{id} отправлена\u00a0· {person}",
   "resourceCard.requests.title": "Заявки на\u00a0рассмотрении",
   "resourceCard.requests.empty": "Заявок на\u00a0этот доступ на\u00a0рассмотрении нет",
   "resourceCard.requests.numberPrefix": "№\u00a0",

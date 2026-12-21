@@ -45,6 +45,7 @@ export const resourceCard = {
   "resourceCard.revoke.confirm": "Revoke access",
   "resourceCard.revoke.busy": "Revoking…",
   "resourceCard.revoke.toast": "Access revoking · {person}",
+  "resourceCard.revoke.toastRequested": "Revocation request #{id} sent · {person}",
   "resourceCard.requests.title": "Pending requests",
   "resourceCard.requests.empty": "No pending requests for this access",
   "resourceCard.requests.numberPrefix": "#",
