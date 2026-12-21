@@ -78,6 +78,8 @@ export async function prepareServiceCredentialGrant(
           AND recovered.operation = 'sync_grant'
           AND recovered.id > outbox_task.id
           AND recovered.status = 'done'
+          AND recovered.payload @> '{"compensation":true,"service":true}'::jsonb
+          AND recovered.payload->>'externalId' = outbox_task.payload->>'externalId'
       ))
     )`)
     .where(sql<boolean>`outbox_task.payload @> '{"compensation":true,"service":true}'::jsonb`)

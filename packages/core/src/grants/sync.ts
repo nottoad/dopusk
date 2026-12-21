@@ -474,6 +474,12 @@ async function enqueueEnsureAccount(
   });
 }
 
+async function lockSyncGrant(trx: Transaction<DB>, grantId: string) {
+  await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`sync_grant:${grantId}`}, 0))`.execute(
+    trx,
+  );
+}
+
 async function lockGrantHierarchy(trx: Transaction<DB>, grantId: string) {
   const subject = await trx
     .selectFrom("access_grant")
@@ -528,6 +534,22 @@ async function enqueueDescendantSyncs(
 
 export function isCascadeGrantSyncKey(key: string, grantId: string): boolean {
   return /^sync_grant:([0-9]+):cascade:[0-9]+$/.exec(key)?.[1] === grantId;
+}
+
+async function closeCompensationTask(
+  trx: Transaction<DB>,
+  grantId: string,
+  attemptTaskId: string,
+  now: Date,
+): Promise<void> {
+  await trx
+    .updateTable("outbox_task")
+    .set({ status: "done", finished_at: now })
+    .where("operation", "=", "sync_grant")
+    .where("grant_id", "=", grantId)
+    .where("idempotency_key", "=", `sync_grant:${grantId}:compensate:${attemptTaskId}`)
+    .where("status", "=", "queued")
+    .execute();
 }
 
 async function closeQueuedCompensationTasks(
@@ -699,33 +721,19 @@ export async function executeSyncGrant(
         .onConflict((conflict) => conflict.columns(["system_id", "external_id"]).doNothing())
         .execute();
     }
-    const existingRevoke =
-      status === "revoking" && finished.plan.kind === "grant"
-        ? await trx
-            .selectFrom("outbox_task")
-            .select("id")
-            .where("grant_id", "=", target.grant.id)
-            .where("operation", "=", "sync_grant")
-            .where("status", "=", "queued")
-            .where("id", "!=", task.id)
-            .where("idempotency_key", "not like", "sync_grant:%:compensate:%")
-            .executeTakeFirst()
-        : undefined;
-    if (status !== "revoking" || finished.plan.kind === "service" || !existingRevoke) {
-      await deps.outbox.enqueue(trx, {
-        operation: "sync_grant",
-        grantId: target.grant.id,
-        idempotencyKey: `sync_grant:${target.grant.id}:compensate:${task.id}`,
-        requestedBy: task.requestedBy,
-        payload: {
-          compensation: true,
-          externalId: externalAccount.externalId,
-          login: externalAccount.login ?? null,
-          externalRef: finished.plan.target.entitlement.external_ref,
-          service: finished.plan.kind === "service",
-        },
-      });
-    }
+    await deps.outbox.enqueue(trx, {
+      operation: "sync_grant",
+      grantId: target.grant.id,
+      idempotencyKey: `sync_grant:${target.grant.id}:compensate:${task.id}`,
+      requestedBy: task.requestedBy,
+      payload: {
+        compensation: true,
+        externalId: externalAccount.externalId,
+        login: externalAccount.login ?? null,
+        externalRef: finished.plan.target.entitlement.external_ref,
+        service: finished.plan.kind === "service",
+      },
+    });
     return {
       status,
       compensation: {
@@ -743,22 +751,20 @@ export async function executeSyncGrant(
     serviceLocked = false,
   ) =>
     runTransaction(db, async (trx): Promise<SyncPhaseOutcome> => {
+      const levelItemId = levelChangeJobItemId(task.idempotencyKey ?? "");
+      // Serialize the short state checks and writes for the same grant.
+      await lockSyncGrant(trx, task.grantId);
+      const ancestors = await lockGrantHierarchy(trx, task.grantId);
+      const loaded = await loadSyncTarget(trx, task.grantId);
+      if (!loaded) {
+        throw new TaskError("permanent", `Grant ${task.grantId} not found`, { code: "unknown" });
+      }
       const storedTask = await trx
         .selectFrom("outbox_task")
         .select("payload")
         .where("id", "=", task.id)
         .forUpdate()
         .executeTakeFirst();
-      const levelItemId = levelChangeJobItemId(task.idempotencyKey ?? "");
-      // Serialize the short state checks and writes for the same grant.
-      await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`sync_grant:${task.grantId}`}, 0))`.execute(
-        trx,
-      );
-      const ancestors = await lockGrantHierarchy(trx, task.grantId);
-      const loaded = await loadSyncTarget(trx, task.grantId);
-      if (!loaded) {
-        throw new TaskError("permanent", `Grant ${task.grantId} not found`, { code: "unknown" });
-      }
       // Read after the grant lock: waiting for it can outlast the expiry.
       const now = ctx.clock.now();
 
@@ -771,14 +777,6 @@ export async function executeSyncGrant(
         isPlainObject(storedPayload) && isPlainObject(storedPayload.syncGrantIntent)
           ? storedPayload.syncGrantIntent
           : undefined;
-      if (finished && intent) {
-        if (finished.plan.kind === "revoke") await reconcileReplacement(trx, loaded);
-        await trx
-          .updateTable("outbox_task")
-          .set({ payload: sql<Json>`payload - 'syncGrantIntent'` })
-          .where("id", "=", task.id)
-          .execute();
-      }
       if (finished?.plan.kind === "revoke" && grant.status === "revoked") {
         await reconcileReplacement(trx, loaded);
         if (intent) {
@@ -789,6 +787,14 @@ export async function executeSyncGrant(
             .execute();
         }
         return { status: "revoked", result: "noop" };
+      }
+      if (finished && intent) {
+        if (finished.plan.kind === "revoke") await reconcileReplacement(trx, loaded);
+        await trx
+          .updateTable("outbox_task")
+          .set({ payload: sql<Json>`payload - 'syncGrantIntent'` })
+          .where("id", "=", task.id)
+          .execute();
       }
       if (
         !finished &&
@@ -1495,6 +1501,8 @@ export async function executeSyncGrant(
         await onSecretRejected?.(plan.target.entitlement.system_code, error);
         if (plan.kind === "grant") {
           const recovery = await runTransaction(db, async (trx) => {
+            await lockSyncGrant(trx, task.grantId);
+            await lockGrantHierarchy(trx, task.grantId);
             const target = await loadSyncTarget(trx, task.grantId);
             if (
               !target ||
@@ -1542,14 +1550,13 @@ export async function executeSyncGrant(
       convertToTaskError(error, secretValues);
     }
     await runTransaction(db, async (trx) => {
+      await lockSyncGrant(trx, task.grantId);
+      await lockGrantHierarchy(trx, task.grantId);
       const target = await loadSyncTarget(trx, task.grantId);
       if (!target) return;
       await reconcileReplacement(trx, target);
       if (target.grant.status === "revoked" || target.grant.status === "failed") {
-        await closeQueuedCompensationTasks(trx, target.grant.id, ctx.clock.now(), {
-          serviceOnly: false,
-          excludeTaskId: task.id,
-        });
+        await closeCompensationTask(trx, target.grant.id, task.id, ctx.clock.now());
       }
     });
     return { status: outcome.status, result: "noop" };
