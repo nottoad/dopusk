@@ -16,24 +16,29 @@ import {
 } from "./metrics";
 import { isSensitiveLogKey, scrubString } from "./redact";
 import {
+  captureActiveSpanErrorRecorder,
   createTracingSdk,
   getTracer,
   instrumentPgPool,
   isOtlpExporterConfigured,
   type PgPoolLike,
+  recordActiveSpanError,
   resolveOtlpTracesUrl,
   type SpanProcessorLike,
+  type TraceConnectorCallOptions,
   traceConnectorCall,
   traceHttpRequest,
 } from "./tracing";
 
-export type { AppLogger, PgPoolLike, SpanProcessorLike };
+export type { AppLogger, PgPoolLike, SpanProcessorLike, TraceConnectorCallOptions };
 
 export {
+  captureActiveSpanErrorRecorder,
   configureLogging,
   getAppLogger,
   getMeter,
   isSensitiveLogKey,
+  recordActiveSpanError,
   resolveOtlpTracesUrl,
   runWithLogContext,
   scrubString,
