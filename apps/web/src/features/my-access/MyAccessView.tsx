@@ -45,8 +45,8 @@ import { accessLevelLabel } from "../request-form/accessLevel";
 import { RetryRevokeButton } from "../resource-card/RetryRevokeButton";
 import { BlockErrorState, LostConnectionBanner } from "../shell/StateScreens";
 import { ChangeGrantLevelDialog } from "./ChangeGrantLevelDialog";
-import { type DatabaseConnectionUi, reconcileConnectionUi } from "./connectionUi";
-import { type CopyResult, DatabaseConnectionSection } from "./DatabaseConnectionSection";
+import { reconcileConnectionDatabase } from "./connectionUi";
+import { DATABASE_DIALOG_POPUP_CLASS, DatabaseConnectionDialog } from "./DatabaseConnectionDialog";
 import { DatabasePasswordDialog } from "./DatabasePasswordDialog";
 import { ExtendGrantDialog } from "./ExtendGrantDialog";
 import { GiveUpGrantDialog } from "./GiveUpGrantDialog";
@@ -63,6 +63,10 @@ import { VpnProfileDialog } from "./VpnProfileDialog";
 
 type MyAccessTab = "active" | "history";
 type MyAccessFilter = "all" | "expiring" | "privileged";
+type DatabaseDialogState =
+  | null
+  | { kind: "connection"; grantId: number }
+  | { kind: "password"; grantId: number; personId: number };
 
 export interface MyAccessViewProps {
   tab: MyAccessTab;
@@ -125,6 +129,17 @@ function isEligibleSshGrant(grant: MyGrant, serverTimeMs: number): boolean {
   );
 }
 
+function isTriggerAvailable(trigger: HTMLButtonElement): boolean {
+  if (!trigger.isConnected || trigger.disabled || trigger.hidden) return false;
+  if (trigger.getClientRects().length === 0) return false;
+  for (let element: HTMLElement | null = trigger; element; element = element.parentElement) {
+    if (element.hidden) return false;
+    const style = window.getComputedStyle(element);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+  }
+  return true;
+}
+
 export function MyAccessView({
   tab,
   queryText,
@@ -173,14 +188,24 @@ export function MyAccessView({
   const [levelTarget, setLevelTarget] = useState<MyGrant | null>(null);
   const [giveUpGrant, setGiveUpGrant] = useState<MyGrant | null>(null);
   const [vpnGrantId, setVpnGrantId] = useState<number | null>(null);
-  const [passwordGrantId, setPasswordGrantId] = useState<number | null>(null);
-  const [connectionUi, setConnectionUi] = useState<Record<number, DatabaseConnectionUi>>({});
-  const copyAttempt = useRef(0);
-  const [copy, setCopy] = useState<CopyResult>();
+  const [dbDialog, setDbDialog] = useState<DatabaseDialogState>(null);
+  const [connectionDatabase, setConnectionDatabase] = useState<Record<number, string>>({});
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const lastDbDialogGrantId = useRef<number | null>(null);
   const closeVpnProfile = useCallback(() => setVpnGrantId(null), []);
+  const passwordGrantId = dbDialog?.kind === "password" ? dbDialog.grantId : null;
   const passwordAuth = allActive.find(
     (grant) => grant.id === passwordGrantId && grant.status === "active",
   )?.databaseConnection?.auth;
+  const connectionDialogGrant =
+    dbDialog?.kind === "connection" && tab === "active"
+      ? allActive.find(
+          (grant) =>
+            grant.id === dbDialog.grantId &&
+            grant.status === "active" &&
+            Boolean(grant.databaseConnection),
+        )
+      : undefined;
 
   const serverTimeMs = parseServerTimeMs(
     activeQuery.data?.pages[0]?.serverTime ?? historyQuery.data?.pages[0]?.serverTime,
@@ -202,9 +227,42 @@ export function MyAccessView({
 
   useEffect(() => {
     if (activeQuery.data) {
-      setConnectionUi((prev) => reconcileConnectionUi(prev, allActive));
+      setConnectionDatabase((prev) => reconcileConnectionDatabase(prev, allActive));
     }
   }, [activeQuery.data, allActive]);
+
+  useEffect(() => {
+    if (dbDialog?.kind !== "connection") return;
+    const grant = allActive.find((item) => item.id === dbDialog.grantId);
+    if (tab !== "active" || !grant || grant.status !== "active" || !grant.databaseConnection) {
+      setDbDialog(null);
+    }
+  }, [dbDialog, tab, allActive]);
+
+  useEffect(() => {
+    if (dbDialog?.kind !== "password") return;
+    if (!me || me.person.id !== dbDialog.personId) {
+      setDbDialog(null);
+    }
+  }, [dbDialog, me]);
+
+  useEffect(() => {
+    if (dbDialog) {
+      lastDbDialogGrantId.current = dbDialog.grantId;
+      return;
+    }
+    const grantId = lastDbDialogGrantId.current;
+    if (grantId === null) return;
+    lastDbDialogGrantId.current = null;
+    const trigger = document.querySelector<HTMLButtonElement>(
+      `button[data-connection-grant-id="${grantId}"]`,
+    );
+    if (trigger && isTriggerAvailable(trigger)) {
+      trigger.focus({ preventScroll: true });
+    } else {
+      searchInputRef.current?.focus();
+    }
+  }, [dbDialog]);
 
   useEffect(() => {
     if (!extendGrantId || !activeQuery.data) return;
@@ -314,36 +372,6 @@ export function MyAccessView({
       />
     );
   };
-
-  async function copyCommand(text: string) {
-    const attempt = ++copyAttempt.current;
-    setCopy(undefined);
-    let kind: CopyResult["kind"] = "copied";
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      kind = "copyFailed";
-    }
-    const result = { attempt, text, kind };
-    if (result.attempt === copyAttempt.current) setCopy(result);
-  }
-
-  // Rendered beside the table cell, not inside its renderer: the renderer is a new component on
-  // every render of this view, so state kept in it (open section, chosen database) would reset.
-  // The state is held here by grant ID because a row changes its parent when the grouping changes.
-  const renderGrantConnection = (grant: MyGrant) =>
-    grant.status === "active" && grant.databaseConnection ? (
-      <DatabaseConnectionSection
-        connection={grant.databaseConnection}
-        ui={connectionUi[grant.id]}
-        onUiChange={(patch) =>
-          setConnectionUi((all) => ({ ...all, [grant.id]: { ...all[grant.id], ...patch } }))
-        }
-        copy={copy}
-        onCopy={copyCommand}
-        onGetPassword={me ? () => setPasswordGrantId(grant.id) : undefined}
-      />
-    ) : null;
 
   const activeColumns = [
     activeColumnHelper.display({
@@ -536,10 +564,23 @@ export function MyAccessView({
         if (grant.status !== "active") {
           return null;
         }
+        const connectionAction = grant.databaseConnection ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            aria-haspopup="dialog"
+            aria-label={t("myAccess.connection.openAria", { resource: grant.entitlement.name })}
+            data-connection-grant-id={grant.id}
+            onClick={() => setDbDialog({ kind: "connection", grantId: grant.id })}
+          >
+            {t("myAccess.connection.title")}
+          </Button>
+        ) : null;
         const daysLeft = grant.expiresAt ? computeDaysLeft(grant.expiresAt, serverTimeMs) : null;
         if (daysLeft !== null && daysLeft < 0) {
           return (
-            <span>
+            <span className="row gap-ui-4 app-mobile:flex-wrap">
+              {connectionAction}
               <Link to={"/catalog" as "/"} className="btn s">
                 {t("myAccess.action.requestAgain")}
               </Link>
@@ -591,7 +632,8 @@ export function MyAccessView({
           !grant.bundleManaged && isGrantEligibleForExtendButton(grant, serverTimeMs);
 
         return (
-          <span className="row gap-ui-4">
+          <span className="row gap-ui-4 app-mobile:flex-wrap">
+            {connectionAction}
             {showExtendBtn ? (
               <Button variant="secondary" size="sm" onClick={() => openExtendDialog([grant])}>
                 {t("common.extend")}
@@ -894,6 +936,7 @@ export function MyAccessView({
           <div className="fld c fld-filter tb-q">
             <SearchIcon size={16} />
             <input
+              ref={searchInputRef}
               type="search"
               value={queryText}
               aria-label={t("myAccess.searchAria")}
@@ -1054,9 +1097,6 @@ export function MyAccessView({
                                         >
                                           <activeTable.FlexRender cell={cell} />
                                           {cell.column.id === "access"
-                                            ? renderGrantConnection(tableRow.original)
-                                            : null}
-                                          {cell.column.id === "access"
                                             ? renderGrantMeta(tableRow.original, false)
                                             : null}
                                         </td>
@@ -1084,9 +1124,6 @@ export function MyAccessView({
                                   data-label={meta?.label}
                                 >
                                   <activeTable.FlexRender cell={cell} />
-                                  {cell.column.id === "access"
-                                    ? renderGrantConnection(row.original)
-                                    : null}
                                   {cell.column.id === "access"
                                     ? renderGrantMeta(row.original, false)
                                     : null}
@@ -1296,13 +1333,44 @@ export function MyAccessView({
         />
       ) : null}
 
-      {passwordGrantId !== null && me ? (
+      {dbDialog?.kind === "connection" &&
+      tab === "active" &&
+      connectionDialogGrant?.status === "active" &&
+      connectionDialogGrant.databaseConnection ? (
+        <DatabaseConnectionDialog
+          key={`connection:${connectionDialogGrant.id}`}
+          connection={connectionDialogGrant.databaseConnection}
+          resourceName={connectionDialogGrant.entitlement.name}
+          selectedDatabase={connectionDatabase[connectionDialogGrant.id]}
+          onDatabaseChange={(database) =>
+            setConnectionDatabase((all) => ({
+              ...all,
+              [connectionDialogGrant.id]: database,
+            }))
+          }
+          onGetPassword={
+            me
+              ? () =>
+                  setDbDialog({
+                    kind: "password",
+                    grantId: connectionDialogGrant.id,
+                    personId: me.person.id,
+                  })
+              : undefined
+          }
+          onClose={() => setDbDialog(null)}
+        />
+      ) : null}
+
+      {dbDialog?.kind === "password" && me && dbDialog.personId === me.person.id ? (
         <DatabasePasswordDialog
-          key={`${me.person.id}:${passwordGrantId}`}
-          grantId={passwordGrantId}
-          personId={me.person.id}
+          key={`${dbDialog.personId}:${dbDialog.grantId}`}
+          grantId={dbDialog.grantId}
+          personId={dbDialog.personId}
           canOrder={passwordAuth?.method === "password" && passwordAuth.canOrder}
-          onClose={() => setPasswordGrantId(null)}
+          popupClassName={DATABASE_DIALOG_POPUP_CLASS}
+          finalFocus={false}
+          onClose={() => setDbDialog(null)}
         />
       ) : null}
 

@@ -141,6 +141,7 @@ export const myAccess = {
   "myAccess.vpn.pickupError": "无法打开 VPN 配置文件。重新准备配置文件。",
   "myAccess.vpn.qrError": "无法显示二维码。下载 .conf 文件。",
   "myAccess.connection.title": "如何连接",
+  "myAccess.connection.openAria": "如何连接到 {resource}",
   "myAccess.connection.host": "主机",
   "myAccess.connection.port": "端口",
   "myAccess.connection.tls": "TLS",

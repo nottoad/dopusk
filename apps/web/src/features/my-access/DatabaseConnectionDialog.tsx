@@ -1,13 +1,17 @@
 import { YANDEX_CLUSTER_ID_RE, YANDEX_DATABASE_NAME_RE } from "@dopusk/connector-postgres/schema";
 import type { MyGrant } from "@dopusk/contract";
 import { formatDateTime } from "@dopusk/i18n";
-import { Button, RadioGroup } from "@dopusk/ui";
+import { Button, FormDialog, RadioGroup } from "@dopusk/ui";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "../../lib/i18n";
-import type { DatabaseConnectionUi } from "./connectionUi";
 
 type DatabaseConnection = NonNullable<MyGrant["databaseConnection"]>;
 
-export interface CopyResult {
+export const DATABASE_DIALOG_POPUP_CLASS = "dialog-popup database-connection-popup";
+
+type CommandBlockKind = "signIn" | "connect";
+
+interface CopyResult {
   attempt: number;
   text: string;
   kind: "copied" | "copyFailed";
@@ -29,11 +33,13 @@ function CommandBlock({
 
   return (
     <div className="min-w-0">
-      <div className="row items-start gap-ui-8">
-        <code className="mono13 min-w-0 flex-1 whitespace-pre-wrap break-words">{command}</code>
+      <div className="database-command row items-start gap-ui-8 min-w-0">
+        <code className="database-command-code mono13 min-w-0 flex-1 whitespace-pre-wrap">
+          {command}
+        </code>
         <Button
           variant="secondary"
-          size="sm"
+          size="md"
           aria-label={copyLabel}
           onClick={() => void onCopy(command)}
         >
@@ -49,27 +55,24 @@ function CommandBlock({
   );
 }
 
-// The open state and the chosen database live with the caller, keyed by grant: the row can move to
-// another group when the list refreshes, which remounts this section.
-export function DatabaseConnectionSection({
+export function DatabaseConnectionDialog({
   connection,
-  ui,
-  onUiChange,
-  copy,
-  onCopy,
+  resourceName,
+  selectedDatabase,
+  onDatabaseChange,
   onGetPassword,
+  onClose,
 }: {
   connection: DatabaseConnection;
-  ui: DatabaseConnectionUi | undefined;
-  onUiChange: (patch: DatabaseConnectionUi) => void;
-  copy: CopyResult | undefined;
-  onCopy: (text: string) => Promise<void>;
+  resourceName: string;
+  selectedDatabase: string | undefined;
+  onDatabaseChange: (database: string) => void;
   onGetPassword: (() => void) | undefined;
+  onClose: () => void;
 }) {
   const { t, locale } = useI18n();
-
   const { clusterId, host, port, directTls, databases, role, auth } = connection;
-  const selectedIndex = databases?.indexOf(ui?.database ?? "") ?? -1;
+  const selectedIndex = databases?.indexOf(selectedDatabase ?? "") ?? -1;
   const databaseIndex = selectedIndex === -1 ? 0 : selectedIndex;
   const database = databases?.[databaseIndex];
   const signInCommand =
@@ -82,28 +85,111 @@ export function DatabaseConnectionSection({
     YANDEX_DATABASE_NAME_RE.test(database)
       ? `yc managed-postgresql connect --id ${clusterId} --db=${database}`
       : undefined;
+  const topRef = useRef<HTMLDivElement | null>(null);
+  const lastFocusedRef = useRef<HTMLElement | null>(null);
+  const mountedRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const close = useCallback(() => onCloseRef.current(), []);
+  const copyAttempt = useRef<Record<CommandBlockKind, number>>({ signIn: 0, connect: 0 });
+  const previousCommands = useRef<Record<CommandBlockKind, string | undefined>>({
+    signIn: signInCommand,
+    connect: connectCommand,
+  });
+  const [copies, setCopies] = useState<Partial<Record<CommandBlockKind, CopyResult>>>({});
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener("pagehide", close);
+    window.addEventListener("popstate", close);
+    return () => {
+      window.removeEventListener("pagehide", close);
+      window.removeEventListener("popstate", close);
+    };
+  }, [close]);
+
+  if (
+    typeof document !== "undefined" &&
+    document.activeElement instanceof HTMLElement &&
+    topRef.current?.contains(document.activeElement)
+  ) {
+    lastFocusedRef.current = document.activeElement;
+  }
+
+  useLayoutEffect(() => {
+    const last = lastFocusedRef.current;
+    const top = topRef.current;
+    if (!last || !top) return;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && top.contains(active) && !active.matches(":disabled")) {
+      return;
+    }
+    top.focus({ preventScroll: true });
+    lastFocusedRef.current = top;
+  });
+
+  useLayoutEffect(() => {
+    for (const block of ["signIn", "connect"] as const) {
+      const current = block === "signIn" ? signInCommand : connectCommand;
+      if (previousCommands.current[block] === current) continue;
+      previousCommands.current[block] = current;
+      copyAttempt.current[block] += 1;
+      setCopies((previous) => {
+        if (previous[block] === undefined) return previous;
+        const next = { ...previous };
+        delete next[block];
+        return next;
+      });
+    }
+  }, [signInCommand, connectCommand]);
+
+  async function copyCommand(block: CommandBlockKind, text: string) {
+    const attempt = ++copyAttempt.current[block];
+    setCopies((previous) => {
+      if (previous[block] === undefined) return previous;
+      const next = { ...previous };
+      delete next[block];
+      return next;
+    });
+    let kind: CopyResult["kind"] = "copied";
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      kind = "copyFailed";
+    }
+    const result = { attempt, text, kind };
+    if (result.attempt === copyAttempt.current[block] && mountedRef.current) {
+      setCopies((previous) => ({ ...previous, [block]: result }));
+    }
+  }
+
   const commandUnavailable = (
-    <p className="mu m-0">{t("myAccess.connection.commandUnavailable")}</p>
+    <p className="mu m-0 wrap-anywhere">{t("myAccess.connection.commandUnavailable")}</p>
   );
 
   return (
-    <details
-      open={ui?.open ?? false}
-      onToggle={(event) => {
-        if (event.currentTarget.open !== (ui?.open ?? false)) {
-          onUiChange({ open: event.currentTarget.open });
-        }
+    <FormDialog
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
       }}
-      className="sunk mt-ui-8 p-ui-12 min-w-0"
+      title={t("myAccess.connection.title")}
+      description={resourceName}
+      popupClassName={DATABASE_DIALOG_POPUP_CLASS}
+      initialFocus={topRef}
+      finalFocus={false}
     >
-      <summary className="b cursor-pointer app-mobile:-my-ui-12 app-mobile:py-ui-12">
-        {t("myAccess.connection.title")}
-      </summary>
-      <div className="col gap-ui-16 min-w-0 pt-ui-12">
-        <dl className="dl">
+      <div ref={topRef} tabIndex={-1} className="database-connection-body col gap-ui-16 min-w-0">
+        <dl className="dl min-w-0">
           <div>
             <dt>{t("myAccess.connection.host")}</dt>
-            <dd className="mono whitespace-normal wrap-anywhere">{host}</dd>
+            <dd className="mono whitespace-normal wrap-anywhere min-w-0">{host}</dd>
           </div>
           <div>
             <dt>{t("myAccess.connection.port")}</dt>
@@ -111,10 +197,10 @@ export function DatabaseConnectionSection({
           </div>
           <div>
             <dt>{t("myAccess.connection.tls")}</dt>
-            <dd className="row flex-wrap gap-x-ui-8 gap-y-ui-4">
+            <dd className="row flex-wrap gap-x-ui-8 gap-y-ui-4 min-w-0">
               <code className="mono">{directTls.mode}</code>
               <a
-                className="underline"
+                className="underline wrap-anywhere"
                 href={directTls.caUrl}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -125,25 +211,33 @@ export function DatabaseConnectionSection({
           </div>
           <div>
             <dt>{t("myAccess.connection.databases")}</dt>
-            <dd className="col gap-ui-4">
+            <dd className="col gap-ui-4 min-w-0">
               {databases ? (
                 databases.map((name) => (
-                  <code key={name} className="mono whitespace-normal wrap-anywhere">
+                  <code key={name} className="mono whitespace-normal wrap-anywhere min-w-0">
                     {name}
                   </code>
                 ))
               ) : (
-                <span className="mu">{t("myAccess.connection.databasesMissing")}</span>
+                <span className="mu wrap-anywhere">
+                  {t("myAccess.connection.databasesMissing")}
+                </span>
               )}
             </dd>
           </div>
           <div>
             <dt>{t("myAccess.connection.role")}</dt>
-            <dd className="mono whitespace-normal wrap-anywhere">{role}</dd>
+            <dd className="mono whitespace-normal wrap-anywhere min-w-0">{role}</dd>
           </div>
           <div>
             <dt>{t("myAccess.connection.login")}</dt>
-            <dd className={auth.login ? "mono whitespace-normal wrap-anywhere" : "mu"}>
+            <dd
+              className={
+                auth.login
+                  ? "mono whitespace-normal wrap-anywhere min-w-0"
+                  : "mu wrap-anywhere min-w-0"
+              }
+            >
               {auth.login ?? t("myAccess.connection.loginMissing")}
             </dd>
           </div>
@@ -151,7 +245,7 @@ export function DatabaseConnectionSection({
 
         {auth.method === "password" ? (
           <div className="col gap-ui-8 min-w-0">
-            <p className="m-0">
+            <p className="m-0 wrap-anywhere">
               {auth.lastDeliveredAt
                 ? t("myAccess.databasePassword.lastDelivered", {
                     date: formatDateTime(auth.lastDeliveredAt, locale),
@@ -161,6 +255,7 @@ export function DatabaseConnectionSection({
             <div>
               <Button
                 variant="secondary"
+                size="md"
                 disabled={!auth.canOrder || !onGetPassword}
                 onClick={onGetPassword}
               >
@@ -168,7 +263,7 @@ export function DatabaseConnectionSection({
               </Button>
             </div>
             {!auth.canOrder ? (
-              <p className="hint m-0">{t("myAccess.databasePassword.unavailable")}</p>
+              <p className="hint m-0 wrap-anywhere">{t("myAccess.databasePassword.unavailable")}</p>
             ) : null}
           </div>
         ) : (
@@ -181,8 +276,8 @@ export function DatabaseConnectionSection({
                   <CommandBlock
                     command={signInCommand}
                     copyLabel={t("myAccess.connection.copySignInAria")}
-                    copy={copy}
-                    onCopy={onCopy}
+                    copy={copies.signIn}
+                    onCopy={(text) => copyCommand("signIn", text)}
                   />
                 ) : (
                   commandUnavailable
@@ -195,11 +290,13 @@ export function DatabaseConnectionSection({
               <>
                 <p className="m-0">{t("myAccess.connection.connectStep")}</p>
                 {databases.length > 1 ? (
-                  <div className="min-w-0 [&_.opt>span:last-child]:wrap-anywhere">
+                  <div className="min-w-0">
                     <RadioGroup
                       label={t("myAccess.connection.databaseChoice")}
                       value={String(databaseIndex)}
-                      onValueChange={(next) => onUiChange({ database: databases[Number(next)] })}
+                      onValueChange={(next) =>
+                        onDatabaseChange(databases[Number(next)] ?? database)
+                      }
                       options={databases.map((name, index) => ({
                         value: String(index),
                         label: name,
@@ -211,8 +308,8 @@ export function DatabaseConnectionSection({
                   <CommandBlock
                     command={connectCommand}
                     copyLabel={t("myAccess.connection.copyConnectAria")}
-                    copy={copy}
-                    onCopy={onCopy}
+                    copy={copies.connect}
+                    onCopy={(text) => copyCommand("connect", text)}
                   />
                 ) : (
                   commandUnavailable
@@ -229,7 +326,12 @@ export function DatabaseConnectionSection({
             <p className="hint m-0">{t("myAccess.connection.guiCaveat")}</p>
           ) : null}
         </div>
+        <div className="dialog-actions">
+          <Button variant="secondary" size="md" onClick={close}>
+            {t("common.close")}
+          </Button>
+        </div>
       </div>
-    </details>
+    </FormDialog>
   );
 }

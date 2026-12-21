@@ -1,6 +1,6 @@
 import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { Dialog as BaseDialog } from "@base-ui/react/dialog";
-import { type ReactNode, useRef } from "react";
+import { type ComponentProps, type ReactNode, useRef } from "react";
 import { Button } from "./Button";
 
 export interface ConfirmDialogProps {
@@ -95,14 +95,30 @@ export interface FormDialogProps {
   title: string;
   description?: string;
   children: ReactNode;
+  popupClassName?: string;
+  initialFocus?: ComponentProps<typeof BaseDialog.Popup>["initialFocus"];
+  finalFocus?: ComponentProps<typeof BaseDialog.Popup>["finalFocus"];
 }
 
-export function FormDialog({ open, onOpenChange, title, description, children }: FormDialogProps) {
+export function FormDialog({
+  open,
+  onOpenChange,
+  title,
+  description,
+  children,
+  popupClassName,
+  initialFocus,
+  finalFocus,
+}: FormDialogProps) {
   return (
     <BaseDialog.Root open={open} onOpenChange={onOpenChange}>
       <BaseDialog.Portal>
         <BaseDialog.Backdrop className="dialog-backdrop" />
-        <BaseDialog.Popup className="dialog-popup">
+        <BaseDialog.Popup
+          className={popupClassName ?? "dialog-popup"}
+          initialFocus={initialFocus}
+          finalFocus={finalFocus}
+        >
           <BaseDialog.Title className="dialog-title">{title}</BaseDialog.Title>
           {description ? (
             <BaseDialog.Description className="dialog-desc">{description}</BaseDialog.Description>

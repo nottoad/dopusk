@@ -151,6 +151,7 @@ export const myAccess = {
   "myAccess.vpn.qrError":
     "QRコードを表示できませんでした。.confファイルをダウンロードしてください。",
   "myAccess.connection.title": "接続方法",
+  "myAccess.connection.openAria": "{resource} への接続方法",
   "myAccess.connection.host": "ホスト",
   "myAccess.connection.port": "ポート",
   "myAccess.connection.tls": "TLS",

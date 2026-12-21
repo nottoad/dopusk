@@ -149,6 +149,7 @@ export const myAccess = {
   "myAccess.vpn.pickupError": "Не\u00a0удалось открыть профиль VPN. Подготовьте новый профиль.",
   "myAccess.vpn.qrError": "Не\u00a0удалось показать QR-код. Скачайте файл .conf.",
   "myAccess.connection.title": "Как подключиться",
+  "myAccess.connection.openAria": "Как подключиться к\u00a0{resource}",
   "myAccess.connection.host": "Хост",
   "myAccess.connection.port": "Порт",
   "myAccess.connection.tls": "TLS",
