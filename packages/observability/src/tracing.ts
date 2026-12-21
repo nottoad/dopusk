@@ -87,13 +87,47 @@ export function createTracingSdk(options: CreateTracingSdkOptions): NodeSDK {
   return new NodeSDK(sdkConfig);
 }
 
+function safeToString(value: unknown, fallback: string): string {
+  if (typeof value === "string") return value;
+  if (value === null || value === undefined || typeof value === "symbol") {
+    return fallback;
+  }
+  try {
+    return String(value);
+  } catch {
+    return fallback;
+  }
+}
+
+function safeScrub(value: string, secretValues: readonly string[]): string {
+  try {
+    return scrubString(value, secretValues);
+  } catch {
+    return "";
+  }
+}
+
 function safeErrorName(error: unknown, secretValues: readonly string[]): string {
-  if (error instanceof Error) {
-    const rawName = typeof error.name === "string" ? error.name : String(error.name ?? "");
-    const scrubbed = scrubString(rawName, secretValues);
-    if (scrubbed.length > 0) return scrubbed;
+  try {
+    if (error instanceof Error) {
+      const rawName = safeToString(error.name, "");
+      const scrubbed = safeScrub(rawName, secretValues);
+      if (scrubbed.length > 0) return scrubbed;
+    }
+  } catch {
+    // Fall back to default error name if reading error metadata throws.
   }
   return "Error";
+}
+
+function safeErrorMessage(error: unknown, secretValues: readonly string[]): string {
+  try {
+    const raw = error instanceof Error ? error.message : error;
+    const text = safeToString(raw, "");
+    return safeScrub(text, secretValues);
+  } catch {
+    return "";
+  }
 }
 
 function recordSafeSpanError(
@@ -102,17 +136,18 @@ function recordSafeSpanError(
   redactedMessage: string,
   secretValues: readonly string[] = [],
 ): void {
+  const safeMessage = safeScrub(safeToString(redactedMessage, ""), secretValues);
+  const name = safeErrorName(error, secretValues);
   try {
-    const safeMessage = scrubString(
-      typeof redactedMessage === "string" ? redactedMessage : String(redactedMessage ?? ""),
-      secretValues,
-    );
-    const name = safeErrorName(error, secretValues);
     // Pass an exception object without stack so raw secrets in error.stack are never exported.
     span.recordException({
       name,
       message: safeMessage,
     });
+  } catch {
+    // Telemetry must never replace the original task or connector error.
+  }
+  try {
     span.setStatus({ code: SpanStatusCode.ERROR, message: safeMessage });
   } catch {
     // Telemetry must never replace the original task or connector error.
@@ -165,8 +200,8 @@ async function withSpan<T>(
         span.setStatus({ code: SpanStatusCode.OK });
         return result;
       } catch (error) {
-        const rawMessage = error instanceof Error ? error.message : String(error);
-        recordSafeSpanError(span, error, rawMessage, secretValues);
+        const safeMessage = safeErrorMessage(error, secretValues);
+        recordSafeSpanError(span, error, safeMessage, secretValues);
         throw error;
       } finally {
         span.end();

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { loadConfig } from "@dopusk/config";
 import {
+  captureActiveSpanErrorRecorder,
   initObservability,
   type ObservabilityRuntime,
   type PgPoolLike,
@@ -349,7 +350,7 @@ describe("@dopusk/observability", () => {
     expect(exEvent?.attributes["exception.type"]).toBe("TaskError");
     expect(exEvent?.attributes["exception.message"]).toBe("safe failure ***");
     expect(exEvent?.attributes["exception.stacktrace"]).toBeUndefined();
-    expect(JSON.stringify(recorded)).not.toContain(secret);
+    expect(JSON.stringify(spans)).not.toContain(secret);
   });
 
   it("traceConnectorCall redacts secretValues and strips stack traces from recorded connector span errors", async () => {
@@ -385,10 +386,10 @@ describe("@dopusk/observability", () => {
     expect(exEvent?.attributes["exception.type"]).toBe("ConnectorError");
     expect(exEvent?.attributes["exception.message"]).toBe("upstream rejected Bearer ***");
     expect(exEvent?.attributes["exception.stacktrace"]).toBeUndefined();
-    expect(JSON.stringify(recorded)).not.toContain(secret);
+    expect(JSON.stringify(spans)).not.toContain(secret);
   });
 
-  it("recordActiveSpanError and traceConnectorCall preserve errors with numeric names and record events for empty rejections", async () => {
+  it("recordActiveSpanError, captureActiveSpanErrorRecorder, and traceConnectorCall preserve malformed errors and record ERROR status and events", async () => {
     const { processor, spans } = createRecordingSpanProcessor();
     activeRuntime = await initObservability({
       component: "worker",
@@ -398,62 +399,254 @@ describe("@dopusk/observability", () => {
     });
 
     const secret = "numeric-name-secret-778899";
+
     const numericErr = new Error(`bad ${secret}`);
-    (numericErr as unknown as { name: unknown }).name = 42;
+    Object.defineProperty(numericErr, "name", { value: 42, configurable: true });
 
-    await activeRuntime.tracer.startActiveSpan("process numeric", async (span) => {
-      expect(() => recordActiveSpanError(numericErr, `bad ${secret}`, [secret])).not.toThrow();
-      span.end();
+    const opaqueNameErr = new Error(`opaque ${secret}`);
+    Object.defineProperty(opaqueNameErr, "name", {
+      value: Object.create(null),
+      configurable: true,
     });
-    const numericActiveSpan = spans.find((s) => s.name === "process numeric");
-    expect(numericActiveSpan?.status.code).toBe(2);
-    expect(numericActiveSpan?.status.message).toBe("bad ***");
-    expect(numericActiveSpan?.events.find((e) => e.name === "exception")?.attributes).toMatchObject(
-      {
-        "exception.type": "42",
-        "exception.message": "bad ***",
+
+    const symbolNameErr = new Error(`symbol ${secret}`);
+    Object.defineProperty(symbolNameErr, "name", {
+      value: Symbol("bad-name"),
+      configurable: true,
+    });
+
+    const throwingNameErr = new Error(`throwing-name ${secret}`);
+    Object.defineProperty(throwingNameErr, "name", {
+      get() {
+        throw new Error("name getter exploded");
       },
-    );
-    expect(JSON.stringify(numericActiveSpan)).not.toContain(secret);
+      configurable: true,
+    });
 
-    let caughtNumeric: unknown;
-    try {
-      await traceConnectorCall(
-        "keycloak",
-        "grant",
-        async () => {
-          throw numericErr;
-        },
-        { tracer: activeRuntime.tracer, secretValues: [secret] },
-      );
-    } catch (err) {
-      caughtNumeric = err;
-    }
-    expect(caughtNumeric).toBe(numericErr);
-    const numericConnSpan = spans.find((s) => s.name === "connector.keycloak.grant");
-    expect(numericConnSpan?.status.code).toBe(2);
-    expect(numericConnSpan?.status.message).toBe("bad ***");
-    expect(JSON.stringify(numericConnSpan)).not.toContain(secret);
+    const throwingMessageErr = new Error("unused");
+    throwingMessageErr.name = "ConnectorError";
+    Object.defineProperty(throwingMessageErr, "message", {
+      get() {
+        throw new Error("message getter exploded");
+      },
+      configurable: true,
+    });
 
-    let caughtEmpty: unknown;
-    try {
-      await traceConnectorCall(
-        "keycloak",
-        "revoke",
-        async () => {
-          throw "";
-        },
-        { tracer: activeRuntime.tracer, secretValues: [secret] },
+    const opaqueMessageErr = new Error("unused");
+    Object.defineProperty(opaqueMessageErr, "message", {
+      value: Object.create(null),
+      configurable: true,
+    });
+
+    const cases: Array<{
+      label: string;
+      error: unknown;
+      redactedInput: string;
+      expectedType: string;
+      expectedActiveMessage: string;
+      expectedConnectorMessage: string;
+    }> = [
+      {
+        label: "numeric-name",
+        error: numericErr,
+        redactedInput: `bad ${secret}`,
+        expectedType: "42",
+        expectedActiveMessage: "bad ***",
+        expectedConnectorMessage: "bad ***",
+      },
+      {
+        label: "opaque-name",
+        error: opaqueNameErr,
+        redactedInput: `opaque ${secret}`,
+        expectedType: "Error",
+        expectedActiveMessage: "opaque ***",
+        expectedConnectorMessage: "opaque ***",
+      },
+      {
+        label: "symbol-name",
+        error: symbolNameErr,
+        redactedInput: `symbol ${secret}`,
+        expectedType: "Error",
+        expectedActiveMessage: "symbol ***",
+        expectedConnectorMessage: "symbol ***",
+      },
+      {
+        label: "throwing-name",
+        error: throwingNameErr,
+        redactedInput: `throwing-name ${secret}`,
+        expectedType: "Error",
+        expectedActiveMessage: "throwing-name ***",
+        expectedConnectorMessage: "throwing-name ***",
+      },
+      {
+        label: "throwing-message",
+        error: throwingMessageErr,
+        redactedInput: `safe ${secret}`,
+        expectedType: "ConnectorError",
+        expectedActiveMessage: "safe ***",
+        expectedConnectorMessage: "",
+      },
+      {
+        label: "opaque-message",
+        error: opaqueMessageErr,
+        redactedInput: `opaque-msg ${secret}`,
+        expectedType: "Error",
+        expectedActiveMessage: "opaque-msg ***",
+        expectedConnectorMessage: "",
+      },
+      {
+        label: "empty-rejection",
+        error: "",
+        redactedInput: "",
+        expectedType: "Error",
+        expectedActiveMessage: "",
+        expectedConnectorMessage: "",
+      },
+      {
+        label: "undefined-rejection",
+        error: undefined,
+        redactedInput: "",
+        expectedType: "Error",
+        expectedActiveMessage: "",
+        expectedConnectorMessage: "",
+      },
+      {
+        label: "opaque-rejection",
+        error: Object.create(null),
+        redactedInput: "",
+        expectedType: "Error",
+        expectedActiveMessage: "",
+        expectedConnectorMessage: "",
+      },
+      {
+        label: "symbol-rejection",
+        error: Symbol("bad-rejection"),
+        redactedInput: "",
+        expectedType: "Error",
+        expectedActiveMessage: "",
+        expectedConnectorMessage: "",
+      },
+    ];
+
+    for (const testCase of cases) {
+      await activeRuntime.tracer.startActiveSpan(`process ${testCase.label}`, async (span) => {
+        expect(() =>
+          recordActiveSpanError(testCase.error, testCase.redactedInput, [secret]),
+        ).not.toThrow();
+        span.end();
+      });
+      const activeSpan = spans.find((s) => s.name === `process ${testCase.label}`);
+      expect(activeSpan?.status.code).toBe(2);
+      expect(activeSpan?.status.message).toBe(testCase.expectedActiveMessage);
+      expect(activeSpan?.events).toHaveLength(1);
+      expect(activeSpan?.events[0]?.name).toBe("exception");
+      expect(activeSpan?.events[0]?.attributes["exception.type"]).toBe(testCase.expectedType);
+      expect(activeSpan?.events[0]?.attributes["exception.message"]).toBe(
+        testCase.expectedActiveMessage.length > 0 ? testCase.expectedActiveMessage : undefined,
       );
-    } catch (err) {
-      caughtEmpty = err;
+      expect(activeSpan?.events[0]?.attributes["exception.stacktrace"]).toBeUndefined();
+
+      await activeRuntime.tracer.startActiveSpan(`captured ${testCase.label}`, async (span) => {
+        const recordCaptured = captureActiveSpanErrorRecorder();
+        expect(() =>
+          recordCaptured(testCase.error, testCase.redactedInput, [secret]),
+        ).not.toThrow();
+        span.end();
+      });
+      const capturedSpan = spans.find((s) => s.name === `captured ${testCase.label}`);
+      expect(capturedSpan?.status.code).toBe(2);
+      expect(capturedSpan?.status.message).toBe(testCase.expectedActiveMessage);
+      expect(capturedSpan?.events).toHaveLength(1);
+      expect(capturedSpan?.events[0]?.name).toBe("exception");
+      expect(capturedSpan?.events[0]?.attributes["exception.type"]).toBe(testCase.expectedType);
+      expect(capturedSpan?.events[0]?.attributes["exception.message"]).toBe(
+        testCase.expectedActiveMessage.length > 0 ? testCase.expectedActiveMessage : undefined,
+      );
+      expect(capturedSpan?.events[0]?.attributes["exception.stacktrace"]).toBeUndefined();
+
+      let caught: unknown;
+      let didThrow = false;
+      try {
+        await traceConnectorCall(
+          "keycloak",
+          testCase.label,
+          async () => {
+            throw testCase.error;
+          },
+          { tracer: activeRuntime.tracer, secretValues: [secret] },
+        );
+      } catch (err) {
+        didThrow = true;
+        caught = err;
+      }
+      expect(didThrow).toBe(true);
+      expect(caught).toBe(testCase.error);
+
+      const connSpan = spans.find((s) => s.name === `connector.keycloak.${testCase.label}`);
+      expect(connSpan?.status.code).toBe(2);
+      expect(connSpan?.status.message).toBe(testCase.expectedConnectorMessage);
+      expect(connSpan?.events).toHaveLength(1);
+      expect(connSpan?.events[0]?.name).toBe("exception");
+      expect(connSpan?.events[0]?.attributes["exception.type"]).toBe(testCase.expectedType);
+      expect(connSpan?.events[0]?.attributes["exception.message"]).toBe(
+        testCase.expectedConnectorMessage.length > 0
+          ? testCase.expectedConnectorMessage
+          : undefined,
+      );
+      expect(connSpan?.events[0]?.attributes["exception.stacktrace"]).toBeUndefined();
     }
-    expect(caughtEmpty).toBe("");
-    const emptyConnSpan = spans.find((s) => s.name === "connector.keycloak.revoke");
-    expect(emptyConnSpan?.status.code).toBe(2);
-    expect(emptyConnSpan?.events.some((e) => e.name === "exception")).toBe(true);
-    expect(
-      emptyConnSpan?.events.find((e) => e.name === "exception")?.attributes["exception.type"],
-    ).toBe("Error");
+
+    const badRedactedInputs: Array<{ label: string; value: unknown }> = [
+      { label: "opaque-redacted", value: Object.create(null) },
+      { label: "symbol-redacted", value: Symbol("bad-redacted") },
+      {
+        label: "throwing-redacted",
+        value: {
+          toString() {
+            throw new Error("toString exploded");
+          },
+        },
+      },
+    ];
+
+    for (const badInput of badRedactedInputs) {
+      await activeRuntime.tracer.startActiveSpan(`active ${badInput.label}`, async (span) => {
+        expect(() =>
+          Reflect.apply(recordActiveSpanError, undefined, [
+            new Error("x"),
+            badInput.value,
+            [secret],
+          ]),
+        ).not.toThrow();
+        span.end();
+      });
+      const activeBadSpan = spans.find((s) => s.name === `active ${badInput.label}`);
+      expect(activeBadSpan?.status.code).toBe(2);
+      expect(activeBadSpan?.status.message).toBe("");
+      expect(activeBadSpan?.events).toHaveLength(1);
+      expect(activeBadSpan?.events[0]?.attributes["exception.type"]).toBe("Error");
+      expect(activeBadSpan?.events[0]?.attributes["exception.message"]).toBeUndefined();
+      expect(activeBadSpan?.events[0]?.attributes["exception.stacktrace"]).toBeUndefined();
+
+      await activeRuntime.tracer.startActiveSpan(`captured ${badInput.label}`, async (span) => {
+        const recordCaptured = captureActiveSpanErrorRecorder();
+        expect(() =>
+          Reflect.apply(recordCaptured, undefined, [new Error("x"), badInput.value, [secret]]),
+        ).not.toThrow();
+        span.end();
+      });
+      const capturedBadSpan = spans.find((s) => s.name === `captured ${badInput.label}`);
+      expect(capturedBadSpan?.status.code).toBe(2);
+      expect(capturedBadSpan?.status.message).toBe("");
+      expect(capturedBadSpan?.events).toHaveLength(1);
+      expect(capturedBadSpan?.events[0]?.attributes["exception.type"]).toBe("Error");
+      expect(capturedBadSpan?.events[0]?.attributes["exception.message"]).toBeUndefined();
+      expect(capturedBadSpan?.events[0]?.attributes["exception.stacktrace"]).toBeUndefined();
+    }
+
+    expect(JSON.stringify(spans)).not.toContain(secret);
+    expect(JSON.stringify(spans)).not.toContain("message getter exploded");
+    expect(JSON.stringify(spans)).not.toContain("name getter exploded");
+    expect(JSON.stringify(spans)).not.toContain("toString exploded");
   });
 });
