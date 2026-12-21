@@ -50,6 +50,42 @@ description: "登录、申请并跟踪权限、续期或放弃权限，以及以
 2. 在该 context 下执行 [`kubectl auth whoami`](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_whoami/)，将输出中的用户名与 **My access** 中该有效授权的 **Cluster username** 字段进行比对。
 3. 如果两者不一致，请检查当前选中的 context 以及用于登录的账号。
 
+### 连接 Yandex Managed PostgreSQL 数据库
+
+在 Yandex Managed PostgreSQL 数据库的有效授权下，**My access** 会在资源名称下显示 **How to connect** 区块。展开即可查看：
+
+- **Host** 和 **Port**：集群的主主机与 `6432` 端口。
+- **TLS**：直连所用的设置，例如在 GUI 客户端中：模式 `verify-full` 和 CA 文件。**CA certificate** 链接会打开公开的 [Yandex Cloud CA](https://storage.yandexcloud.net/cloud-certs/CA.pem)。下方的 `yc` 命令两者都不需要。
+- **Databases**：管理员为该系统列出的数据库，按该顺序显示。
+- **Role**：该权限项的数据库角色。
+- **Database login**：您的账号在数据库中的登录名。
+- 对于密码授权：最近一次交付的时间、当前是否可以订购新密码，以及 **Get password** 按钮。当前无法订购新密码时，按钮会被禁用，提示文字为“A new password isn’t available right now.”；订单被拒绝的具体原因会显示在对话框中。
+
+只有您（持有人）能看到该区块，且仅在授权有效期间可见。该区块本身不保存密码。
+
+**使用 IAM 登录时**，请从命令行连接，这是 IAM 已验证的方式：
+
+1. 如果区块中显示登录命令，请运行一次：`yc init --federation-id=<federation-id>`。若没有该命令，请按管理员说明使用您自己的 `yc` 配置文件登录。
+2. 安装 `psql` 客户端。若授权列出多个数据库，请选择一个。运行区块中显示的命令：`yc managed-postgresql connect --id <cluster-id> --db=<database>`。
+
+**Copy** 会将确切命令复制到剪贴板，区块会显示确认。若浏览器阻止剪贴板，命令会保留在屏幕上：请选中并自行复制。
+
+区块还为 DBeaver 和 DataGrip 提供简短说明：主机、端口、数据库、用户，以及使用 CA 文件的 SSL 模式 `verify-full`。通过 GUI 客户端直接使用 IAM 登录尚未确认，因此条件允许时请使用 `yc managed-postgresql connect`。
+
+**使用密码登录时**，您无需 Yandex Cloud 账号，也无需 `yc` 登录。请在任意 PostgreSQL 客户端（如 `psql` 或 GUI 客户端）中使用区块中的主机、端口、数据库、用户名、`verify-full` TLS 模式和 CA 证书：
+
+1. 在区块中点击 **Get password**。在对话框中点击 **Get password** 确认订单，或点击 **Cancel** 关闭而不下单，并保持对话框打开直到密码就绪。该标签页会创建一次性接收方密钥，并为您的账号订购新密码。如果浏览器无法安全接收密码，对话框会显示“This browser cannot securely receive a password. Use a supported browser.”，且无法确认订单。
+2. 点击 **Copy password**，并在关闭对话框前将密码保存在您的密码管理器中。密码只显示一次；在您关闭对话框前会一直保留其中，点击 **Close** 会关闭对话框并从页面移除密码。离开页面或在浏览器中返回上一页也会关闭对话框并清除密码和一次性密钥。
+3. 标签页可在密码签发后五分钟内领取密码。如果在您收到密码前领取已过期，则密码不会交付；请在访问权限仍允许新订单时再次点击 **Get password**。当密码重新签发设置为 `once` 时，未被领取的领取不计入。
+
+安装必须启用邮件投递，且您的账号必须有可用的邮箱地址；否则 **Get password** 会被拒绝，且不会交付任何密码。订单被接受后，安装会向您的集群用户写入新密码；写入完成后，安装会一步保存密封的密码并将有关签发的邮件入队发往您的地址，因此只有邮件通知已入队才会交付密码。该邮件随后发送：若邮件入队后邮件服务器不可用，您仍可在邮件发出前收到密码。邮件写明系统、用户名和时间，绝不包含密码。如果您没有申请该密码，请联系管理员。新密码写入后，旧密码立即停止生效：再次使用旧密码登录的客户端会被拒绝，而已经建立的连接会继续工作，直到需要重新认证。您的账号在一个系统中同一时间只能有一个未关闭的订单。当系统将密码重新签发设置为 `once` 时，每个访问周期只能收到一个密码：一次交付后，进一步的订单会被拒绝，直到访问结束并再次授予；领取过期且未被领取的不计入。到达标签页的领取即使您在复制前关闭了对话框，也视为该周期已交付；如果响应在密码出现前丢失，该领取仍视为已交付，且密码无法再次显示。使用 `repeatable` 时，您可以再次订购密码；使用 `once` 时，该密码计入当前访问周期。
+
+如果数据不完整，区块会说明缺少什么：
+
+- **No databases listed：** 不显示连接命令。请联系管理员列出数据库。
+- **No database login：** 会要求您联系管理员，因为您在数据库中的登录名尚不可知。其他值仍会显示。
+- **值格式不受支持：** 会在本应包含该值的命令位置显示联系管理员的提示，无论是联邦 ID、集群 ID 还是数据库名称。其他值仍会显示。
+
 ### 通过 SSH 连接
 
 1. 在 **Catalog** 中申请所需主机组与本地账号的 SSH 权限。
