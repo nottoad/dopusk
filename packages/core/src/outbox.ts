@@ -18,7 +18,7 @@ import {
   type OutboxOperation,
   type OutboxTask,
 } from "@dopusk/db";
-import { recordActiveSpanError } from "@dopusk/observability";
+import { captureActiveSpanErrorRecorder } from "@dopusk/observability";
 import { type Selectable, sql, type Transaction } from "kysely";
 import {
   fromKysely,
@@ -1253,6 +1253,7 @@ export function createWorkerRunner(deps: WorkerRunnerDeps): WorkerRunner {
     registration: InternalRegisteredOperation,
     job: JobWithMetadata<OutboxJobPayload>,
   ): Promise<JobResult> => {
+    const recordSpanError = captureActiveSpanErrorRecorder();
     const taskId = isOutboxPayload(job.data) ? job.data.taskId : undefined;
     if (!taskId) {
       return {
@@ -1317,18 +1318,36 @@ export function createWorkerRunner(deps: WorkerRunnerDeps): WorkerRunner {
         duration_ms,
         error: fields.safeMessage,
       });
-      recordActiveSpanError(failureError, fields.safeMessage, secretValues);
+      recordSpanError(failureError, fields.safeMessage, secretValues);
     };
 
-    const timeoutResult = (abortError?: unknown): JobResult => {
-      const code = failureCode(operation, undefined);
-      const timeoutMessage = "Task attempt aborted after timeout";
+    const timeoutMessage = "Task attempt aborted after timeout";
+    let timeoutRecorded = false;
+    const recordTimeout = (abortError?: unknown): void => {
+      if (timeoutRecorded) return;
+      timeoutRecorded = true;
       recordFailure(abortError, {
         kind: "retryable",
-        code,
+        code: failureCode(operation, undefined),
         terminal: job.retryCount >= job.retryLimit,
         safeMessage: timeoutMessage,
       });
+    };
+
+    const onAbort = (): void => {
+      recordTimeout(job.signal.reason);
+    };
+    // Record abort immediately while the pg-boss process span is still active,
+    // even if registration.execute ignores job.signal and returns late or hangs.
+    if (job.signal.aborted) {
+      onAbort();
+    } else {
+      job.signal.addEventListener("abort", onAbort, { once: true });
+    }
+
+    const timeoutResult = (abortError?: unknown): JobResult => {
+      const code = failureCode(operation, undefined);
+      recordTimeout(abortError);
       return {
         id: job.id,
         status: "failed",
@@ -1527,6 +1546,8 @@ export function createWorkerRunner(deps: WorkerRunnerDeps): WorkerRunner {
           ...(details ? { details } : {}),
         },
       };
+    } finally {
+      job.signal.removeEventListener("abort", onAbort);
     }
   };
 

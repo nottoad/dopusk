@@ -16,6 +16,7 @@ import {
 } from "./metrics";
 import { isSensitiveLogKey, scrubString } from "./redact";
 import {
+  captureActiveSpanErrorRecorder,
   createTracingSdk,
   getTracer,
   instrumentPgPool,
@@ -32,6 +33,7 @@ import {
 export type { AppLogger, PgPoolLike, SpanProcessorLike, TraceConnectorCallOptions };
 
 export {
+  captureActiveSpanErrorRecorder,
   configureLogging,
   getAppLogger,
   getMeter,

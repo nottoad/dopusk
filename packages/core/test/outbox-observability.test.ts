@@ -159,6 +159,11 @@ describe("outbox worker failure observability", () => {
     };
 
     const registry = createOutboxRegistry();
+    let releaseLate: (() => void) | undefined;
+    const lateGate = new Promise<void>((resolve) => {
+      releaseLate = resolve;
+    });
+
     registry.register("sync_grant", {
       execute: async () => {
         throw makeErrorWithSecretStack(
@@ -194,6 +199,22 @@ describe("outbox worker failure observability", () => {
             ctx.signal.addEventListener("abort", () => resolve(), { once: true });
           });
         }
+        if (mode === "late") {
+          // Deliberately ignore ctx.signal until after pg-boss exports the span.
+          await lateGate;
+        }
+        if (mode === "numeric-name") {
+          const err = makeErrorWithSecretStack(
+            "permanent",
+            `numeric name fail with ${SECRET_VALUE}`,
+            "system_unavailable",
+          );
+          (err as unknown as { name: unknown }).name = 42;
+          throw err;
+        }
+        if (mode === "empty-rejection") {
+          throw "";
+        }
         return { ok: true };
       },
     });
@@ -209,7 +230,7 @@ describe("outbox worker failure observability", () => {
       clock: new ManualClock("2026-12-21T10:00:00.000Z"),
       secretValues: [SECRET_VALUE],
       pollingIntervalSeconds: 0.5,
-      localConcurrency: 4,
+      localConcurrency: 8,
       logger,
     });
 
@@ -258,6 +279,40 @@ describe("outbox worker failure observability", () => {
           expireInSeconds: 1,
         }),
       );
+      const lateTask = await tdb.appDb.transaction().execute((trx) =>
+        enqueueOutboxTask(trx, apiBoss, {
+          operation: "check_connection",
+          systemId,
+          payload: { mode: "late" },
+          idempotencyKey: "obs-late-1",
+          retryLimit: 0,
+          retryDelaySeconds: 60,
+          retryBackoff: false,
+          expireInSeconds: 1,
+        }),
+      );
+      const numericNameTask = await tdb.appDb.transaction().execute((trx) =>
+        enqueueOutboxTask(trx, apiBoss, {
+          operation: "check_connection",
+          systemId,
+          payload: { mode: "numeric-name" },
+          idempotencyKey: "obs-numeric-name-1",
+          retryLimit: 0,
+          retryDelaySeconds: 60,
+          retryBackoff: false,
+        }),
+      );
+      const emptyRejectionTask = await tdb.appDb.transaction().execute((trx) =>
+        enqueueOutboxTask(trx, apiBoss, {
+          operation: "check_connection",
+          systemId,
+          payload: { mode: "empty-rejection" },
+          idempotencyKey: "obs-empty-rejection-1",
+          retryLimit: 0,
+          retryDelaySeconds: 60,
+          retryBackoff: false,
+        }),
+      );
 
       await runner.start();
 
@@ -279,13 +334,16 @@ describe("outbox worker failure observability", () => {
           .where("id", "=", taskId)
           .executeTakeFirstOrThrow();
 
-      // Wait until pg-boss has settled all four jobs (retry/failed).
+      // Wait until pg-boss has settled all jobs (retry/failed).
       await waitUntil(async () => {
         const jobs = await Promise.all([
           findJobRow(retryTask.id),
           findJobRow(permTask.id),
           findJobRow(exhaustTask.id),
           findJobRow(timeoutTask.id),
+          findJobRow(lateTask.id),
+          findJobRow(numericNameTask.id),
+          findJobRow(emptyRejectionTask.id),
         ]);
         return jobs.every((j) => j !== undefined && (j.state === "retry" || j.state === "failed"));
       });
@@ -294,20 +352,36 @@ describe("outbox worker failure observability", () => {
       const permJob = await findJobRow(permTask.id);
       const exhaustJob = await findJobRow(exhaustTask.id);
       const timeoutJob = await findJobRow(timeoutTask.id);
+      const lateJob = await findJobRow(lateTask.id);
+      const numericNameJob = await findJobRow(numericNameTask.id);
+      const emptyRejectionJob = await findJobRow(emptyRejectionTask.id);
       expect(retryJob).toBeDefined();
       expect(permJob).toBeDefined();
       expect(exhaustJob).toBeDefined();
       expect(timeoutJob).toBeDefined();
+      expect(lateJob).toBeDefined();
+      expect(numericNameJob).toBeDefined();
+      expect(emptyRejectionJob).toBeDefined();
 
-      const findLog = (taskId: string) =>
-        errorLogs.find(
+      const findLogs = (taskId: string) =>
+        errorLogs.filter(
           (entry) =>
             entry.message === "outbox task failed" &&
             (entry.details as { taskId?: string } | undefined)?.taskId === taskId,
-        )?.details as Record<string, unknown> | undefined;
+        );
+      const findLog = (taskId: string) =>
+        findLogs(taskId)[0]?.details as Record<string, unknown> | undefined;
 
       await waitUntil(() =>
-        [retryJob?.id, permJob?.id, exhaustJob?.id, timeoutJob?.id].every((jobId) =>
+        [
+          retryJob?.id,
+          permJob?.id,
+          exhaustJob?.id,
+          timeoutJob?.id,
+          lateJob?.id,
+          numericNameJob?.id,
+          emptyRejectionJob?.id,
+        ].every((jobId) =>
           spans.some(
             (s) => s.attributes["messaging.message.id"] === jobId && s.name.startsWith("process "),
           ),
@@ -336,6 +410,7 @@ describe("outbox worker failure observability", () => {
       });
       expect(typeof retryLog?.duration_ms).toBe("number");
       expect(retryLog?.duration_ms as number).toBeGreaterThanOrEqual(0);
+      expect(JSON.stringify(findLogs(retryTask.id))).not.toContain(SECRET_VALUE);
 
       const retryTaskRow = await findTaskRow(retryTask.id);
       expect(retryTaskRow.status).toBe("queued");
@@ -349,6 +424,7 @@ describe("outbox worker failure observability", () => {
       const retryExEvent = retrySpan?.events.find((e) => e.name === "exception");
       expect(retryExEvent?.attributes["exception.type"]).toBe("TaskError");
       expect(retryExEvent?.attributes["exception.message"]).toBe("sync failed with ***");
+      expect(retryExEvent?.attributes["exception.stacktrace"]).toBeUndefined();
       expect(JSON.stringify(retrySpan)).not.toContain(SECRET_VALUE);
 
       // 2. Permanent failure
@@ -366,10 +442,17 @@ describe("outbox worker failure observability", () => {
         terminal: true,
         error: "permanent fail with ***",
       });
+      expect(JSON.stringify(findLogs(permTask.id))).not.toContain(SECRET_VALUE);
+      const permTaskRow = await findTaskRow(permTask.id);
+      expect(permTaskRow.status).toBe("failed");
+      expect(permTaskRow.last_error).toBe("permanent fail with ***");
+      expect(JSON.stringify(permJob?.output)).not.toContain(SECRET_VALUE);
       const permSpan = findProcessSpan(permJob?.id ?? "");
       expect(permSpan?.name).toBe("process check_connection");
       expect(permSpan?.status.code).toBe(SPAN_STATUS_ERROR);
-      expect(permSpan?.events.some((e) => e.name === "exception")).toBe(true);
+      const permExEvent = permSpan?.events.find((e) => e.name === "exception");
+      expect(permExEvent?.attributes["exception.message"]).toBe("permanent fail with ***");
+      expect(permExEvent?.attributes["exception.stacktrace"]).toBeUndefined();
       expect(JSON.stringify(permSpan)).not.toContain(SECRET_VALUE);
 
       // 3. Exhausted retry failure (retryCount === retryLimit)
@@ -387,12 +470,19 @@ describe("outbox worker failure observability", () => {
         terminal: true,
         error: "exhausted fail with ***",
       });
+      expect(JSON.stringify(findLogs(exhaustTask.id))).not.toContain(SECRET_VALUE);
+      const exhaustTaskRow = await findTaskRow(exhaustTask.id);
+      expect(exhaustTaskRow.status).toBe("failed");
+      expect(exhaustTaskRow.last_error).toBe("exhausted fail with ***");
+      expect(JSON.stringify(exhaustJob?.output)).not.toContain(SECRET_VALUE);
       const exhaustSpan = findProcessSpan(exhaustJob?.id ?? "");
       expect(exhaustSpan?.status.code).toBe(SPAN_STATUS_ERROR);
-      expect(exhaustSpan?.events.some((e) => e.name === "exception")).toBe(true);
+      const exhaustExEvent = exhaustSpan?.events.find((e) => e.name === "exception");
+      expect(exhaustExEvent?.attributes["exception.message"]).toBe("exhausted fail with ***");
+      expect(exhaustExEvent?.attributes["exception.stacktrace"]).toBeUndefined();
       expect(JSON.stringify(exhaustSpan)).not.toContain(SECRET_VALUE);
 
-      // 4. Timeout abort
+      // 4. Timeout abort (handler resolves immediately on abort)
       const timeoutLog = findLog(timeoutTask.id);
       expect(timeoutLog).toMatchObject({
         operation: "check_connection",
@@ -406,13 +496,80 @@ describe("outbox worker failure observability", () => {
         terminal: true,
         error: "Task attempt aborted after timeout",
       });
+      expect(findLogs(timeoutTask.id)).toHaveLength(1);
+      expect(JSON.stringify(findLogs(timeoutTask.id))).not.toContain(SECRET_VALUE);
+      expect(JSON.stringify(timeoutJob?.output)).not.toContain(SECRET_VALUE);
       const timeoutSpan = findProcessSpan(timeoutJob?.id ?? "");
       expect(timeoutSpan?.status.code).toBe(SPAN_STATUS_ERROR);
-      expect(timeoutSpan?.events.some((e) => e.name === "exception")).toBe(true);
-      expect(timeoutSpan?.status.message).toMatch(
-        /Task attempt aborted after timeout|handler execution exceeded/,
+      const timeoutAppEvent = timeoutSpan?.events.find(
+        (e) =>
+          e.name === "exception" &&
+          e.attributes["exception.message"] === "Task attempt aborted after timeout",
       );
+      expect(timeoutAppEvent).toBeDefined();
+      expect(timeoutAppEvent?.attributes["exception.stacktrace"]).toBeUndefined();
+      expect(JSON.stringify(timeoutSpan)).not.toContain(SECRET_VALUE);
+
+      // 5. Timeout abort where handler ignores ctx.signal (must log and record app event BEFORE handler returns)
+      const lateLogsBeforeRelease = findLogs(lateTask.id);
+      expect(lateLogsBeforeRelease).toHaveLength(1);
+      expect(lateLogsBeforeRelease[0]?.details).toMatchObject({
+        operation: "check_connection",
+        taskId: lateTask.id,
+        jobId: lateJob?.id,
+        systemId,
+        attempt: 1,
+        retryCount: 0,
+        retryLimit: 0,
+        kind: "retryable",
+        terminal: true,
+        error: "Task attempt aborted after timeout",
+      });
+      expect(JSON.stringify(lateLogsBeforeRelease)).not.toContain(SECRET_VALUE);
+      const lateSpan = findProcessSpan(lateJob?.id ?? "");
+      expect(lateSpan?.status.code).toBe(SPAN_STATUS_ERROR);
+      const lateAppEvent = lateSpan?.events.find(
+        (e) =>
+          e.name === "exception" &&
+          e.attributes["exception.message"] === "Task attempt aborted after timeout",
+      );
+      expect(lateAppEvent).toBeDefined();
+      expect(lateAppEvent?.attributes["exception.stacktrace"]).toBeUndefined();
+      expect(JSON.stringify(lateSpan)).not.toContain(SECRET_VALUE);
+      releaseLate?.();
+      await Bun.sleep(100);
+      expect(findLogs(lateTask.id)).toHaveLength(1);
+
+      // 6. Numeric error.name with non-empty secretValues must not break settlement
+      const numericTaskRow = await findTaskRow(numericNameTask.id);
+      expect(numericTaskRow.status).toBe("failed");
+      expect(numericTaskRow.last_error).toBe("numeric name fail with ***");
+      expect(JSON.stringify(numericNameJob?.output)).not.toContain(SECRET_VALUE);
+      expect(JSON.stringify(findLogs(numericNameTask.id))).not.toContain(SECRET_VALUE);
+      const numericSpan = findProcessSpan(numericNameJob?.id ?? "");
+      expect(numericSpan?.status.code).toBe(SPAN_STATUS_ERROR);
+      expect(
+        numericSpan?.events.find((e) => e.name === "exception")?.attributes["exception.type"],
+      ).toBe("42");
+      expect(JSON.stringify(numericSpan)).not.toContain(SECRET_VALUE);
+
+      // 7. Empty string rejection still records an exception event and settles task as failed
+      const emptyTaskRow = await findTaskRow(emptyRejectionTask.id);
+      expect(emptyTaskRow.status).toBe("failed");
+      expect(findLog(emptyRejectionTask.id)).toMatchObject({
+        operation: "check_connection",
+        taskId: emptyRejectionTask.id,
+        kind: "retryable",
+        terminal: true,
+        error: "",
+      });
+      const emptySpan = findProcessSpan(emptyRejectionJob?.id ?? "");
+      expect(emptySpan?.status.code).toBe(SPAN_STATUS_ERROR);
+      const emptyEvent = emptySpan?.events.find((e) => e.name === "exception");
+      expect(emptyEvent).toBeDefined();
+      expect(emptyEvent?.attributes["exception.type"]).toBe("Error");
     } finally {
+      releaseLate?.();
       await runner.stop().catch(() => {});
     }
   }, 60_000);
@@ -479,6 +636,7 @@ describe("outbox worker failure observability", () => {
         terminal: true,
         error: "no-span fail with ***",
       });
+      expect(JSON.stringify(entry)).not.toContain(SECRET_VALUE);
     } finally {
       await runner.stop().catch(() => {});
     }

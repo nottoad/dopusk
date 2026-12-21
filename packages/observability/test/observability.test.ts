@@ -387,4 +387,73 @@ describe("@dopusk/observability", () => {
     expect(exEvent?.attributes["exception.stacktrace"]).toBeUndefined();
     expect(JSON.stringify(recorded)).not.toContain(secret);
   });
+
+  it("recordActiveSpanError and traceConnectorCall preserve errors with numeric names and record events for empty rejections", async () => {
+    const { processor, spans } = createRecordingSpanProcessor();
+    activeRuntime = await initObservability({
+      component: "worker",
+      enableMetricsServer: false,
+      writeLogLine: () => {},
+      extraSpanProcessors: [processor],
+    });
+
+    const secret = "numeric-name-secret-778899";
+    const numericErr = new Error(`bad ${secret}`);
+    (numericErr as unknown as { name: unknown }).name = 42;
+
+    await activeRuntime.tracer.startActiveSpan("process numeric", async (span) => {
+      expect(() => recordActiveSpanError(numericErr, `bad ${secret}`, [secret])).not.toThrow();
+      span.end();
+    });
+    const numericActiveSpan = spans.find((s) => s.name === "process numeric");
+    expect(numericActiveSpan?.status.code).toBe(2);
+    expect(numericActiveSpan?.status.message).toBe("bad ***");
+    expect(numericActiveSpan?.events.find((e) => e.name === "exception")?.attributes).toMatchObject(
+      {
+        "exception.type": "42",
+        "exception.message": "bad ***",
+      },
+    );
+    expect(JSON.stringify(numericActiveSpan)).not.toContain(secret);
+
+    let caughtNumeric: unknown;
+    try {
+      await traceConnectorCall(
+        "keycloak",
+        "grant",
+        async () => {
+          throw numericErr;
+        },
+        { tracer: activeRuntime.tracer, secretValues: [secret] },
+      );
+    } catch (err) {
+      caughtNumeric = err;
+    }
+    expect(caughtNumeric).toBe(numericErr);
+    const numericConnSpan = spans.find((s) => s.name === "connector.keycloak.grant");
+    expect(numericConnSpan?.status.code).toBe(2);
+    expect(numericConnSpan?.status.message).toBe("bad ***");
+    expect(JSON.stringify(numericConnSpan)).not.toContain(secret);
+
+    let caughtEmpty: unknown;
+    try {
+      await traceConnectorCall(
+        "keycloak",
+        "revoke",
+        async () => {
+          throw "";
+        },
+        { tracer: activeRuntime.tracer, secretValues: [secret] },
+      );
+    } catch (err) {
+      caughtEmpty = err;
+    }
+    expect(caughtEmpty).toBe("");
+    const emptyConnSpan = spans.find((s) => s.name === "connector.keycloak.revoke");
+    expect(emptyConnSpan?.status.code).toBe(2);
+    expect(emptyConnSpan?.events.some((e) => e.name === "exception")).toBe(true);
+    expect(
+      emptyConnSpan?.events.find((e) => e.name === "exception")?.attributes["exception.type"],
+    ).toBe("Error");
+  });
 });

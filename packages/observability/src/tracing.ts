@@ -87,21 +87,36 @@ export function createTracingSdk(options: CreateTracingSdkOptions): NodeSDK {
   return new NodeSDK(sdkConfig);
 }
 
+function safeErrorName(error: unknown, secretValues: readonly string[]): string {
+  if (error instanceof Error) {
+    const rawName = typeof error.name === "string" ? error.name : String(error.name ?? "");
+    const scrubbed = scrubString(rawName, secretValues);
+    if (scrubbed.length > 0) return scrubbed;
+  }
+  return "Error";
+}
+
 function recordSafeSpanError(
   span: Span,
   error: unknown,
   redactedMessage: string,
   secretValues: readonly string[] = [],
 ): void {
-  const safeMessage = scrubString(redactedMessage, secretValues);
-  const safeName =
-    error instanceof Error && error.name ? scrubString(error.name, secretValues) : undefined;
-  // Pass an exception object without stack so raw secrets in error.stack are never exported.
-  span.recordException({
-    ...(safeName ? { name: safeName } : {}),
-    message: safeMessage,
-  });
-  span.setStatus({ code: SpanStatusCode.ERROR, message: safeMessage });
+  try {
+    const safeMessage = scrubString(
+      typeof redactedMessage === "string" ? redactedMessage : String(redactedMessage ?? ""),
+      secretValues,
+    );
+    const name = safeErrorName(error, secretValues);
+    // Pass an exception object without stack so raw secrets in error.stack are never exported.
+    span.recordException({
+      name,
+      message: safeMessage,
+    });
+    span.setStatus({ code: SpanStatusCode.ERROR, message: safeMessage });
+  } catch {
+    // Telemetry must never replace the original task or connector error.
+  }
 }
 
 export function recordActiveSpanError(
@@ -112,6 +127,18 @@ export function recordActiveSpanError(
   const span = trace.getActiveSpan();
   if (!span) return;
   recordSafeSpanError(span, error, redactedMessage, secretValues);
+}
+
+export function captureActiveSpanErrorRecorder(): (
+  error: unknown,
+  redactedMessage: string,
+  secretValues?: readonly string[],
+) => void {
+  const span = trace.getActiveSpan();
+  return (error, redactedMessage, secretValues = []) => {
+    if (!span) return;
+    recordSafeSpanError(span, error, redactedMessage, secretValues);
+  };
 }
 
 async function withSpan<T>(

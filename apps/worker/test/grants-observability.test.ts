@@ -77,6 +77,8 @@ outbox:
 
 interface RecordedSpan {
   name: string;
+  spanId: string;
+  parentSpanId: string | undefined;
   status: { code: number; message?: string };
   attributes: Record<string, unknown>;
   events: Array<{ name: string; attributes: Record<string, unknown> }>;
@@ -92,6 +94,8 @@ function createRecordingSpanProcessor(): {
     onEnd: (span) => {
       spans.push({
         name: span.name,
+        spanId: span.spanContext().spanId,
+        parentSpanId: span.parentSpanContext?.spanId,
         status: {
           code: span.status.code,
           ...(span.status.message !== undefined ? { message: span.status.message } : {}),
@@ -322,15 +326,86 @@ describe("worker grant connector tracing observability", () => {
         .selectAll()
         .where("id", "=", task.id)
         .executeTakeFirstOrThrow();
-      return handler.execute(row, ctx);
+      const tracer = activeRuntime?.tracer;
+      if (!tracer) throw new Error("missing tracer");
+      return tracer.startActiveSpan("process sync_grant", async (parentSpan) => {
+        const parentSpanId = parentSpan.spanContext().spanId;
+        try {
+          const outcome = await handler.execute(row, ctx);
+          return { outcome, parentSpanId };
+        } finally {
+          parentSpan.end();
+        }
+      });
+    };
+
+    const runGrantTaskExpectError = async (
+      targetPersonId: string,
+      status: "pending" | "revoking",
+      extra?: { revoke_reason?: string },
+    ): Promise<{ error: unknown; parentSpanId: string }> => {
+      let capturedParentSpanId = "";
+      const existingGrants = await tdb.appDb
+        .selectFrom("access_grant")
+        .select("id")
+        .where("person_id", "=", targetPersonId)
+        .where("entitlement_id", "=", entId)
+        .execute();
+      if (existingGrants.length > 0) {
+        const ids = existingGrants.map((g) => g.id);
+        await tdb.ownerDb.deleteFrom("outbox_task").where("grant_id", "in", ids).execute();
+        await tdb.ownerDb.deleteFrom("access_grant").where("id", "in", ids).execute();
+      }
+      const grant = await tdb.appDb
+        .insertInto("access_grant")
+        .values({
+          person_id: targetPersonId,
+          entitlement_id: entId,
+          origin: "import",
+          status,
+          valid_from: clock.now(),
+          ...(extra?.revoke_reason ? { revoke_reason: extra.revoke_reason } : {}),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const task = await tdb.appDb.transaction().execute((trx) =>
+        outbox.enqueue(trx, {
+          operation: "sync_grant",
+          grantId: grant.id,
+          grantStatus: status,
+          idempotencyKey: `obs-${targetPersonId}-${status}-${Math.random()}`,
+        }),
+      );
+      const row = await tdb.appDb
+        .selectFrom("outbox_task")
+        .selectAll()
+        .where("id", "=", task.id)
+        .executeTakeFirstOrThrow();
+      const tracer = activeRuntime?.tracer;
+      if (!tracer) throw new Error("missing tracer");
+      let caughtError: unknown;
+      await tracer.startActiveSpan("process sync_grant", async (parentSpan) => {
+        capturedParentSpanId = parentSpan.spanContext().spanId;
+        try {
+          await handler.execute(row, ctx);
+        } catch (err) {
+          caughtError = err;
+        } finally {
+          parentSpan.end();
+        }
+      });
+      return { error: caughtError, parentSpanId: capturedParentSpanId };
     };
 
     // 1. grant failure with secret
     connector.failGrantWith = makeSecretConnectorError(`grant failed with ${CONNECTOR_SECRET}`);
-    await expect(runGrantTask(personId, "pending")).rejects.toThrow("grant failed with ***");
+    const grantRun = await runGrantTaskExpectError(personId, "pending");
+    expect(grantRun.error).toBeInstanceOf(Error);
+    expect((grantRun.error as Error).message).toBe("grant failed with ***");
 
     const grantSpan = spans.find((s) => s.name === "connector.keycloak.grant");
     expect(grantSpan).toBeDefined();
+    expect(grantSpan?.parentSpanId).toBe(grantRun.parentSpanId);
     expect(grantSpan?.attributes["dopusk.system"]).toBe("keycloak");
     expect(grantSpan?.attributes["dopusk.operation"]).toBe("grant");
     expect(grantSpan?.status.code).toBe(SPAN_STATUS_ERROR);
@@ -338,41 +413,50 @@ describe("worker grant connector tracing observability", () => {
     const grantExEvent = grantSpan?.events.find((e) => e.name === "exception");
     expect(grantExEvent?.attributes["exception.type"]).toBe("ConnectorError");
     expect(grantExEvent?.attributes["exception.message"]).toBe("grant failed with ***");
+    expect(grantExEvent?.attributes["exception.stacktrace"]).toBeUndefined();
     expect(JSON.stringify(grantSpan)).not.toContain(CONNECTOR_SECRET);
 
     // 2. revoke failure with secret
     connector.failRevokeWith = makeSecretConnectorError(`revoke failed with ${CONNECTOR_SECRET}`);
-    await expect(runGrantTask(personId, "revoking", { revoke_reason: "manual" })).rejects.toThrow();
+    const revokeFailRun = await runGrantTaskExpectError(personId, "revoking", {
+      revoke_reason: "manual",
+    });
+    expect(revokeFailRun.error).toBeInstanceOf(Error);
 
     const revokeFailSpan = spans.find((s) => s.name === "connector.keycloak.revoke");
     expect(revokeFailSpan).toBeDefined();
+    expect(revokeFailSpan?.parentSpanId).toBe(revokeFailRun.parentSpanId);
     expect(revokeFailSpan?.status.code).toBe(SPAN_STATUS_ERROR);
     expect(revokeFailSpan?.status.message).toBe("revoke failed with ***");
     const revokeExEvent = revokeFailSpan?.events.find((e) => e.name === "exception");
     expect(revokeExEvent?.attributes["exception.message"]).toBe("revoke failed with ***");
+    expect(revokeExEvent?.attributes["exception.stacktrace"]).toBeUndefined();
     expect(JSON.stringify(revokeFailSpan)).not.toContain(CONNECTOR_SECRET);
 
     // 3. revoke success
     connector.failRevokeWith = undefined;
-    await runGrantTask(personId, "revoking", { revoke_reason: "manual" });
+    const revokeOkRun = await runGrantTask(personId, "revoking", { revoke_reason: "manual" });
     const revokeSpans = spans.filter((s) => s.name === "connector.keycloak.revoke");
     expect(revokeSpans).toHaveLength(2);
+    expect(revokeSpans[1]?.parentSpanId).toBe(revokeOkRun.parentSpanId);
     expect(revokeSpans[1]?.status.code).toBe(SPAN_STATUS_OK);
 
     // 4. createServiceAccount failure with secret
     connector.failCreateServiceAccountWith = makeSecretConnectorError(
       `create svc failed with ${CONNECTOR_SECRET}`,
     );
-    await expect(runGrantTask(servicePersonId, "pending")).rejects.toThrow(
-      "create svc failed with ***",
-    );
+    const createSvcRun = await runGrantTaskExpectError(servicePersonId, "pending");
+    expect(createSvcRun.error).toBeInstanceOf(Error);
+    expect((createSvcRun.error as Error).message).toBe("create svc failed with ***");
 
     const createSvcSpan = spans.find((s) => s.name === "connector.keycloak.createServiceAccount");
     expect(createSvcSpan).toBeDefined();
+    expect(createSvcSpan?.parentSpanId).toBe(createSvcRun.parentSpanId);
     expect(createSvcSpan?.status.code).toBe(SPAN_STATUS_ERROR);
     expect(createSvcSpan?.status.message).toBe("create svc failed with ***");
     const createSvcExEvent = createSvcSpan?.events.find((e) => e.name === "exception");
     expect(createSvcExEvent?.attributes["exception.message"]).toBe("create svc failed with ***");
+    expect(createSvcExEvent?.attributes["exception.stacktrace"]).toBeUndefined();
     expect(JSON.stringify(createSvcSpan)).not.toContain(CONNECTOR_SECRET);
 
     // Verify recordConnectorError counter recorded all 3 failures.
