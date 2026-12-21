@@ -17,7 +17,14 @@ import {
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import { sql } from "kysely";
 import type { PgBoss } from "pg-boss";
-import { executeSyncGrant, expireGrants, failSyncGrant, revokeGrant } from "../../src/grants";
+import {
+  executeSyncGrant,
+  expireGrants,
+  failSyncGrant,
+  revokeGrant,
+  type SyncGrantDeps,
+} from "../../src/grants";
+import { recalculateOffboardingStatus } from "../../src/offboarding";
 import { createOutbox, enqueueOutboxTask, type OutboxTaskFor } from "../../src/outbox";
 import { grantLocksHeldBy, openNamedDb, waitForLockWait } from "../locks";
 
@@ -509,6 +516,13 @@ it.each([false, true])(
         tdb.ownerDb,
       );
       expect(advisoryLocks.rows).toEqual([]);
+      const closedCompensation = await tdb.appDb
+        .selectFrom("outbox_task")
+        .selectAll()
+        .where("grant_id", "=", grant.id)
+        .where("idempotency_key", "like", "%:compensate:%")
+        .executeTakeFirstOrThrow();
+      expect(closedCompensation.status).toBe("done");
       const recorded = await tdb.appDb
         .selectFrom("external_account")
         .select(["external_id", "person_id"])
@@ -580,6 +594,18 @@ it.each([false, true])(
         );
         expect(tokenActive).toBe(true);
       } else {
+        await tdb.appDb
+          .updateTable("outbox_task")
+          .set({
+            status: "failed",
+            last_error: "Revoke failed",
+            result: { kind: "permanent", code: "group_missing" },
+            finished_at: clock.now(),
+          })
+          .where("id", "=", closedCompensation.id)
+          .execute();
+        expect(recorded).toEqual({ external_id: "service-bot", person_id: null });
+        expect(createCalls).toBe(1);
         const replacement = await tdb.appDb
           .insertInto("access_grant")
           .values({
@@ -602,23 +628,6 @@ it.each([false, true])(
             grantStatus: "pending",
           }),
         )) as OutboxTaskFor<"sync_grant">;
-        await expect(executeSyncGrant(ctx, replacementTask, deps)).rejects.toMatchObject({
-          kind: "retryable",
-          code: "service_credential_exists",
-        });
-        expect(recorded).toEqual({ external_id: "service-bot", person_id: null });
-        expect(createCalls).toBe(1);
-        const compensation = await tdb.appDb
-          .selectFrom("outbox_task")
-          .select("id")
-          .where("grant_id", "=", grant.id)
-          .where("idempotency_key", "like", "%:compensate:%")
-          .executeTakeFirstOrThrow();
-        await tdb.appDb
-          .updateTable("outbox_task")
-          .set({ status: "done" })
-          .where("id", "=", compensation.id)
-          .execute();
         expect(await executeSyncGrant(ctx, replacementTask, deps)).toMatchObject({
           status: "active",
         });
@@ -1991,3 +2000,1324 @@ it.each(["returned", "lost", "commit-failed", "cleanup-failed", "replacement"])(
   },
   20_000,
 );
+
+it("reconciles an active replacement when a delayed concurrent revoke removes its membership", async () => {
+  const person = await tdb.ownerDb
+    .insertInto("person")
+    .values({
+      login: "sync.f1",
+      full_name: "Sync F1",
+      email: "sync.f1@example.com",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const system = await tdb.ownerDb
+    .insertInto("target_system")
+    .values({ code: "sync-f1", name: "Sync F1", connector_type: "keycloak", mark: 0 })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const entitlement = await tdb.ownerDb
+    .insertInto("entitlement")
+    .values({
+      system_id: system.id,
+      code: "sync-f1",
+      name: "Sync F1",
+      external_ref: JSON.stringify({ object: "/f1" }),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await tdb.ownerDb
+    .insertInto("external_account")
+    .values({
+      system_id: system.id,
+      person_id: person.id,
+      external_id: "f1-user",
+      login: "sync.f1",
+    })
+    .execute();
+  const grant = await tdb.ownerDb
+    .insertInto("access_grant")
+    .values({
+      person_id: person.id,
+      entitlement_id: entitlement.id,
+      origin: "import",
+      status: "revoking",
+      revoke_reason: "manual",
+      valid_from: clock.now(),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const firstTask = (await tdb.appDb.transaction().execute((trx) =>
+    enqueueOutboxTask(trx, boss, {
+      operation: "sync_grant",
+      grantId: grant.id,
+      grantStatus: "revoking",
+    }),
+  )) as OutboxTaskFor<"sync_grant">;
+  const secondTask = (await tdb.appDb.transaction().execute((trx) =>
+    enqueueOutboxTask(trx, boss, {
+      operation: "sync_grant",
+      grantId: grant.id,
+      idempotencyKey: `sync_grant:${grant.id}:parallel-delayed-revoke`,
+    }),
+  )) as OutboxTaskFor<"sync_grant">;
+  let releaseFirst = () => {};
+  const firstGate = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+  let releaseSecond = () => {};
+  const secondGate = new Promise<void>((resolve) => {
+    releaseSecond = resolve;
+  });
+  let markFirst = () => {};
+  const firstEntered = new Promise<void>((resolve) => {
+    markFirst = resolve;
+  });
+  let markSecond = () => {};
+  const secondEntered = new Promise<void>((resolve) => {
+    markSecond = resolve;
+  });
+  let calls = 0;
+  class TwoGateRevoke extends FakeConnector {
+    override async revoke(account: ConnectorAccount, ref: ExternalRef) {
+      calls += 1;
+      if (calls === 1) {
+        markFirst();
+        await firstGate;
+      } else {
+        markSecond();
+        await secondGate;
+      }
+      return super.revoke(account, ref);
+    }
+  }
+  const connector = new TwoGateRevoke({
+    accounts: [{ externalId: "f1-user", login: "sync.f1" }],
+    groups: { "/f1": "F1" },
+    members: { "/f1": ["f1-user"] },
+  });
+  const outbox = createOutbox({ boss });
+  const deps: SyncGrantDeps = {
+    resolveConnector: () => connector,
+    outbox,
+    notify: async () => {},
+    reconcileConfig: { systems: [] },
+  };
+  const firstDb = openNamedDb(tdb.appUrl, "sync-f1-first");
+  const secondDb = openNamedDb(tdb.appUrl, "sync-f1-second");
+  const ctx = (db: DopuskDatabase) => ({
+    db,
+    clock,
+    signal: new AbortController().signal,
+    attempt: 1,
+    retryCount: 0,
+    retryLimit: 3,
+  });
+  const first = executeSyncGrant(ctx(firstDb), firstTask, deps);
+  let second: Promise<Awaited<typeof first>> | undefined;
+  try {
+    await Promise.race([firstEntered, first]);
+    second = executeSyncGrant(ctx(secondDb), secondTask, deps);
+    await secondEntered;
+    releaseFirst();
+    expect(await first).toMatchObject({ status: "revoked" });
+    const replacement = await tdb.ownerDb
+      .insertInto("access_grant")
+      .values({
+        person_id: person.id,
+        entitlement_id: entitlement.id,
+        origin: "import",
+        status: "active",
+        valid_from: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await tdb.ownerDb
+      .insertInto("access_grant_source")
+      .values({ grant_id: replacement.id })
+      .execute();
+    await connector.grant({ externalId: "f1-user" }, { object: "/f1" });
+    expect(connector.memberships.get("/f1")?.has("f1-user")).toBe(true);
+    releaseSecond();
+    expect(await second).toEqual({ status: "revoked", result: "noop" });
+    expect(connector.memberships.get("/f1")?.has("f1-user") ?? false).toBe(false);
+    const repair = await tdb.appDb
+      .selectFrom("outbox_task")
+      .selectAll()
+      .where("idempotency_key", "=", `sync_grant:${replacement.id}:reconcile:${secondTask.id}`)
+      .executeTakeFirst();
+    expect(repair).toBeDefined();
+    if (!repair) return;
+    await executeSyncGrant(
+      ctx(tdb.appDb),
+      {
+        ...secondTask,
+        id: repair.id,
+        grantId: repair.grant_id ?? secondTask.grantId,
+        idempotencyKey: repair.idempotency_key,
+        payload: repair.payload,
+      },
+      deps,
+    );
+    expect(connector.memberships.get("/f1")?.has("f1-user")).toBe(true);
+  } finally {
+    releaseFirst();
+    releaseSecond();
+    await Promise.allSettled([first, second]);
+    await Promise.all([firstDb.destroy(), secondDb.destroy()]);
+  }
+}, 20_000);
+
+it("keeps revocation failure visible when a late grant finishes on a revoking grant", async () => {
+  const person = await tdb.ownerDb
+    .insertInto("person")
+    .values({
+      login: "sync.f3",
+      full_name: "Sync F3",
+      email: "sync.f3@example.com",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const system = await tdb.ownerDb
+    .insertInto("target_system")
+    .values({ code: "sync-f3", name: "Sync F3", connector_type: "keycloak", mark: 0 })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const entitlement = await tdb.ownerDb
+    .insertInto("entitlement")
+    .values({
+      system_id: system.id,
+      code: "sync-f3",
+      name: "Sync F3",
+      external_ref: JSON.stringify({ object: "/f3" }),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await tdb.ownerDb
+    .insertInto("external_account")
+    .values({
+      system_id: system.id,
+      person_id: person.id,
+      external_id: "f3-user",
+      login: "sync.f3",
+    })
+    .execute();
+  const grant = await tdb.ownerDb
+    .insertInto("access_grant")
+    .values({
+      person_id: person.id,
+      entitlement_id: entitlement.id,
+      origin: "import",
+      status: "pending",
+      valid_from: clock.now(),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await tdb.ownerDb.insertInto("access_grant_source").values({ grant_id: grant.id }).execute();
+  const lateTask = (await tdb.appDb.transaction().execute((trx) =>
+    enqueueOutboxTask(trx, boss, {
+      operation: "sync_grant",
+      grantId: grant.id,
+      grantStatus: "pending",
+    }),
+  )) as OutboxTaskFor<"sync_grant">;
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let markEntered = () => {};
+  const entered = new Promise<void>((resolve) => {
+    markEntered = resolve;
+  });
+  class F3Connector extends FakeConnector {
+    override async grant(account: ConnectorAccount, ref: ExternalRef) {
+      markEntered();
+      await gate;
+      return super.grant(account, ref);
+    }
+  }
+  const connector = new F3Connector({
+    accounts: [{ externalId: "f3-user", login: "sync.f3" }],
+    groups: { "/f3": "F3" },
+  });
+  const deps: SyncGrantDeps = {
+    resolveConnector: () => connector,
+    outbox: createOutbox({ boss }),
+    notify: async () => {},
+    reconcileConfig: { systems: [] },
+  };
+  const lateDb = openNamedDb(tdb.appUrl, "sync-f3-late");
+  const late = executeSyncGrant(
+    {
+      db: lateDb,
+      clock,
+      signal: new AbortController().signal,
+      attempt: 1,
+      retryCount: 0,
+      retryLimit: 3,
+    },
+    lateTask,
+    deps,
+  );
+  try {
+    await Promise.race([entered, late]);
+    const request = await tdb.appDb
+      .insertInto("request")
+      .values({
+        kind: "offboarding",
+        author_id: person.id,
+        beneficiary_id: person.id,
+        justification: "Offboarding",
+        status: "in_progress",
+        created_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await tdb.ownerDb
+      .updateTable("person")
+      .set({ status: "disabled", disabled_at: clock.now() })
+      .where("id", "=", person.id)
+      .execute();
+    await tdb.ownerDb
+      .updateTable("access_grant")
+      .set({ status: "revoking", revoke_reason: "offboarding" })
+      .where("id", "=", grant.id)
+      .execute();
+    const revokeTask = (await tdb.appDb.transaction().execute((trx) =>
+      enqueueOutboxTask(trx, boss, {
+        operation: "sync_grant",
+        grantId: grant.id,
+        idempotencyKey: `sync_grant:${grant.id}:revoking:${request.id}`,
+      }),
+    )) as OutboxTaskFor<"sync_grant">;
+    release();
+    expect(await late).toEqual({ status: "revoking", result: "noop" });
+    expect(connector.memberships.get("/f3")?.has("f3-user") ?? false).toBe(false);
+    expect(
+      await tdb.appDb
+        .selectFrom("outbox_task")
+        .select("id")
+        .where("grant_id", "=", grant.id)
+        .where("idempotency_key", "like", "%:compensate:%")
+        .execute(),
+    ).toEqual([]);
+    await tdb.appDb
+      .updateTable("outbox_task")
+      .set({
+        status: "failed",
+        last_error: "Revoke failed",
+        result: { kind: "permanent", code: "group_missing" },
+        finished_at: clock.now(),
+      })
+      .where("id", "=", revokeTask.id)
+      .execute();
+    const events: string[] = [];
+    await tdb.appDb.transaction().execute((trx) =>
+      failSyncGrant(
+        trx,
+        revokeTask,
+        { kind: "permanent", code: "group_missing", message: "Revoke failed" },
+        {
+          notify: async (_trx, event) => {
+            events.push(event.event);
+          },
+        },
+        { clock },
+      ),
+    );
+    expect(events).toEqual(["revoke.failed"]);
+    expect(
+      await tdb.appDb
+        .selectFrom("audit_event")
+        .select("id")
+        .where("action", "=", "grant.failed")
+        .where("object_id", "=", grant.id)
+        .execute(),
+    ).toHaveLength(1);
+    expect(
+      (
+        await tdb.appDb
+          .selectFrom("access_grant")
+          .select("status")
+          .where("id", "=", grant.id)
+          .executeTakeFirstOrThrow()
+      ).status,
+    ).toBe("revoking");
+    expect(
+      await tdb.appDb
+        .transaction()
+        .execute((trx) => recalculateOffboardingStatus(trx, person.id, clock.now())),
+    ).toBe("failed");
+  } finally {
+    release();
+    await Promise.allSettled([late]);
+    await lateDb.destroy();
+  }
+}, 20_000);
+
+it("settles a revoking service grant from its compensation task and reports revoke failure", async () => {
+  const owner = await tdb.ownerDb
+    .insertInto("person")
+    .values({
+      login: "sync.f3s.owner",
+      full_name: "Owner F3S",
+      email: "sync.f3s.owner@example.com",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const person = await tdb.ownerDb
+    .insertInto("person")
+    .values({
+      login: "sync.f3s.service",
+      full_name: "Service F3S",
+      kind: "service",
+      owner_id: owner.id,
+      purpose: "Automation",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const system = await tdb.ownerDb
+    .insertInto("target_system")
+    .values({ code: "sync-f3s", name: "Sync F3S", connector_type: "keycloak", mark: 0 })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const entitlement = await tdb.ownerDb
+    .insertInto("entitlement")
+    .values({
+      system_id: system.id,
+      code: "sync-f3s",
+      name: "Sync F3S",
+      external_ref: JSON.stringify({ object: "/f3s" }),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const grant = await tdb.ownerDb
+    .insertInto("access_grant")
+    .values({
+      person_id: person.id,
+      entitlement_id: entitlement.id,
+      origin: "import",
+      status: "pending",
+      valid_from: clock.now(),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await tdb.ownerDb.insertInto("access_grant_source").values({ grant_id: grant.id }).execute();
+  const lateTask = (await tdb.appDb.transaction().execute((trx) =>
+    enqueueOutboxTask(trx, boss, {
+      operation: "sync_grant",
+      grantId: grant.id,
+      grantStatus: "pending",
+    }),
+  )) as OutboxTaskFor<"sync_grant">;
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let markEntered = () => {};
+  const entered = new Promise<void>((resolve) => {
+    markEntered = resolve;
+  });
+  let revokeCalls = 0;
+  class F3ServiceConnector extends FakeConnector {
+    async createServiceAccount() {
+      markEntered();
+      await gate;
+      return {
+        result: "changed" as const,
+        account: { externalId: "f3s-bot" },
+        credentialId: "f3s-credential",
+        expiresAt: new Date("2027-01-01T00:00:00.000Z"),
+      };
+    }
+    override async revoke() {
+      revokeCalls += 1;
+      if (revokeCalls === 1) {
+        throw new ConnectorError("retryable", "system_unavailable", "Revoke unavailable");
+      }
+      return { result: "changed" as const };
+    }
+  }
+  const connector = new F3ServiceConnector({
+    capabilities: ["credentials"],
+    groups: { "/f3s": "F3S" },
+  });
+  const deps: SyncGrantDeps = {
+    resolveConnector: () => connector,
+    outbox: createOutbox({ boss }),
+    notify: async () => {},
+    reconcileConfig: { systems: [] },
+  };
+  const lateDb = openNamedDb(tdb.appUrl, "sync-f3s-late");
+  const ctx = {
+    db: lateDb,
+    clock,
+    signal: new AbortController().signal,
+    attempt: 1,
+    retryCount: 0,
+    retryLimit: 3,
+  };
+  const late = executeSyncGrant(ctx, lateTask, deps);
+  try {
+    await Promise.race([entered, late]);
+    await tdb.ownerDb
+      .updateTable("access_grant")
+      .set({ status: "revoking", revoke_reason: "manual" })
+      .where("id", "=", grant.id)
+      .execute();
+    const revokeTask = (await tdb.appDb.transaction().execute((trx) =>
+      enqueueOutboxTask(trx, boss, {
+        operation: "sync_grant",
+        grantId: grant.id,
+        idempotencyKey: `sync_grant:${grant.id}:revoking:manual`,
+      }),
+    )) as OutboxTaskFor<"sync_grant">;
+    release();
+    await expect(late).rejects.toMatchObject({ kind: "retryable" });
+    const compensation = await tdb.appDb
+      .selectFrom("outbox_task")
+      .selectAll()
+      .where("grant_id", "=", grant.id)
+      .where("idempotency_key", "like", "%:compensate:%")
+      .executeTakeFirstOrThrow();
+    expect(compensation.id > revokeTask.id).toBe(true);
+    expect(compensation.status).toBe("queued");
+    await tdb.appDb
+      .updateTable("outbox_task")
+      .set({
+        status: "failed",
+        last_error: "Revoke failed",
+        result: { kind: "permanent", code: "group_missing" },
+        finished_at: clock.now(),
+      })
+      .where("id", "=", revokeTask.id)
+      .execute();
+    const events: string[] = [];
+    await tdb.appDb.transaction().execute((trx) =>
+      failSyncGrant(
+        trx,
+        revokeTask,
+        { kind: "permanent", code: "group_missing", message: "Revoke failed" },
+        {
+          notify: async (_trx, event) => {
+            events.push(event.event);
+          },
+        },
+        { clock },
+      ),
+    );
+    expect(events).toEqual(["revoke.failed"]);
+    expect(
+      await tdb.appDb
+        .selectFrom("audit_event")
+        .select("id")
+        .where("action", "=", "grant.failed")
+        .where("object_id", "=", grant.id)
+        .execute(),
+    ).toHaveLength(1);
+    expect(
+      await executeSyncGrant(
+        ctx,
+        {
+          ...lateTask,
+          id: compensation.id,
+          idempotencyKey: compensation.idempotency_key,
+          payload: compensation.payload,
+        },
+        deps,
+      ),
+    ).toMatchObject({ status: "revoked" });
+    expect(
+      (
+        await tdb.appDb
+          .selectFrom("access_grant")
+          .select("status")
+          .where("id", "=", grant.id)
+          .executeTakeFirstOrThrow()
+      ).status,
+    ).toBe("revoked");
+    expect(revokeCalls).toBe(2);
+  } finally {
+    release();
+    await Promise.allSettled([late]);
+    await lateDb.destroy();
+  }
+}, 20_000);
+
+it("reconciles an external level change when the level item is cancelled before the retry", async () => {
+  const person = await tdb.ownerDb
+    .insertInto("person")
+    .values({
+      login: "sync.f4",
+      full_name: "Level F4",
+      email: "sync.f4@example.com",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const system = await tdb.ownerDb
+    .insertInto("target_system")
+    .values({ code: "sync-f4", name: "Level F4", connector_type: "gitlab", mark: 0 })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const entitlement = await tdb.ownerDb
+    .insertInto("entitlement")
+    .values({
+      system_id: system.id,
+      code: "sync-f4",
+      name: "Level F4",
+      external_ref: JSON.stringify({
+        object: "group:f4",
+        level: "developer",
+        maxLevel: "maintainer",
+      }),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await tdb.ownerDb
+    .insertInto("external_account")
+    .values({ system_id: system.id, person_id: person.id, external_id: "f4-user" })
+    .execute();
+  const grant = await tdb.ownerDb
+    .insertInto("access_grant")
+    .values({
+      person_id: person.id,
+      entitlement_id: entitlement.id,
+      origin: "import",
+      status: "active",
+      valid_from: clock.now(),
+      level: "developer",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await tdb.ownerDb
+    .insertInto("access_grant_source")
+    .values({ grant_id: grant.id, level: "developer" })
+    .execute();
+  const request = await tdb.appDb
+    .insertInto("request")
+    .values({
+      kind: "access",
+      author_id: person.id,
+      beneficiary_id: person.id,
+      justification: "Adjust access",
+      status: "in_progress",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const item = await tdb.appDb
+    .insertInto("request_item")
+    .values({
+      request_id: request.id,
+      entitlement_id: entitlement.id,
+      kind: "level",
+      grant_id: grant.id,
+      status: "approved",
+      level: "maintainer",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const task = (await tdb.appDb.transaction().execute((trx) =>
+    enqueueOutboxTask(trx, boss, {
+      operation: "sync_grant",
+      grantId: grant.id,
+      idempotencyKey: `sync_grant:${grant.id}:level:${item.id}`,
+    }),
+  )) as OutboxTaskFor<"sync_grant">;
+  let calls = 0;
+  let externalLevel = "developer";
+  class F4Connector extends FakeConnector {
+    override async grant(_account: ConnectorAccount, _ref: ExternalRef, options?: GrantOptions) {
+      calls += 1;
+      externalLevel = options?.level ?? externalLevel;
+      if (calls === 1) {
+        throw new ConnectorError("retryable", "system_unavailable", "Response lost");
+      }
+      return { result: "changed" as const };
+    }
+  }
+  const connector = new F4Connector({
+    accounts: [{ externalId: "f4-user" }],
+    groups: { "group:f4": "F4" },
+  });
+  const deps: SyncGrantDeps = {
+    resolveConnector: () => connector,
+    outbox: createOutbox({ boss }),
+    notify: async () => {},
+    reconcileConfig: { systems: [] },
+  };
+  const ctx = {
+    db: tdb.appDb,
+    clock,
+    signal: new AbortController().signal,
+    attempt: 1,
+    retryCount: 0,
+    retryLimit: 3,
+  };
+  await expect(executeSyncGrant(ctx, task, deps)).rejects.toMatchObject({ kind: "retryable" });
+  expect(externalLevel).toBe("maintainer");
+  await tdb.appDb
+    .updateTable("request_item")
+    .set({ status: "cancelled", cancel_reason: "author_cancelled" })
+    .where("id", "=", item.id)
+    .execute();
+  const stored = await tdb.appDb
+    .selectFrom("outbox_task")
+    .select("payload")
+    .where("id", "=", task.id)
+    .executeTakeFirstOrThrow();
+  expect(await executeSyncGrant(ctx, { ...task, payload: stored.payload }, deps)).toEqual({
+    status: "active",
+    result: "noop",
+  });
+  expect(externalLevel).toBe("maintainer");
+  const repair = await tdb.appDb
+    .selectFrom("outbox_task")
+    .selectAll()
+    .where("idempotency_key", "=", `sync_grant:${grant.id}:reconcile:${task.id}`)
+    .executeTakeFirst();
+  expect(repair).toBeDefined();
+  if (!repair) return;
+  const cleared = await tdb.appDb
+    .selectFrom("outbox_task")
+    .select("payload")
+    .where("id", "=", task.id)
+    .executeTakeFirstOrThrow();
+  expect(cleared.payload).toEqual({});
+  await executeSyncGrant(
+    ctx,
+    { ...task, id: repair.id, idempotencyKey: repair.idempotency_key, payload: repair.payload },
+    deps,
+  );
+  expect(externalLevel).toBe("developer");
+}, 20_000);
+
+it("waits for a worker revocation on the service lock before creating a replacement token", async () => {
+  const owner = await tdb.ownerDb
+    .insertInto("person")
+    .values({
+      login: "sync.f5.owner",
+      full_name: "Owner F5",
+      email: "sync.f5.owner@example.com",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const person = await tdb.ownerDb
+    .insertInto("person")
+    .values({
+      login: "sync.f5.service",
+      full_name: "Service F5",
+      kind: "service",
+      owner_id: owner.id,
+      purpose: "Automation",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const system = await tdb.ownerDb
+    .insertInto("target_system")
+    .values({ code: "sync-f5", name: "Sync F5", connector_type: "keycloak", mark: 0 })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const firstEntitlement = await tdb.ownerDb
+    .insertInto("entitlement")
+    .values({
+      system_id: system.id,
+      code: "sync-f5-one",
+      name: "Sync F5 One",
+      external_ref: JSON.stringify({ object: "/f5-one" }),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const secondEntitlement = await tdb.ownerDb
+    .insertInto("entitlement")
+    .values({
+      system_id: system.id,
+      code: "sync-f5-two",
+      name: "Sync F5 Two",
+      external_ref: JSON.stringify({ object: "/f5-two" }),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const account = await tdb.ownerDb
+    .insertInto("external_account")
+    .values({
+      system_id: system.id,
+      person_id: person.id,
+      external_id: "f5-bot",
+      login: "f5-bot",
+      created_by_dopusk: true,
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const firstGrant = await tdb.ownerDb
+    .insertInto("access_grant")
+    .values({
+      person_id: person.id,
+      entitlement_id: firstEntitlement.id,
+      origin: "import",
+      status: "revoking",
+      revoke_reason: "manual",
+      valid_from: clock.now(),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await tdb.ownerDb
+    .insertInto("service_credential")
+    .values({
+      grant_id: firstGrant.id,
+      external_account_id: account.id,
+      external_id: "f5-credential",
+      expires_at: new Date("2027-01-01T00:00:00.000Z"),
+    })
+    .execute();
+  const revokeTask = (await tdb.appDb.transaction().execute((trx) =>
+    enqueueOutboxTask(trx, boss, {
+      operation: "sync_grant",
+      grantId: firstGrant.id,
+      idempotencyKey: `sync_grant:${firstGrant.id}:revoking:manual`,
+    }),
+  )) as OutboxTaskFor<"sync_grant">;
+  const secondGrant = await tdb.ownerDb
+    .insertInto("access_grant")
+    .values({
+      person_id: person.id,
+      entitlement_id: secondEntitlement.id,
+      origin: "import",
+      status: "pending",
+      valid_from: clock.now(),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await tdb.ownerDb
+    .insertInto("access_grant_source")
+    .values({ grant_id: secondGrant.id })
+    .execute();
+  const grantTask = (await tdb.appDb.transaction().execute((trx) =>
+    enqueueOutboxTask(trx, boss, {
+      operation: "sync_grant",
+      grantId: secondGrant.id,
+      grantStatus: "pending",
+    }),
+  )) as OutboxTaskFor<"sync_grant">;
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let markEntered = () => {};
+  const entered = new Promise<void>((resolve) => {
+    markEntered = resolve;
+  });
+  let createCalls = 0;
+  class F5Connector extends FakeConnector {
+    async createServiceAccount() {
+      createCalls += 1;
+      return {
+        result: "changed" as const,
+        account: { externalId: "f5-bot-new" },
+        credentialId: "f5-credential-new",
+        expiresAt: new Date("2027-01-01T00:00:00.000Z"),
+      };
+    }
+    override async revoke() {
+      markEntered();
+      await gate;
+      return { result: "changed" as const };
+    }
+  }
+  const connector = new F5Connector({
+    capabilities: ["credentials"],
+    accounts: [{ externalId: "f5-bot", login: "f5-bot" }],
+    groups: { "/f5-one": "F5 One", "/f5-two": "F5 Two" },
+  });
+  const deps: SyncGrantDeps = {
+    resolveConnector: () => connector,
+    outbox: createOutbox({ boss }),
+    notify: async () => {},
+    reconcileConfig: { systems: [] },
+  };
+  const revokeDb = openNamedDb(tdb.appUrl, "sync-f5-revoke");
+  const grantDb = openNamedDb(tdb.appUrl, "sync-f5-grant");
+  const ctx = (db: DopuskDatabase) => ({
+    db,
+    clock,
+    signal: new AbortController().signal,
+    attempt: 1,
+    retryCount: 0,
+    retryLimit: 3,
+  });
+  const revokeSync = executeSyncGrant(ctx(revokeDb), revokeTask, deps);
+  let grantSync: Promise<unknown> | undefined;
+  let settled = false;
+  try {
+    await Promise.race([entered, revokeSync]);
+    grantSync = executeSyncGrant(ctx(grantDb), grantTask, deps).then(
+      (value) => value,
+      (error: unknown) => error,
+    );
+    void grantSync.then(() => {
+      settled = true;
+    });
+    expect(
+      await waitForLockWait({
+        observer: tdb.ownerDb,
+        waiter: "sync-f5-grant",
+        blocker: "sync-f5-revoke",
+        settled: () => settled,
+      }),
+    ).toBe("waited");
+    release();
+    expect(await revokeSync).toMatchObject({ status: "revoked" });
+    expect(await grantSync).toMatchObject({ status: "active" });
+    expect(
+      (
+        await tdb.appDb
+          .selectFrom("access_grant")
+          .select("status")
+          .where("id", "=", secondGrant.id)
+          .executeTakeFirstOrThrow()
+      ).status,
+    ).toBe("active");
+    expect(createCalls).toBe(1);
+    expect(
+      await tdb.appDb
+        .selectFrom("service_credential")
+        .select("id")
+        .where("grant_id", "=", secondGrant.id)
+        .where("revoked_at", "is", null)
+        .execute(),
+    ).toHaveLength(1);
+    expect(
+      await tdb.appDb
+        .selectFrom("service_credential")
+        .select("revoked_at")
+        .where("grant_id", "=", firstGrant.id)
+        .executeTakeFirstOrThrow(),
+    ).not.toEqual({ revoked_at: null });
+  } finally {
+    release();
+    await Promise.allSettled([revokeSync, grantSync]);
+    await Promise.all([revokeDb.destroy(), grantDb.destroy()]);
+  }
+}, 20_000);
+
+it("flushes committed audit logs when finishCompensation fails after a phase commit", async () => {
+  const f6Clock = new ManualClock("2026-11-02T09:00:00.000Z");
+  const expiresAt = new Date(f6Clock.now().getTime() + 60_000);
+  const person = await tdb.ownerDb
+    .insertInto("person")
+    .values({
+      login: "sync.f6.phase",
+      full_name: "Sync F6 Phase",
+      email: "sync.f6.phase@example.com",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const system = await tdb.ownerDb
+    .insertInto("target_system")
+    .values({
+      code: "sync-f6-phase",
+      name: "Sync F6 Phase",
+      connector_type: "keycloak",
+      mark: 0,
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const entitlement = await tdb.ownerDb
+    .insertInto("entitlement")
+    .values({
+      system_id: system.id,
+      code: "sync-f6-phase",
+      name: "Sync F6 Phase",
+      reconcile_mode: "enforce",
+      external_ref: JSON.stringify({ object: "/f6-phase" }),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await tdb.ownerDb
+    .insertInto("external_account")
+    .values({
+      system_id: system.id,
+      person_id: person.id,
+      external_id: "f6-phase-user",
+      login: "sync.f6.phase",
+    })
+    .execute();
+  const grant = await tdb.ownerDb
+    .insertInto("access_grant")
+    .values({
+      person_id: person.id,
+      entitlement_id: entitlement.id,
+      origin: "import",
+      status: "pending",
+      valid_from: f6Clock.now(),
+      expires_at: expiresAt,
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await tdb.ownerDb.insertInto("access_grant_source").values({ grant_id: grant.id }).execute();
+  const task = (await tdb.appDb.transaction().execute((trx) =>
+    enqueueOutboxTask(trx, boss, {
+      operation: "sync_grant",
+      grantId: grant.id,
+      grantStatus: "pending",
+    }),
+  )) as OutboxTaskFor<"sync_grant">;
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let markEntered = () => {};
+  const entered = new Promise<void>((resolve) => {
+    markEntered = resolve;
+  });
+  class F6Connector extends FakeConnector {
+    override async grant(account: ConnectorAccount, ref: ExternalRef) {
+      markEntered();
+      await gate;
+      return super.grant(account, ref);
+    }
+    override async revoke(): Promise<never> {
+      throw new ConnectorError("retryable", "system_unavailable", "Cleanup unavailable");
+    }
+  }
+  const connector = new F6Connector({
+    accounts: [{ externalId: "f6-phase-user", login: "sync.f6.phase" }],
+    groups: { "/f6-phase": "F6 Phase" },
+  });
+  const logged: { message: string; details?: unknown }[] = [];
+  const deps: SyncGrantDeps = {
+    resolveConnector: () => connector,
+    outbox: createOutbox({ boss }),
+    notify: async () => {},
+    reconcileConfig: {
+      systems: [{ code: "sync-f6-phase", reconcileCeiling: "enforce" }],
+    },
+    logger: {
+      info: (message, details) => {
+        logged.push({ message, details });
+      },
+    },
+  };
+  const syncDb = openNamedDb(tdb.appUrl, "sync-f6-phase");
+  const sync = executeSyncGrant(
+    {
+      db: syncDb,
+      clock: f6Clock,
+      signal: new AbortController().signal,
+      attempt: 1,
+      retryCount: 0,
+      retryLimit: 3,
+    },
+    task,
+    deps,
+  );
+  try {
+    await Promise.race([entered, sync]);
+    f6Clock.set(new Date(expiresAt.getTime() + 1000));
+    release();
+    await expect(sync).rejects.toMatchObject({ kind: "retryable" });
+    const actions = logged
+      .filter((entry) => entry.message === "audit.event")
+      .map((entry) => (entry.details as { action?: string }).action);
+    expect(actions).toContain("grant.revoked");
+    expect(
+      await tdb.appDb
+        .selectFrom("audit_event")
+        .select("id")
+        .where("action", "=", "grant.revoked")
+        .where("object_id", "=", grant.id)
+        .execute(),
+    ).toHaveLength(1);
+  } finally {
+    release();
+    await Promise.allSettled([sync]);
+    await syncDb.destroy();
+  }
+}, 20_000);
+
+it("flushes committed audit logs from a recovery transaction before rethrowing", async () => {
+  const person = await tdb.ownerDb
+    .insertInto("person")
+    .values({
+      login: "sync.f6.recovery",
+      full_name: "Sync F6 Recovery",
+      email: "sync.f6.recovery@example.com",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const system = await tdb.ownerDb
+    .insertInto("target_system")
+    .values({
+      code: "sync-f6-recovery",
+      name: "Sync F6 Recovery",
+      connector_type: "keycloak",
+      mark: 0,
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const entitlement = await tdb.ownerDb
+    .insertInto("entitlement")
+    .values({
+      system_id: system.id,
+      code: "sync-f6-recovery",
+      name: "Sync F6 Recovery",
+      reconcile_mode: "observe",
+      external_ref: JSON.stringify({ object: "/f6-recovery" }),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await tdb.ownerDb
+    .insertInto("external_account")
+    .values({
+      system_id: system.id,
+      person_id: person.id,
+      external_id: "f6-recovery-user",
+      login: "sync.f6.recovery",
+    })
+    .execute();
+  const grant = await tdb.ownerDb
+    .insertInto("access_grant")
+    .values({
+      person_id: person.id,
+      entitlement_id: entitlement.id,
+      origin: "import",
+      status: "pending",
+      valid_from: clock.now(),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await tdb.ownerDb.insertInto("access_grant_source").values({ grant_id: grant.id }).execute();
+  const task = (await tdb.appDb.transaction().execute((trx) =>
+    enqueueOutboxTask(trx, boss, {
+      operation: "sync_grant",
+      grantId: grant.id,
+      grantStatus: "pending",
+    }),
+  )) as OutboxTaskFor<"sync_grant">;
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let markEntered = () => {};
+  const entered = new Promise<void>((resolve) => {
+    markEntered = resolve;
+  });
+  class F6RecoveryConnector extends FakeConnector {
+    override async grant(): Promise<never> {
+      markEntered();
+      await gate;
+      throw new ConnectorError("retryable", "system_unavailable", "Response lost");
+    }
+  }
+  const connector = new F6RecoveryConnector({
+    accounts: [{ externalId: "f6-recovery-user", login: "sync.f6.recovery" }],
+    groups: { "/f6-recovery": "F6 Recovery" },
+  });
+  const logged: { message: string; details?: unknown }[] = [];
+  const deps: SyncGrantDeps = {
+    resolveConnector: () => connector,
+    outbox: createOutbox({ boss }),
+    notify: async () => {},
+    reconcileConfig: { systems: [] },
+    logger: {
+      info: (message, details) => {
+        logged.push({ message, details });
+      },
+    },
+  };
+  const syncDb = openNamedDb(tdb.appUrl, "sync-f6-recovery");
+  const sync = executeSyncGrant(
+    {
+      db: syncDb,
+      clock,
+      signal: new AbortController().signal,
+      attempt: 1,
+      retryCount: 0,
+      retryLimit: 3,
+    },
+    task,
+    deps,
+  );
+  try {
+    await Promise.race([entered, sync]);
+    await tdb.ownerDb
+      .updateTable("access_grant")
+      .set({ status: "revoking", revoke_reason: "expired" })
+      .where("id", "=", grant.id)
+      .execute();
+    release();
+    await expect(sync).rejects.toMatchObject({ kind: "retryable" });
+    const actions = logged
+      .filter((entry) => entry.message === "audit.event")
+      .map((entry) => (entry.details as { action?: string }).action);
+    expect(actions).toContain("grant.revoked");
+    expect(
+      (
+        await tdb.appDb
+          .selectFrom("access_grant")
+          .select("status")
+          .where("id", "=", grant.id)
+          .executeTakeFirstOrThrow()
+      ).status,
+    ).toBe("revoked");
+  } finally {
+    release();
+    await Promise.allSettled([sync]);
+    await syncDb.destroy();
+  }
+}, 20_000);
+
+it("does not revoke again on retry after a lost grant response recovered into compensation", async () => {
+  const person = await tdb.ownerDb
+    .insertInto("person")
+    .values({
+      login: "sync.f7",
+      full_name: "Sync F7",
+      email: "sync.f7@example.com",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const system = await tdb.ownerDb
+    .insertInto("target_system")
+    .values({ code: "sync-f7", name: "Sync F7", connector_type: "keycloak", mark: 0 })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const entitlement = await tdb.ownerDb
+    .insertInto("entitlement")
+    .values({
+      system_id: system.id,
+      code: "sync-f7",
+      name: "Sync F7",
+      external_ref: JSON.stringify({ object: "/f7" }),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await tdb.ownerDb
+    .insertInto("external_account")
+    .values({
+      system_id: system.id,
+      person_id: person.id,
+      external_id: "f7-user",
+      login: "sync.f7",
+    })
+    .execute();
+  const grant = await tdb.ownerDb
+    .insertInto("access_grant")
+    .values({
+      person_id: person.id,
+      entitlement_id: entitlement.id,
+      origin: "import",
+      status: "pending",
+      valid_from: clock.now(),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await tdb.ownerDb.insertInto("access_grant_source").values({ grant_id: grant.id }).execute();
+  const task = (await tdb.appDb.transaction().execute((trx) =>
+    enqueueOutboxTask(trx, boss, {
+      operation: "sync_grant",
+      grantId: grant.id,
+      grantStatus: "pending",
+    }),
+  )) as OutboxTaskFor<"sync_grant">;
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let markEntered = () => {};
+  const entered = new Promise<void>((resolve) => {
+    markEntered = resolve;
+  });
+  let revokeCalls = 0;
+  class F7Connector extends FakeConnector {
+    override async grant(account: ConnectorAccount, ref: ExternalRef): Promise<never> {
+      markEntered();
+      await gate;
+      await super.grant(account, ref);
+      throw new ConnectorError("retryable", "system_unavailable", "Response lost");
+    }
+    override async revoke(account: ConnectorAccount, ref: ExternalRef) {
+      revokeCalls += 1;
+      return super.revoke(account, ref);
+    }
+  }
+  const connector = new F7Connector({
+    accounts: [{ externalId: "f7-user", login: "sync.f7" }],
+    groups: { "/f7": "F7" },
+    members: { "/f7": ["f7-user"] },
+  });
+  const outbox = createOutbox({ boss });
+  const deps: SyncGrantDeps = {
+    resolveConnector: () => connector,
+    outbox,
+    notify: async () => {},
+    reconcileConfig: { systems: [] },
+  };
+  const syncDb = openNamedDb(tdb.appUrl, "sync-f7");
+  const revokeDb = openNamedDb(tdb.appUrl, "sync-f7-revoke");
+  const ctx = (db: DopuskDatabase) => ({
+    db,
+    clock,
+    signal: new AbortController().signal,
+    attempt: 1,
+    retryCount: 0,
+    retryLimit: 3,
+  });
+  const sync = executeSyncGrant(ctx(syncDb), task, deps);
+  try {
+    await Promise.race([entered, sync]);
+    await revokeGrant(
+      revokeDb,
+      {
+        kind: "user",
+        userId: "sync-f7-user",
+        personId: Number(person.id),
+        login: "sync.f7",
+        role: "user",
+        locale: "en",
+      },
+      Number(grant.id),
+      { giveUp: true },
+      { clock, outbox, notify: async () => {} },
+    );
+    const revokeRow = await tdb.appDb
+      .selectFrom("outbox_task")
+      .selectAll()
+      .where("grant_id", "=", grant.id)
+      .where("idempotency_key", "like", "%:revoking:%")
+      .executeTakeFirstOrThrow();
+    expect(
+      await executeSyncGrant(
+        ctx(revokeDb),
+        { ...task, id: revokeRow.id, idempotencyKey: revokeRow.idempotency_key },
+        deps,
+      ),
+    ).toMatchObject({ status: "revoked" });
+    const revokesBeforeRelease = revokeCalls;
+    release();
+    await expect(sync).rejects.toMatchObject({ kind: "retryable" });
+    expect(revokeCalls).toBe(revokesBeforeRelease + 1);
+    const afterRecovery = revokeCalls;
+    const stored = await tdb.appDb
+      .selectFrom("outbox_task")
+      .select("payload")
+      .where("id", "=", task.id)
+      .executeTakeFirstOrThrow();
+    expect(stored.payload).toEqual({});
+    const compensation = await tdb.appDb
+      .selectFrom("outbox_task")
+      .selectAll()
+      .where("grant_id", "=", grant.id)
+      .where("idempotency_key", "like", "%:compensate:%")
+      .executeTakeFirstOrThrow();
+    expect(compensation.status).toBe("done");
+    expect(await executeSyncGrant(ctx(syncDb), { ...task, payload: stored.payload }, deps)).toEqual(
+      { status: "revoked", result: "noop" },
+    );
+    expect(revokeCalls).toBe(afterRecovery);
+    expect(connector.memberships.get("/f7")?.has("f7-user") ?? false).toBe(false);
+  } finally {
+    release();
+    await Promise.allSettled([sync]);
+    await Promise.all([syncDb.destroy(), revokeDb.destroy()]);
+  }
+}, 20_000);

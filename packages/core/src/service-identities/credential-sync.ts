@@ -72,10 +72,12 @@ export async function prepareServiceCredentialGrant(
     .where("outbox_task.operation", "=", "sync_grant")
     .where(sql<boolean>`(
       outbox_task.status = 'queued' OR
-      (outbox_task.status = 'failed' AND NOT EXISTS (
+      (outbox_task.status = 'failed' AND access_grant.status <> 'revoked' AND NOT EXISTS (
         SELECT 1 FROM outbox_task recovered
-        WHERE recovered.idempotency_key = outbox_task.idempotency_key
-          AND recovered.id > outbox_task.id AND recovered.status = 'done'
+        WHERE recovered.grant_id = outbox_task.grant_id
+          AND recovered.operation = 'sync_grant'
+          AND recovered.id > outbox_task.id
+          AND recovered.status = 'done'
       ))
     )`)
     .where(sql<boolean>`outbox_task.payload @> '{"compensation":true,"service":true}'::jsonb`)

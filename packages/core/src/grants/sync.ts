@@ -21,6 +21,7 @@ import {
   type AuditLogger,
   type AuditReasonCode,
   audit,
+  discardTransactionAuditLogs,
   flushTransactionAuditLogs,
 } from "../audit";
 import { catalogAccessLevels } from "../catalog/levels";
@@ -529,13 +530,35 @@ export function isCascadeGrantSyncKey(key: string, grantId: string): boolean {
   return /^sync_grant:([0-9]+):cascade:[0-9]+$/.exec(key)?.[1] === grantId;
 }
 
+async function closeQueuedCompensationTasks(
+  trx: Transaction<DB>,
+  grantId: string,
+  now: Date,
+  options: { serviceOnly: boolean; excludeTaskId?: string },
+): Promise<void> {
+  let update = trx
+    .updateTable("outbox_task")
+    .set({ status: "done", finished_at: now })
+    .where("operation", "=", "sync_grant")
+    .where("grant_id", "=", grantId)
+    .where("status", "=", "queued")
+    .where(
+      options.serviceOnly
+        ? sql<boolean>`payload @> '{"compensation":true,"service":true}'::jsonb`
+        : sql<boolean>`payload @> '{"compensation":true}'::jsonb`,
+    );
+  if (options.excludeTaskId !== undefined) {
+    update = update.where("id", "!=", options.excludeTaskId);
+  }
+  await update.execute();
+}
+
 export async function executeSyncGrant(
   ctx: OutboxHandlerContext,
   task: OutboxTaskFor<"sync_grant">,
   deps: SyncGrantDeps,
 ): Promise<SyncGrantResult> {
   const secretValues = deps.secretValues ?? [];
-  let committedTrx: Transaction<DB> | undefined;
   let durationMetric: { durationSeconds: number; systemCode: string } | undefined;
   let expiredRevokeMetric: { durationSeconds: number; systemCode: string } | undefined;
 
@@ -548,6 +571,24 @@ export async function executeSyncGrant(
         code: "unknown",
         cause: error,
       });
+    }
+  }
+
+  async function runTransaction<T>(
+    db: DopuskDatabase,
+    run: (trx: Transaction<DB>) => Promise<T>,
+  ): Promise<T> {
+    let trx: Transaction<DB> | undefined;
+    try {
+      const result = await db.transaction().execute((transaction) => {
+        trx = transaction;
+        return run(transaction);
+      });
+      if (trx) flushTransactionAuditLogs(trx, deps.logger);
+      return result;
+    } catch (error) {
+      if (trx) discardTransactionAuditLogs(trx);
+      throw error;
     }
   }
 
@@ -658,19 +699,33 @@ export async function executeSyncGrant(
         .onConflict((conflict) => conflict.columns(["system_id", "external_id"]).doNothing())
         .execute();
     }
-    await deps.outbox.enqueue(trx, {
-      operation: "sync_grant",
-      grantId: target.grant.id,
-      idempotencyKey: `sync_grant:${target.grant.id}:compensate:${task.id}`,
-      requestedBy: task.requestedBy,
-      payload: {
-        compensation: true,
-        externalId: externalAccount.externalId,
-        login: externalAccount.login ?? null,
-        externalRef: finished.plan.target.entitlement.external_ref,
-        service: finished.plan.kind === "service",
-      },
-    });
+    const existingRevoke =
+      status === "revoking" && finished.plan.kind === "grant"
+        ? await trx
+            .selectFrom("outbox_task")
+            .select("id")
+            .where("grant_id", "=", target.grant.id)
+            .where("operation", "=", "sync_grant")
+            .where("status", "=", "queued")
+            .where("id", "!=", task.id)
+            .where("idempotency_key", "not like", "sync_grant:%:compensate:%")
+            .executeTakeFirst()
+        : undefined;
+    if (status !== "revoking" || finished.plan.kind === "service" || !existingRevoke) {
+      await deps.outbox.enqueue(trx, {
+        operation: "sync_grant",
+        grantId: target.grant.id,
+        idempotencyKey: `sync_grant:${target.grant.id}:compensate:${task.id}`,
+        requestedBy: task.requestedBy,
+        payload: {
+          compensation: true,
+          externalId: externalAccount.externalId,
+          login: externalAccount.login ?? null,
+          externalRef: finished.plan.target.entitlement.external_ref,
+          service: finished.plan.kind === "service",
+        },
+      });
+    }
     return {
       status,
       compensation: {
@@ -687,8 +742,7 @@ export async function executeSyncGrant(
     db: DopuskDatabase = ctx.db,
     serviceLocked = false,
   ) =>
-    db.transaction().execute(async (trx): Promise<SyncPhaseOutcome> => {
-      committedTrx = trx;
+    runTransaction(db, async (trx): Promise<SyncPhaseOutcome> => {
       const storedTask = await trx
         .selectFrom("outbox_task")
         .select("payload")
@@ -724,6 +778,17 @@ export async function executeSyncGrant(
           .set({ payload: sql<Json>`payload - 'syncGrantIntent'` })
           .where("id", "=", task.id)
           .execute();
+      }
+      if (finished?.plan.kind === "revoke" && grant.status === "revoked") {
+        await reconcileReplacement(trx, loaded);
+        if (intent) {
+          await trx
+            .updateTable("outbox_task")
+            .set({ payload: sql<Json>`payload - 'syncGrantIntent'` })
+            .where("id", "=", task.id)
+            .execute();
+        }
+        return { status: "revoked", result: "noop" };
       }
       if (
         !finished &&
@@ -856,34 +921,51 @@ export async function executeSyncGrant(
         const liveServiceAccount =
           task.payload.service === true &&
           (await preserveLiveServiceAccount(trx, loaded, task.payload.externalId));
-        if (finished || liveServiceAccount || (replacement && task.payload.service !== true))
+        const settlesRevoking = finished?.plan.kind === "revoke" && grant.status === "revoking";
+        if (
+          !settlesRevoking &&
+          (finished || liveServiceAccount || (replacement && task.payload.service !== true))
+        ) {
           return { status: grant.status as SyncGrantResult["status"], result: "noop" };
-        const compensationAccount: ConnectorAccount = {
-          externalId: task.payload.externalId,
-          ...(typeof task.payload.login === "string" ? { login: task.payload.login } : {}),
-        };
-        return {
-          plan: {
-            kind: "revoke",
-            connector: resolveConnector(entitlement.system_code),
-            externalRef: parseExternalRef(task.payload.externalRef as Json, entitlement.id),
-            account: compensationAccount,
-            target: loaded,
-          },
-        };
+        }
+        if (!finished && !liveServiceAccount) {
+          const compensationAccount: ConnectorAccount = {
+            externalId: task.payload.externalId,
+            ...(typeof task.payload.login === "string" ? { login: task.payload.login } : {}),
+          };
+          return {
+            plan: {
+              kind: "revoke",
+              connector: resolveConnector(entitlement.system_code),
+              externalRef: parseExternalRef(task.payload.externalRef as Json, entitlement.id),
+              account: compensationAccount,
+              target: loaded,
+            },
+          };
+        }
       }
       const levelItem =
         levelItemId === undefined
           ? undefined
           : await loadApprovedLevelChange(trx, grant.id, levelItemId);
       if (levelItemId !== undefined && (grant.status !== "active" || !levelItem)) {
-        if (finished && finished.plan.kind !== "revoke" && grant.status === "active") {
+        if (
+          ((finished && finished.plan.kind !== "revoke") || intent !== undefined) &&
+          grant.status === "active"
+        ) {
           await deps.outbox.enqueue(trx, {
             operation: "sync_grant",
             grantId: grant.id,
             idempotencyKey: `sync_grant:${grant.id}:reconcile:${task.id}`,
             requestedBy: task.requestedBy,
           });
+          if (intent !== undefined) {
+            await trx
+              .updateTable("outbox_task")
+              .set({ payload: sql<Json>`payload - 'syncGrantIntent'` })
+              .where("id", "=", task.id)
+              .execute();
+          }
         }
         return { status: grant.status as SyncGrantResult["status"], result: "noop" };
       }
@@ -1029,6 +1111,12 @@ export async function executeSyncGrant(
           .set({ status: "revoked", revoked_at: now })
           .where("id", "=", grant.id)
           .execute();
+        if (person.kind === "service") {
+          await closeQueuedCompensationTasks(trx, grant.id, now, {
+            serviceOnly: true,
+            excludeTaskId: task.id,
+          });
+        }
         await revokeGrantDevices(trx, grant.id, now);
         await revokeGrantServiceCredentials(trx, grant.id, now);
         if (connectorAccount && ancestors && person.status !== "disabled") {
@@ -1107,6 +1195,10 @@ export async function executeSyncGrant(
             code: "level_not_allowed",
           },
         );
+      }
+
+      if (person.kind === "service" && !serviceLocked) {
+        return { serviceLock: { systemId: entitlement.system_id, personId: person.id } };
       }
 
       let devices: GrantOptions["devices"] | undefined;
@@ -1402,7 +1494,7 @@ export async function executeSyncGrant(
       } catch (error) {
         await onSecretRejected?.(plan.target.entitlement.system_code, error);
         if (plan.kind === "grant") {
-          const recovery = await db.transaction().execute(async (trx) => {
+          const recovery = await runTransaction(db, async (trx) => {
             const target = await loadSyncTarget(trx, task.grantId);
             if (
               !target ||
@@ -1411,12 +1503,20 @@ export async function executeSyncGrant(
                 target.grant.status !== "failed")
             )
               return undefined;
-            return compensate(
+            const outcome = await compensate(
               trx,
               target,
               { plan, mutation: { result: "changed" } },
               target.grant.status,
             );
+            if ("compensation" in outcome) {
+              await trx
+                .updateTable("outbox_task")
+                .set({ payload: sql<Json>`payload - 'syncGrantIntent'` })
+                .where("id", "=", task.id)
+                .execute();
+            }
+            return outcome;
           });
           if (recovery && "compensation" in recovery) {
             await finishCompensation(recovery, db, onSecretRejected);
@@ -1441,9 +1541,16 @@ export async function executeSyncGrant(
       await onSecretRejected?.(systemCode, error);
       convertToTaskError(error, secretValues);
     }
-    await db.transaction().execute(async (trx) => {
+    await runTransaction(db, async (trx) => {
       const target = await loadSyncTarget(trx, task.grantId);
-      if (target) await reconcileReplacement(trx, target);
+      if (!target) return;
+      await reconcileReplacement(trx, target);
+      if (target.grant.status === "revoked" || target.grant.status === "failed") {
+        await closeQueuedCompensationTasks(trx, target.grant.id, ctx.clock.now(), {
+          serviceOnly: false,
+          excludeTaskId: task.id,
+        });
+      }
     });
     return { status: outcome.status, result: "noop" };
   }
@@ -1565,9 +1672,6 @@ export async function executeSyncGrant(
     throw new TaskError("retryable", message, { code: "account_missing" });
   }
 
-  if (committedTrx) {
-    flushTransactionAuditLogs(committedTrx, deps.logger);
-  }
   if (durationMetric) {
     deps.onApprovalToGrantingDuration?.(durationMetric.durationSeconds, durationMetric.systemCode);
   }
@@ -1655,6 +1759,7 @@ export async function failSyncGrant(
       .select("id")
       .where("grant_id", "=", loaded.grant.id)
       .where("operation", "=", "sync_grant")
+      .where("idempotency_key", "not like", "sync_grant:%:compensate:%")
       .where("id", ">", task.id)
       .limit(1)
       .executeTakeFirst();
