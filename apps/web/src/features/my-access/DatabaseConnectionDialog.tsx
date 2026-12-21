@@ -9,6 +9,8 @@ type DatabaseConnection = NonNullable<MyGrant["databaseConnection"]>;
 
 export const DATABASE_DIALOG_POPUP_CLASS = "dialog-popup database-connection-popup";
 
+type CommandBlockKind = "signIn" | "connect";
+
 interface CopyResult {
   attempt: number;
   text: string;
@@ -69,14 +71,32 @@ export function DatabaseConnectionDialog({
   onClose: () => void;
 }) {
   const { t, locale } = useI18n();
+  const { clusterId, host, port, directTls, databases, role, auth } = connection;
+  const selectedIndex = databases?.indexOf(selectedDatabase ?? "") ?? -1;
+  const databaseIndex = selectedIndex === -1 ? 0 : selectedIndex;
+  const database = databases?.[databaseIndex];
+  const signInCommand =
+    auth.method === "iam" && auth.federationId && YANDEX_CLUSTER_ID_RE.test(auth.federationId)
+      ? `yc init --federation-id=${auth.federationId}`
+      : undefined;
+  const connectCommand =
+    database !== undefined &&
+    YANDEX_CLUSTER_ID_RE.test(clusterId) &&
+    YANDEX_DATABASE_NAME_RE.test(database)
+      ? `yc managed-postgresql connect --id ${clusterId} --db=${database}`
+      : undefined;
   const topRef = useRef<HTMLDivElement | null>(null);
   const lastFocusedRef = useRef<HTMLElement | null>(null);
   const mountedRef = useRef(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const close = useCallback(() => onCloseRef.current(), []);
-  const copyAttempt = useRef(0);
-  const [copy, setCopy] = useState<CopyResult>();
+  const copyAttempt = useRef<Record<CommandBlockKind, number>>({ signIn: 0, connect: 0 });
+  const previousCommands = useRef<Record<CommandBlockKind, string | undefined>>({
+    signIn: signInCommand,
+    connect: connectCommand,
+  });
+  const [copies, setCopies] = useState<Partial<Record<CommandBlockKind, CopyResult>>>({});
 
   useEffect(() => {
     mountedRef.current = true;
@@ -106,17 +126,37 @@ export function DatabaseConnectionDialog({
     const last = lastFocusedRef.current;
     const top = topRef.current;
     if (!last || !top) return;
-    if (last.isConnected && top.contains(last)) return;
-    if (document.activeElement instanceof HTMLElement && top.contains(document.activeElement)) {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && top.contains(active) && !active.matches(":disabled")) {
       return;
     }
     top.focus({ preventScroll: true });
     lastFocusedRef.current = top;
   });
 
-  async function copyCommand(text: string) {
-    const attempt = ++copyAttempt.current;
-    setCopy(undefined);
+  useLayoutEffect(() => {
+    for (const block of ["signIn", "connect"] as const) {
+      const current = block === "signIn" ? signInCommand : connectCommand;
+      if (previousCommands.current[block] === current) continue;
+      previousCommands.current[block] = current;
+      copyAttempt.current[block] += 1;
+      setCopies((previous) => {
+        if (previous[block] === undefined) return previous;
+        const next = { ...previous };
+        delete next[block];
+        return next;
+      });
+    }
+  }, [signInCommand, connectCommand]);
+
+  async function copyCommand(block: CommandBlockKind, text: string) {
+    const attempt = ++copyAttempt.current[block];
+    setCopies((previous) => {
+      if (previous[block] === undefined) return previous;
+      const next = { ...previous };
+      delete next[block];
+      return next;
+    });
     let kind: CopyResult["kind"] = "copied";
     try {
       await navigator.clipboard.writeText(text);
@@ -124,23 +164,11 @@ export function DatabaseConnectionDialog({
       kind = "copyFailed";
     }
     const result = { attempt, text, kind };
-    if (result.attempt === copyAttempt.current && mountedRef.current) setCopy(result);
+    if (result.attempt === copyAttempt.current[block] && mountedRef.current) {
+      setCopies((previous) => ({ ...previous, [block]: result }));
+    }
   }
 
-  const { clusterId, host, port, directTls, databases, role, auth } = connection;
-  const selectedIndex = databases?.indexOf(selectedDatabase ?? "") ?? -1;
-  const databaseIndex = selectedIndex === -1 ? 0 : selectedIndex;
-  const database = databases?.[databaseIndex];
-  const signInCommand =
-    auth.method === "iam" && auth.federationId && YANDEX_CLUSTER_ID_RE.test(auth.federationId)
-      ? `yc init --federation-id=${auth.federationId}`
-      : undefined;
-  const connectCommand =
-    database !== undefined &&
-    YANDEX_CLUSTER_ID_RE.test(clusterId) &&
-    YANDEX_DATABASE_NAME_RE.test(database)
-      ? `yc managed-postgresql connect --id ${clusterId} --db=${database}`
-      : undefined;
   const commandUnavailable = (
     <p className="mu m-0 wrap-anywhere">{t("myAccess.connection.commandUnavailable")}</p>
   );
@@ -248,8 +276,8 @@ export function DatabaseConnectionDialog({
                   <CommandBlock
                     command={signInCommand}
                     copyLabel={t("myAccess.connection.copySignInAria")}
-                    copy={copy}
-                    onCopy={copyCommand}
+                    copy={copies.signIn}
+                    onCopy={(text) => copyCommand("signIn", text)}
                   />
                 ) : (
                   commandUnavailable
@@ -280,8 +308,8 @@ export function DatabaseConnectionDialog({
                   <CommandBlock
                     command={connectCommand}
                     copyLabel={t("myAccess.connection.copyConnectAria")}
-                    copy={copy}
-                    onCopy={copyCommand}
+                    copy={copies.connect}
+                    onCopy={(text) => copyCommand("connect", text)}
                   />
                 ) : (
                   commandUnavailable

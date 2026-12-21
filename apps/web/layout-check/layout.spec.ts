@@ -216,10 +216,23 @@ async function measureLayout(page: Page) {
 
 const LONG_DATABASE_HOST = `c-${"a".repeat(63)}.rw.mdb.yandexcloud.net`;
 const LONG_DATABASE_NAME = `orders_${"b".repeat(55)}`;
+const LONG_DATABASE_RESOURCE = `Service${"W".repeat(90)}`;
+
+interface GrantResponseControls {
+  passwordCanOrder: boolean;
+  includeOrdersGrant: boolean;
+  advanceClock: (milliseconds: number) => void;
+}
+
+declare global {
+  interface Window {
+    __grantResponseControls?: GrantResponseControls;
+  }
+}
 
 async function installLongDatabaseValues(page: Page) {
   await page.addInitScript(
-    ({ host, database }) => {
+    ({ host, database, resource }) => {
       const originalFetch = window.fetch.bind(window);
       const patchedFetch = async (...args: Parameters<typeof fetch>) => {
         const response = await originalFetch(...args);
@@ -230,11 +243,13 @@ async function installLongDatabaseValues(page: Page) {
           const payload = (await response.clone().json()) as {
             items?: Array<{
               id?: number;
+              entitlement?: { name?: string };
               databaseConnection?: { host?: string; databases?: string[] };
             }>;
           };
           const target = payload.items?.find((item) => item.id === 119);
-          if (target?.databaseConnection) {
+          if (target?.databaseConnection && target.entitlement) {
+            target.entitlement.name = resource;
             target.databaseConnection.host = host;
             target.databaseConnection.databases = [database, `${database}_second`];
             return new Response(JSON.stringify(payload), {
@@ -248,8 +263,69 @@ async function installLongDatabaseValues(page: Page) {
       };
       window.fetch = Object.assign(patchedFetch, window.fetch);
     },
-    { host: LONG_DATABASE_HOST, database: LONG_DATABASE_NAME },
+    { host: LONG_DATABASE_HOST, database: LONG_DATABASE_NAME, resource: LONG_DATABASE_RESOURCE },
   );
+}
+
+async function installMutableGrantResponses(page: Page) {
+  await page.addInitScript(() => {
+    const nativeNow = Date.now.bind(Date);
+    let clockOffset = 0;
+    Date.now = () => nativeNow() + clockOffset;
+    const controls: GrantResponseControls = {
+      passwordCanOrder: true,
+      includeOrdersGrant: true,
+      advanceClock: (milliseconds) => {
+        clockOffset += milliseconds;
+      },
+    };
+    window.__grantResponseControls = controls;
+    const originalFetch = window.fetch.bind(window);
+    const patchedFetch = async (...args: Parameters<typeof fetch>) => {
+      const response = await originalFetch(...args);
+      const input = args[0];
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (response.ok && url.includes("/api/grants/mine") && !url.includes("history=true")) {
+        const payload = (await response.clone().json()) as {
+          items?: Array<{
+            id?: number;
+            databaseConnection?: { auth?: { method?: string; canOrder?: boolean } };
+          }>;
+        };
+        if (payload.items) {
+          if (!controls.includeOrdersGrant) {
+            payload.items = payload.items.filter((item) => item.id !== 119);
+          }
+          for (const item of payload.items) {
+            if (item.id === 120 && item.databaseConnection?.auth?.method === "password") {
+              item.databaseConnection.auth.canOrder = controls.passwordCanOrder;
+            }
+          }
+          return new Response(JSON.stringify(payload), {
+            status: response.status,
+            statusText: response.statusText,
+            headers: response.headers,
+          });
+        }
+      }
+      return response;
+    };
+    window.fetch = Object.assign(patchedFetch, window.fetch);
+  });
+}
+
+async function updateGrantsInBackground(
+  page: Page,
+  changes: Partial<Pick<GrantResponseControls, "passwordCanOrder" | "includeOrdersGrant">>,
+) {
+  await page.evaluate((next) => {
+    const controls = window.__grantResponseControls;
+    if (!controls) throw new Error("Grant response controls are not installed");
+    Object.assign(controls, next);
+    controls.advanceClock(31_000);
+    window.dispatchEvent(new Event("offline"));
+    window.dispatchEvent(new Event("online"));
+  }, changes);
 }
 
 function databaseRow(page: Page, resourceName: string) {
@@ -305,11 +381,16 @@ async function measureDialogTelemetry(page: Page) {
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
     if (!dialog) throw new Error("No open dialog");
     const box = dialog.getBoundingClientRect();
-    const buttons = [...dialog.querySelectorAll<HTMLElement>("button")].map((button) => ({
-      label: button.textContent?.trim() || button.getAttribute("aria-label") || "",
-      height: button.getBoundingClientRect().height,
-      width: button.getBoundingClientRect().width,
-    }));
+    const targets = [...dialog.querySelectorAll<HTMLElement>("button, a[href], label.opt")].map(
+      (target) => {
+        const bounds = target.getBoundingClientRect();
+        return {
+          label: target.textContent?.trim() || target.getAttribute("aria-label") || target.tagName,
+          height: bounds.height,
+          width: bounds.width,
+        };
+      },
+    );
     const labels = [...dialog.querySelectorAll<HTMLElement>(".opt > span")].map((label) => ({
       text: label.textContent ?? "",
       clipped: label.scrollWidth > label.clientWidth + 1,
@@ -317,9 +398,6 @@ async function measureDialogTelemetry(page: Page) {
     const clippedValues = [...dialog.querySelectorAll<HTMLElement>("dd, code, .opt > span")]
       .filter((element) => element.scrollWidth > element.clientWidth + 1)
       .map((element) => element.textContent?.slice(0, 60) ?? "");
-    const optHeights = [...dialog.querySelectorAll<HTMLElement>(".opt")].map(
-      (option) => option.getBoundingClientRect().height,
-    );
     return {
       box: {
         left: box.left,
@@ -332,10 +410,9 @@ async function measureDialogTelemetry(page: Page) {
       viewport: { width: window.innerWidth, height: window.innerHeight },
       scrollable: dialog.scrollHeight > dialog.clientHeight,
       overflowY: getComputedStyle(dialog).overflowY,
-      buttons,
+      targets,
       labels,
       clippedValues,
-      optHeights,
     };
   });
 }
@@ -346,11 +423,10 @@ async function expectMobileBottomSheet(page: Page, dialog: Locator) {
   expect(Math.abs(telemetry.box.left)).toBeLessThanOrEqual(1);
   expect(Math.abs(telemetry.box.width - telemetry.viewport.width)).toBeLessThanOrEqual(1);
   expect(telemetry.overflowY).toBe("auto");
-  for (const button of telemetry.buttons) {
-    expect(button.height, `Touch target ${button.label}`).toBeGreaterThanOrEqual(44);
-  }
-  for (const height of telemetry.optHeights) {
-    expect(height, "Database option touch target").toBeGreaterThanOrEqual(44);
+  expect(telemetry.targets.length).toBeGreaterThan(0);
+  for (const target of telemetry.targets) {
+    expect(target.height, `Touch target height ${target.label}`).toBeGreaterThanOrEqual(44);
+    expect(target.width, `Touch target width ${target.label}`).toBeGreaterThanOrEqual(44);
   }
   for (const label of telemetry.labels) {
     expect(label.clipped, `Clipped option label ${label.text}`).toBe(false);
@@ -708,9 +784,9 @@ for (const language of LANGUAGES) {
         [1280, 900],
       ] as const) {
         await page.setViewportSize({ width, height });
-        const trigger = connectTrigger(page, "Orders read-only", catalog);
+        const trigger = connectTrigger(page, LONG_DATABASE_RESOURCE, catalog);
         await trigger.scrollIntoViewIfNeeded();
-        const baseline = await measureDatabaseRowGeometry(page, "Orders read-only");
+        const baseline = await measureDatabaseRowGeometry(page, LONG_DATABASE_RESOURCE);
         expect(baseline.hasDetails).toBe(false);
         expect(baseline.rowHeight).toBeGreaterThan(0);
         expect(baseline.nextTop).not.toBeNull();
@@ -719,10 +795,11 @@ for (const language of LANGUAGES) {
         const dialog = page.getByRole("dialog", { name: catalog["myAccess.connection.title"] });
         await expect(dialog).toBeVisible();
         await expect(page.getByRole("dialog")).toHaveCount(1);
+        await expect(dialog.getByText(LONG_DATABASE_RESOURCE, { exact: true })).toBeVisible();
         await expect(dialog.getByText(LONG_DATABASE_HOST, { exact: true }).first()).toBeVisible();
         await expect(dialog.getByText(LONG_DATABASE_NAME, { exact: true }).first()).toBeVisible();
 
-        const opened = await measureDatabaseRowGeometry(page, "Orders read-only");
+        const opened = await measureDatabaseRowGeometry(page, LONG_DATABASE_RESOURCE);
         expect(opened.hasDetails).toBe(false);
         expect(Math.abs(opened.rowHeight - baseline.rowHeight)).toBeLessThanOrEqual(1);
         expect(Math.abs((opened.nextTop ?? 0) - (baseline.nextTop ?? 0))).toBeLessThanOrEqual(1);
@@ -770,7 +847,7 @@ for (const language of LANGUAGES) {
       }
 
       await page.setViewportSize({ width: 390, height: 844 });
-      const trigger = connectTrigger(page, "Orders read-only", catalog);
+      const trigger = connectTrigger(page, LONG_DATABASE_RESOURCE, catalog);
       await trigger.scrollIntoViewIfNeeded();
       await trigger.focus();
       await page.keyboard.press("Enter");
@@ -822,6 +899,55 @@ for (const language of LANGUAGES) {
       await expect(page.getByRole("dialog")).toHaveCount(0);
       const search = page.getByRole("searchbox", { name: catalog["myAccess.searchAria"] });
       await expect(search).toBeFocused();
+    });
+
+    test("/access How to connect restores focus inside the dialog when Get password becomes disabled", async ({
+      page,
+    }) => {
+      await installMutableGrantResponses(page);
+      await openDemoPage(page, "/access", 390, catalog, 844);
+      const archiveTrigger = connectTrigger(page, "Archive read-only", catalog);
+      await archiveTrigger.click();
+      const dialog = page.getByRole("dialog", { name: catalog["myAccess.connection.title"] });
+      await expect(dialog).toBeVisible();
+      const getPassword = dialog.getByRole("button", {
+        name: catalog["myAccess.databasePassword.title"],
+        exact: true,
+      });
+      await expect(getPassword).toBeEnabled();
+      await getPassword.focus();
+      await expect(getPassword).toBeFocused();
+
+      await updateGrantsInBackground(page, { passwordCanOrder: false });
+
+      await expect(getPassword).toBeDisabled();
+      await expect(dialog.locator(".database-connection-body")).toBeFocused();
+      expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe("BODY");
+    });
+
+    test("/access How to connect closes when the grant disappears and stays closed when it returns", async ({
+      page,
+    }) => {
+      await installMutableGrantResponses(page);
+      await openDemoPage(page, "/access", 390, catalog, 844);
+      const trigger = connectTrigger(page, "Orders read-only", catalog);
+      await trigger.click();
+      await expect(
+        page.getByRole("dialog", { name: catalog["myAccess.connection.title"] }),
+      ).toBeVisible();
+
+      await updateGrantsInBackground(page, { includeOrdersGrant: false });
+
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(connectTrigger(page, "Orders read-only", catalog)).toHaveCount(0);
+      await expect(
+        page.getByRole("searchbox", { name: catalog["myAccess.searchAria"] }),
+      ).toBeFocused();
+
+      await updateGrantsInBackground(page, { includeOrdersGrant: true });
+
+      await expect(trigger).toBeVisible();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
     });
 
     for (const width of [1024, 1280]) {

@@ -11,6 +11,11 @@
     overflow-wrap: anywhere;
   }
 
+  .database-connection-popup .dialog-desc {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
   .database-connection-popup .opt > span:last-child {
     min-width: 0;
     overflow-wrap: anywhere;
@@ -40,6 +45,13 @@
 
     .database-connection-popup .opt {
       min-height: var(--size-44);
+    }
+
+    .database-connection-popup .dl a[href] {
+      display: inline-flex;
+      align-items: center;
+      min-height: var(--size-44);
+      min-width: var(--size-44);
     }
   }
 }

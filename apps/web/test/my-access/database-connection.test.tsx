@@ -636,6 +636,27 @@ describe("My access: How to connect on a database grant", () => {
     );
   });
 
+  it("closes the dialog when the grant disappears and stays closed when it returns", async () => {
+    let items = [mdbGrant(), plainGrant()];
+    const { queryClient } = renderMyAccess(() => items);
+    await openConnectionDialog();
+
+    items = [plainGrant()];
+    await refresh(queryClient);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByText("Orders read-only")).toBeNull();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("searchbox", { name: "Filter my access" }),
+      ),
+    );
+
+    items = [mdbGrant(), plainGrant()];
+    await refresh(queryClient);
+    expect(await findConnectionButton()).toBeDefined();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("closes the dialog when the grant is revoked and never reopens it when it returns", async () => {
     let items = [mdbGrant(), plainGrant()];
     const { queryClient } = renderMyAccess(() => items);
@@ -951,6 +972,83 @@ describe("My access: How to connect on a database grant", () => {
     ]);
   });
 
+  it("clears a connect copy status when switching away and back without copying again", async () => {
+    stubClipboard(vi.fn().mockResolvedValue(undefined));
+    renderMyAccess([mdbGrant()]);
+    const { view } = await openConnectionDialog();
+
+    fireEvent.click(view.getByRole("button", { name: "Copy connect command" }));
+    await waitFor(() => expect(connectStatus(view).textContent).toBe("Command copied"));
+    fireEvent.click(view.getByRole("radio", { name: "billing" }));
+    expect(connectStatus(view).textContent).toBe("");
+    fireEvent.click(view.getByRole("radio", { name: "orders" }));
+
+    expect(view.getAllByRole("status").map((region) => region.textContent)).toEqual(["", ""]);
+  });
+
+  it("keeps the sign-in copy status when only the database changes", async () => {
+    stubClipboard(vi.fn().mockResolvedValue(undefined));
+    renderMyAccess([mdbGrant()]);
+    const { view } = await openConnectionDialog();
+
+    fireEvent.click(view.getByRole("button", { name: "Copy sign-in command" }));
+    await waitFor(() => expect(view.getAllByRole("status")[0]?.textContent).toBe("Command copied"));
+    fireEvent.click(view.getByRole("button", { name: "Copy connect command" }));
+    await waitFor(() => expect(connectStatus(view).textContent).toBe("Command copied"));
+    fireEvent.click(view.getByRole("radio", { name: "billing" }));
+
+    expect(view.getAllByRole("status").map((region) => region.textContent)).toEqual([
+      "Command copied",
+      "",
+    ]);
+  });
+
+  it.each(["resolve", "reject"])(
+    "ignores a late connect copy that %ss after the command changed and returned",
+    async (outcome) => {
+      const pendingCopy = Promise.withResolvers<void>();
+      stubClipboard(vi.fn().mockReturnValue(pendingCopy.promise));
+      renderMyAccess([mdbGrant()]);
+      const { view } = await openConnectionDialog();
+
+      fireEvent.click(view.getByRole("button", { name: "Copy connect command" }));
+      fireEvent.click(view.getByRole("radio", { name: "billing" }));
+      fireEvent.click(view.getByRole("radio", { name: "orders" }));
+      await act(async () => {
+        if (outcome === "resolve") pendingCopy.resolve();
+        else pendingCopy.reject(new Error("denied"));
+        await Promise.resolve();
+      });
+
+      expect(view.getAllByRole("status").map((region) => region.textContent)).toEqual(["", ""]);
+    },
+  );
+
+  it("clears the sign-in copy status when the federation changes and returns", async () => {
+    stubClipboard(vi.fn().mockResolvedValue(undefined));
+    let items = [mdbGrant()];
+    const { queryClient } = renderMyAccess(() => items);
+    const { view } = await openConnectionDialog();
+    fireEvent.click(view.getByRole("button", { name: "Copy sign-in command" }));
+    await waitFor(() => expect(view.getAllByRole("status")[0]?.textContent).toBe("Command copied"));
+
+    items = [
+      mdbGrant({
+        databaseConnection: connection({
+          auth: { method: "iam", login: LOGIN, federationId: "bpf00000000000000001" },
+        }),
+      }),
+    ];
+    await refresh(queryClient);
+    await view.findByText("yc init --federation-id=bpf00000000000000001");
+    expect(view.getAllByRole("status")[0]?.textContent).toBe("");
+
+    items = [mdbGrant()];
+    await refresh(queryClient);
+    await view.findByText(`yc init --federation-id=${FEDERATION_ID}`);
+    expect(view.getAllByRole("status")[0]?.textContent).toBe("");
+  });
+
   it("only confirms the sign-in copy when returning to a previously copied database", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     stubClipboard(writeText);
@@ -975,7 +1073,7 @@ describe("My access: How to connect on a database grant", () => {
     ]);
   });
 
-  it("replaces a successful sign-in copy status with a failed connect copy status", async () => {
+  it("keeps a successful sign-in copy status beside a failed connect copy status", async () => {
     stubClipboard(
       vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("denied")),
     );
@@ -988,7 +1086,7 @@ describe("My access: How to connect on a database grant", () => {
     await view.findByText("Clipboard unavailable. Select and copy the command.");
 
     expect(view.getAllByRole("status").map((region) => region.textContent)).toEqual([
-      "",
+      "Command copied",
       "Clipboard unavailable. Select and copy the command.",
     ]);
   });
@@ -1160,6 +1258,30 @@ describe("My access: How to connect on a database grant", () => {
     personId += 1;
     await queryClient.invalidateQueries({ queryKey: ["me"] });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("moves focus to the dialog when a focused action becomes disabled on refresh", async () => {
+    let items = [passwordGrant()];
+    const { queryClient } = renderMyAccess(() => items);
+    const { dialog, view } = await openConnectionDialog();
+    const getPassword = view.getByRole("button", { name: "Get password" });
+    getPassword.focus();
+    expect(document.activeElement).toBe(getPassword);
+
+    items = [
+      passwordGrant({
+        databaseConnection: {
+          ...connection(),
+          auth: { method: "password", login: "dopusk_example", canOrder: false },
+        },
+      }),
+    ];
+    await refresh(queryClient);
+
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    expect(getPassword.hasAttribute("disabled")).toBe(true);
+    const top = dialog.querySelector<HTMLElement>(".database-connection-body");
+    await waitFor(() => expect(document.activeElement).toBe(top));
   });
 
   it("returns focus inside the dialog when a focused control disappears on refresh", async () => {
