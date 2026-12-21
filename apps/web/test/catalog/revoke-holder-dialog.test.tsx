@@ -14,10 +14,12 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
+import { useState } from "react";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { HoldersTab } from "../../src/features/resource-card/HoldersTab";
+import { RevokeHolderDialog } from "../../src/features/resource-card/RevokeHolderDialog";
 import { I18nProvider } from "../../src/lib/i18n";
 import { createQueryClient } from "../../src/lib/query";
 import { resetMockState } from "../../src/mocks/controller";
@@ -548,5 +550,378 @@ describe("@dopusk/web holder revocation cache updates (#646)", () => {
     await screen.findByText("Access revoking · Holder One");
     expect(invalidateSpy).toHaveBeenCalled();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("disables row revoke during pending refetch after peer-approval 200 and re-enables once refetch settles", async () => {
+    let posts = 0;
+    let reads = 0;
+    let releaseRefetch: (() => void) | undefined;
+    const refetchPending = new Promise<void>((resolve) => {
+      releaseRefetch = resolve;
+    });
+    mockServer.use(
+      ...mockCardContext(),
+      http.get("*/api/entitlements/10/holders", async () => {
+        reads += 1;
+        if (reads > 1) await refetchPending;
+        return HttpResponse.json({
+          items: [{ ...holder(303, "Holder Peer Pending"), status: "active" }],
+          nextCursor: null,
+        });
+      }),
+      http.post("*/api/grants/:id/revoke", ({ params }) => {
+        posts += 1;
+        if (posts > 1) {
+          return HttpResponse.json(
+            { code: "conflict", message: "This access is already requested for the recipient" },
+            { status: 409 },
+          );
+        }
+        return HttpResponse.json({
+          id: Number(params.id),
+          status: "active",
+          revokeReason: "manual",
+          requestId: 711,
+        });
+      }),
+    );
+
+    const queryClient = renderHolders();
+    await screen.findByText("Holder Peer Pending");
+    const dialog = await openRevokeDialog("Holder Peer Pending");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Revoke access" }));
+
+    try {
+      await waitFor(() => expect(reads).toBe(2));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      await screen.findByText("Revocation request #711 sent · Holder Peer Pending");
+      expect(screen.queryByText("Access revoking · Holder Peer Pending")).toBeNull();
+      expect(
+        queryClient.getQueryData<HoldersInfiniteData>(HOLDERS_INFINITE_KEY)?.pages[0]?.items[0]
+          ?.status,
+      ).toBe("active");
+
+      const revokeButton = within(rowFor("Holder Peer Pending")).getByRole<HTMLButtonElement>(
+        "button",
+        { name: "Revoke" },
+      );
+      expect(revokeButton.disabled).toBe(true);
+      fireEvent.click(revokeButton);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(posts).toBe(1);
+    } finally {
+      releaseRefetch?.();
+    }
+
+    await waitFor(() =>
+      expect(
+        within(rowFor("Holder Peer Pending")).getByRole<HTMLButtonElement>("button", {
+          name: "Revoke",
+        }).disabled,
+      ).toBe(false),
+    );
+    expect(posts).toBe(1);
+  });
+
+  it("disables row revoke while refetch is pending after a synchronous setQueriesData throw", async () => {
+    let posts = 0;
+    let reads = 0;
+    let holderStatus: EntitlementHolder["status"] = "active";
+    let releaseRefetch: (() => void) | undefined;
+    const refetchPending = new Promise<void>((resolve) => {
+      releaseRefetch = resolve;
+    });
+    mockServer.use(
+      ...mockCardContext(),
+      http.get("*/api/entitlements/10/holders", async () => {
+        reads += 1;
+        if (reads > 1) await refetchPending;
+        return HttpResponse.json({
+          items: [{ ...holder(303, "Holder Cache Throw"), status: holderStatus }],
+          nextCursor: null,
+        });
+      }),
+      http.post("*/api/grants/:id/revoke", ({ params }) => {
+        posts += 1;
+        if (posts > 1) {
+          return HttpResponse.json(
+            { code: "conflict", message: "The access is no longer active" },
+            { status: 409 },
+          );
+        }
+        holderStatus = "revoking";
+        return HttpResponse.json({
+          id: Number(params.id),
+          status: "revoking",
+          revokeReason: "manual",
+        });
+      }),
+    );
+
+    const queryClient = renderHolders();
+    await screen.findByText("Holder Cache Throw");
+    const dialog = await openRevokeDialog("Holder Cache Throw");
+    vi.spyOn(queryClient, "setQueriesData").mockImplementation(() => {
+      throw new Error("cache write failed");
+    });
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Revoke access" }));
+
+    try {
+      await waitFor(() => expect(reads).toBe(2));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      await screen.findByText("Access revoking · Holder Cache Throw");
+      expect(screen.queryByRole("alert")).toBeNull();
+
+      const revokeButton = within(rowFor("Holder Cache Throw")).getByRole<HTMLButtonElement>(
+        "button",
+        { name: "Revoke" },
+      );
+      expect(revokeButton.disabled).toBe(true);
+      fireEvent.click(revokeButton);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(posts).toBe(1);
+    } finally {
+      releaseRefetch?.();
+    }
+
+    await waitFor(() =>
+      expect(
+        within(rowFor("Holder Cache Throw")).queryByRole("button", { name: "Revoke" }),
+      ).toBeNull(),
+    );
+    expect(within(rowFor("Holder Cache Throw")).getByText("Revoking")).toBeDefined();
+    expect(posts).toBe(1);
+  });
+
+  it("keeps other active holder rows revocable while one grant is awaiting refetch", async () => {
+    const postedGrantIds: number[] = [];
+    let reads = 0;
+    let releaseFirstRefetch: (() => void) | undefined;
+    const firstRefetchPending = new Promise<void>((resolve) => {
+      releaseFirstRefetch = resolve;
+    });
+    const statuses = new Map<number, EntitlementHolder["status"]>([
+      [303, "active"],
+      [304, "active"],
+    ]);
+
+    mockServer.use(
+      ...mockCardContext(),
+      http.get("*/api/entitlements/10/holders", async () => {
+        reads += 1;
+        if (reads === 2) await firstRefetchPending;
+        return HttpResponse.json({
+          items: [
+            { ...holder(303, "Holder Alpha"), status: statuses.get(303) ?? "active" },
+            { ...holder(304, "Holder Beta"), status: statuses.get(304) ?? "active" },
+          ],
+          nextCursor: null,
+        });
+      }),
+      http.post("*/api/grants/:id/revoke", ({ params }) => {
+        const id = Number(params.id);
+        postedGrantIds.push(id);
+        if (id === 303) {
+          return HttpResponse.json({
+            id,
+            status: "active",
+            revokeReason: "manual",
+            requestId: 711,
+          });
+        }
+        statuses.set(id, "revoking");
+        return HttpResponse.json({
+          id,
+          status: "revoking",
+          revokeReason: "manual",
+        });
+      }),
+    );
+
+    renderHolders();
+    await screen.findByText("Holder Alpha");
+    const firstDialog = await openRevokeDialog("Holder Alpha");
+    fireEvent.click(within(firstDialog).getByRole("button", { name: "Revoke access" }));
+
+    try {
+      await waitFor(() => expect(reads).toBe(2));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      await screen.findByText("Revocation request #711 sent · Holder Alpha");
+
+      expect(
+        within(rowFor("Holder Alpha")).getByRole<HTMLButtonElement>("button", { name: "Revoke" })
+          .disabled,
+      ).toBe(true);
+      expect(
+        within(rowFor("Holder Beta")).getByRole<HTMLButtonElement>("button", { name: "Revoke" })
+          .disabled,
+      ).toBe(false);
+
+      const secondDialog = await openRevokeDialog("Holder Beta");
+      fireEvent.click(within(secondDialog).getByRole("button", { name: "Revoke access" }));
+
+      await waitFor(() => expect(postedGrantIds).toEqual([303, 304]));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      await screen.findByText("Access revoking · Holder Beta");
+    } finally {
+      releaseFirstRefetch?.();
+    }
+
+    await waitFor(() =>
+      expect(
+        within(rowFor("Holder Alpha")).getByRole<HTMLButtonElement>("button", { name: "Revoke" })
+          .disabled,
+      ).toBe(false),
+    );
+    expect(within(rowFor("Holder Beta")).queryByRole("button", { name: "Revoke" })).toBeNull();
+  });
+
+  it("clears the per-grant pending guard when the refetch fails", async () => {
+    let reads = 0;
+    let releaseRefetch: (() => void) | undefined;
+    const refetchPending = new Promise<void>((resolve) => {
+      releaseRefetch = resolve;
+    });
+    mockServer.use(
+      ...mockCardContext(),
+      http.get("*/api/entitlements/10/holders", async () => {
+        reads += 1;
+        if (reads > 1) {
+          await refetchPending;
+          return HttpResponse.json(
+            { code: "internal", message: "Refetch failed" },
+            { status: 500 },
+          );
+        }
+        return HttpResponse.json({
+          items: [{ ...holder(303, "Holder Failed Refetch"), status: "active" }],
+          nextCursor: null,
+        });
+      }),
+      http.post("*/api/grants/:id/revoke", ({ params }) =>
+        HttpResponse.json({
+          id: Number(params.id),
+          status: "active",
+          revokeReason: "manual",
+          requestId: 712,
+        }),
+      ),
+    );
+
+    renderHolders();
+    await screen.findByText("Holder Failed Refetch");
+    const dialog = await openRevokeDialog("Holder Failed Refetch");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Revoke access" }));
+
+    try {
+      await waitFor(() => expect(reads).toBe(2));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(
+        within(rowFor("Holder Failed Refetch")).getByRole<HTMLButtonElement>("button", {
+          name: "Revoke",
+        }).disabled,
+      ).toBe(true);
+    } finally {
+      releaseRefetch?.();
+    }
+
+    await waitFor(() =>
+      expect(
+        within(rowFor("Holder Failed Refetch")).getByRole<HTMLButtonElement>("button", {
+          name: "Revoke",
+        }).disabled,
+      ).toBe(false),
+    );
+  });
+
+  it("blocks duplicate POST in a standalone RevokeHolderDialog reopened for the same grant until refetch settles", async () => {
+    let posts = 0;
+    let releaseRefetch: (() => void) | undefined;
+    const refetchPending = new Promise<void>((resolve) => {
+      releaseRefetch = resolve;
+    });
+    const target = holder(303, "Holder Standalone");
+
+    mockServer.use(
+      http.post("*/api/grants/:id/revoke", ({ params }) => {
+        posts += 1;
+        return HttpResponse.json({
+          id: Number(params.id),
+          status: "active",
+          revokeReason: "manual",
+          requestId: 713,
+        });
+      }),
+    );
+
+    const queryClient = createQueryClient({ retry: false });
+    vi.spyOn(queryClient, "invalidateQueries").mockImplementation(() => refetchPending);
+
+    function StandaloneHarness() {
+      const [current, setCurrent] = useState<EntitlementHolder | null>(target);
+      return (
+        <>
+          <button type="button" onClick={() => setCurrent(target)}>
+            Reopen dialog
+          </button>
+          <RevokeHolderDialog
+            entitlementId={ENTITLEMENT_ID}
+            resourceName="Grafana Editor"
+            systemName="Grafana"
+            holder={current}
+            onOpenChange={(open) => {
+              if (!open) setCurrent(null);
+            }}
+          />
+        </>
+      );
+    }
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <I18nProvider initialLocale="en">
+          <ThemeProvider>
+            <ToastProvider closeLabel="Close">
+              <StandaloneHarness />
+            </ToastProvider>
+          </ThemeProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    try {
+      const firstDialog = await screen.findByRole("alertdialog");
+      fireEvent.change(within(firstDialog).getByRole("textbox", { name: "Comment" }), {
+        target: { value: "First submit" },
+      });
+      fireEvent.click(within(firstDialog).getByRole("button", { name: "Revoke access" }));
+
+      await waitFor(() => expect(posts).toBe(1));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+      fireEvent.click(screen.getByRole("button", { name: "Reopen dialog" }));
+      const reopenedDialog = await screen.findByRole("alertdialog");
+      fireEvent.change(within(reopenedDialog).getByRole("textbox", { name: "Comment" }), {
+        target: { value: "Duplicate submit while refetch pending" },
+      });
+      fireEvent.click(within(reopenedDialog).getByRole("button", { name: "Revoke access" }));
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(queryClient.isMutating()).toBe(0);
+      expect(posts).toBe(1);
+      expect(screen.getByRole("alertdialog")).toBe(reopenedDialog);
+    } finally {
+      releaseRefetch?.();
+    }
+
+    await act(async () => {
+      await refetchPending;
+    });
+    const reopenedDialog = screen.getByRole("alertdialog");
+    fireEvent.click(within(reopenedDialog).getByRole("button", { name: "Revoke access" }));
+    await waitFor(() => expect(posts).toBe(2));
   });
 });

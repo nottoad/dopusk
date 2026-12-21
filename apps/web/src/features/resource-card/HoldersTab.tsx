@@ -19,7 +19,7 @@ import {
 } from "@dopusk/ui";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import {
@@ -70,7 +70,36 @@ export function HoldersTab({
   const { data: settings } = useEffectiveSettings();
   const [revokeTarget, setRevokeTarget] = useState<EntitlementHolder | null>(null);
   const [levelTarget, setLevelTarget] = useState<EntitlementHolder | null>(null);
+  const [pendingRevokeGrantIds, setPendingRevokeGrantIds] = useState<ReadonlySet<number>>(
+    () => new Set(),
+  );
+  const mountedRef = useRef(true);
   const getHolderKey = useCallback((holder: EntitlementHolder) => holder.grantId, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const handleRevokeAccepted = useCallback((grantId: number, refetchDone: Promise<unknown>) => {
+    setPendingRevokeGrantIds((prev) => {
+      if (prev.has(grantId)) return prev;
+      const next = new Set(prev);
+      next.add(grantId);
+      return next;
+    });
+    void refetchDone.finally(() => {
+      if (!mountedRef.current) return;
+      setPendingRevokeGrantIds((prev) => {
+        if (!prev.has(grantId)) return prev;
+        const next = new Set(prev);
+        next.delete(grantId);
+        return next;
+      });
+    });
+  }, []);
 
   const {
     query: holdersQuery,
@@ -212,6 +241,7 @@ export function HoldersTab({
             if (!canRevoke || holder.status !== "active") {
               return null;
             }
+            const isRevokePending = pendingRevokeGrantIds.has(holder.grantId);
             return (
               <span className="acts">
                 {hasAlternateLevel(detail, holder.level) ? (
@@ -219,7 +249,14 @@ export function HoldersTab({
                     {t("myAccess.level.action")}
                   </Button>
                 ) : null}
-                <Button variant="danger" size="sm" onClick={() => setRevokeTarget(holder)}>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  disabled={isRevokePending}
+                  onClick={() => {
+                    if (!isRevokePending) setRevokeTarget(holder);
+                  }}
+                >
                   {t("resourceCard.action.revoke")}
                 </Button>
               </span>
@@ -230,7 +267,17 @@ export function HoldersTab({
     }
 
     return baseCols;
-  }, [canRevoke, canRetryRevoke, detail, locale, me, referenceTimeMs, settings, t]);
+  }, [
+    canRevoke,
+    canRetryRevoke,
+    detail,
+    locale,
+    me,
+    pendingRevokeGrantIds,
+    referenceTimeMs,
+    settings,
+    t,
+  ]);
 
   const table = useTable({
     features: holdersTableFeatures,
@@ -384,6 +431,7 @@ export function HoldersTab({
         onOpenChange={(open) => {
           if (!open) setRevokeTarget(null);
         }}
+        onRevokeAccepted={handleRevokeAccepted}
       />
     </>
   );

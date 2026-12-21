@@ -59,6 +59,7 @@ export interface RevokeHolderDialogProps {
   systemName: string;
   holder: EntitlementHolder | null;
   onOpenChange: (open: boolean) => void;
+  onRevokeAccepted?: (grantId: number, refetchDone: Promise<unknown>) => void;
 }
 
 export function RevokeHolderDialog({
@@ -67,12 +68,14 @@ export function RevokeHolderDialog({
   systemName,
   holder,
   onOpenChange,
+  onRevokeAccepted,
 }: RevokeHolderDialogProps) {
   const { t, locale } = useI18n();
   const toast = useToast();
   const queryClient = useQueryClient();
   const revokeMutation = useMutation(revokeGrantMutationOptions());
   const submittingRef = useRef(false);
+  const pendingGrantIdsRef = useRef<Set<number>>(new Set());
   const [submitting, setSubmitting] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
 
@@ -98,7 +101,9 @@ export function RevokeHolderDialog({
       },
     },
     onSubmit: async ({ value }) => {
-      if (!holder || submittingRef.current) return;
+      if (!holder || submittingRef.current || pendingGrantIdsRef.current.has(holder.grantId)) {
+        return;
+      }
       submittingRef.current = true;
       setSubmitting(true);
       setServerError(null);
@@ -114,12 +119,14 @@ export function RevokeHolderDialog({
         setServerError(getErrorDisplay(err, locale).description);
         return;
       }
+      const acceptedGrantId = holder.grantId;
+      pendingGrantIdsRef.current.add(acceptedGrantId);
       const requestId = result.requestId;
       if (requestId === undefined && result.status === "revoking") {
         try {
           queryClient.setQueriesData<unknown>(
             { queryKey: ["catalog", "holders", entitlementId] },
-            (prev: unknown) => markHoldersRevoking(prev, holder.grantId),
+            (prev: unknown) => markHoldersRevoking(prev, acceptedGrantId),
           );
         } catch {
           // The server already accepted the revocation; a local cache sync failure must not report it as failed.
@@ -134,7 +141,7 @@ export function RevokeHolderDialog({
       if (requestId !== undefined) {
         invalidationKeys.push(requestKeys.all);
       }
-      void Promise.allSettled(
+      const refetchDone = Promise.allSettled(
         invalidationKeys.map((queryKey) => {
           try {
             return queryClient.invalidateQueries({ queryKey });
@@ -142,7 +149,10 @@ export function RevokeHolderDialog({
             return Promise.resolve();
           }
         }),
-      );
+      ).finally(() => {
+        pendingGrantIdsRef.current.delete(acceptedGrantId);
+      });
+      onRevokeAccepted?.(acceptedGrantId, refetchDone);
       onOpenChange(false);
       if (requestId !== undefined) {
         toast.showSuccess(
