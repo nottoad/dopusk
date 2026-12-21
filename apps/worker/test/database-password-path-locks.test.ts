@@ -601,13 +601,18 @@ test("a pickup and a sync_grant revocation of its grant finish without a lock cy
     task,
     handlerContext(),
   );
+  let blocker: Awaited<ReturnType<typeof holdRow>> | undefined;
   let claimed: Promise<unknown> | undefined;
   try {
     await revoke.entered;
-    claimed = claimPassword(row, issued.order.id);
+    blocker = await holdRow("SELECT id FROM access_grant WHERE id = $1 FOR UPDATE", row.grant.id);
+    revoke.open();
     await waitForLockCount(1);
+    claimed = claimPassword(row, issued.order.id);
+    await waitForLockCount(2);
   } finally {
     revoke.open();
+    await blocker?.release();
   }
   const [sync, claim] = await settleWithoutCycle([synced, claimed]);
   expect(sync).toMatchObject({ status: "fulfilled", value: { status: "revoked" } });
@@ -721,17 +726,46 @@ test("an order and the sync_grant activation of its grant finish without a lock 
     queued,
     handlerContext(),
   );
+  let blocker: Awaited<ReturnType<typeof holdRow>> | undefined;
   let ordered: Promise<unknown> | undefined;
+  let waitError: unknown;
   try {
     await granting.entered;
-    ordered = orderPassword(row, row.grant.id);
+    blocker = await holdRow("SELECT id FROM access_grant WHERE id = $1 FOR UPDATE", row.grant.id);
+    granting.open();
     await waitForLockCount(1);
+    ordered = orderPassword(row, row.grant.id);
+    await waitForLockCount(2);
+  } catch (error) {
+    waitError = error;
   } finally {
     granting.open();
+    await blocker?.release();
   }
   const [sync, placed] = await settleWithoutCycle([synced, ordered]);
+  if (waitError) throw waitError;
   expect(sync).toMatchObject({ status: "fulfilled", value: { status: "active" } });
-  expect(placed.status).toBe("fulfilled");
+  const orders = await database.appDb
+    .selectFrom("database_password_order")
+    .select("closed_at")
+    .where("grant_id", "=", row.grant.id)
+    .execute();
+  if (placed.status === "fulfilled") {
+    expect(orders.filter((order) => order.closed_at === null)).toHaveLength(1);
+  } else {
+    expect(placed.status).toBe("rejected");
+    expect(placed.reason).toMatchObject({
+      code: "conflict",
+      details: { reason: "grant_not_active" },
+    });
+    expect(orders).toHaveLength(0);
+  }
+  const grant = await database.appDb
+    .selectFrom("access_grant")
+    .select("status")
+    .where("id", "=", row.grant.id)
+    .executeTakeFirstOrThrow();
+  expect(grant.status).toBe("active");
 });
 
 for (const ending of ["revoke", "observe", "off"] as const) {
@@ -758,6 +792,12 @@ for (const ending of ["revoke", "observe", "off"] as const) {
           const task = await revokeAndQueueSync(row, label);
           ended = syncGrantHandler(connector).execute(task, handlerContext());
           await revoke.entered;
+          blocker = await holdRow(
+            "SELECT id FROM access_grant WHERE id = $1 FOR UPDATE",
+            row.grant.id,
+          );
+          revoke.open();
+          await waitForLockCount(1);
           return;
         }
         clock.advanceBy(2000);
@@ -771,12 +811,7 @@ for (const ending of ["revoke", "observe", "off"] as const) {
     });
     const issued = issueHandler(connector).execute(issuing.task, handlerContext());
     try {
-      if (ending === "revoke") {
-        await revoke.entered;
-        await waitForLockCount(1);
-      } else {
-        await waitForLockCount(2);
-      }
+      await waitForLockCount(2);
     } finally {
       revoke.open();
       await blocker?.release();

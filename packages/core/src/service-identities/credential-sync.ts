@@ -3,11 +3,10 @@ import {
   type Connector,
   ConnectorError,
   type ExternalRef,
-  type MutationResult,
   type ServiceAccountResult,
 } from "@dopusk/connector-kit";
 import type { DB } from "@dopusk/db";
-import type { Transaction } from "kysely";
+import { sql, type Transaction } from "kysely";
 import { clearPasswordAccountInstance } from "../external-accounts/set-person";
 import { TaskError } from "../outbox";
 
@@ -54,26 +53,42 @@ function convertServiceCredentialError(error: unknown, secretValues: readonly st
   throw new TaskError("retryable", redactSecrets(message, secretValues), { cause: error });
 }
 
-// Returns undefined only when the service identity already has a manually linked non-token-bot
+// Returns false only when the service identity already has a manually linked non-token-bot
 // account, so the caller continues through connector.grant. Token-bot accounts never fall back to
 // connector.grant: at most one unrevoked service credential may exist per service identity in a
 // system, and after revocation a new grant issues a new bot and rebinds external_account.
-export async function syncServiceCredentialGrant(
+export async function prepareServiceCredentialGrant(
   input: SyncServiceCredentialInput,
-): Promise<MutationResult | undefined> {
-  const {
-    trx,
-    connector,
-    externalRef,
-    grant,
-    entitlement,
-    person,
-    existingAccount,
-    targetLevel,
-    now,
-    secretValues,
-    onSecretRejected,
-  } = input;
+): Promise<boolean> {
+  const { trx, connector, grant, entitlement, person, existingAccount } = input;
+
+  const cleanup = await trx
+    .selectFrom("outbox_task")
+    .innerJoin("access_grant", "access_grant.id", "outbox_task.grant_id")
+    .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
+    .select("outbox_task.id")
+    .where("access_grant.person_id", "=", person.id)
+    .where("entitlement.system_id", "=", entitlement.system_id)
+    .where("outbox_task.operation", "=", "sync_grant")
+    .where(sql<boolean>`(
+      outbox_task.status = 'queued' OR
+      (outbox_task.status = 'failed' AND access_grant.status <> 'revoked' AND NOT EXISTS (
+        SELECT 1 FROM outbox_task recovered
+        WHERE recovered.grant_id = outbox_task.grant_id
+          AND recovered.operation = 'sync_grant'
+          AND recovered.id > outbox_task.id
+          AND recovered.status = 'done'
+          AND recovered.payload @> '{"compensation":true,"service":true}'::jsonb
+          AND recovered.payload->>'externalId' = outbox_task.payload->>'externalId'
+      ))
+    )`)
+    .where(sql<boolean>`outbox_task.payload @> '{"compensation":true,"service":true}'::jsonb`)
+    .executeTakeFirst();
+  if (cleanup) {
+    throw new TaskError("retryable", "A service credential revocation is pending", {
+      code: "service_credential_exists",
+    });
+  }
 
   if (existingAccount !== undefined) {
     const lockedAccount = await trx
@@ -93,7 +108,7 @@ export async function syncServiceCredentialGrant(
       : [];
 
     if (accountCredentials.length === 0) {
-      return undefined;
+      return false;
     }
 
     const activeOtherGrant = accountCredentials.find(
@@ -122,6 +137,27 @@ export async function syncServiceCredentialGrant(
     );
   }
 
+  return true;
+}
+
+export async function createServiceCredentialGrant(
+  input: Omit<SyncServiceCredentialInput, "trx" | "now" | "existingAccount">,
+): Promise<ServiceAccountResult> {
+  const {
+    connector,
+    externalRef,
+    grant,
+    entitlement,
+    person,
+    targetLevel,
+    secretValues,
+    onSecretRejected,
+  } = input;
+  if (!connector.createServiceAccount) {
+    throw new TaskError("permanent", "Connector does not support service credentials", {
+      code: "account_missing",
+    });
+  }
   let provisioned: ServiceAccountResult;
   try {
     provisioned = await connector.createServiceAccount(externalRef, {
@@ -134,6 +170,15 @@ export async function syncServiceCredentialGrant(
     await onSecretRejected?.(entitlement.system_code, error);
     convertServiceCredentialError(error, secretValues);
   }
+
+  return provisioned;
+}
+
+async function bindServiceCredentialAccount(
+  input: SyncServiceCredentialInput,
+  provisioned: ServiceAccountResult,
+): Promise<string> {
+  const { trx, entitlement, person, existingAccount, now } = input;
 
   // Rebind to a newly created bot by detaching the previous revoked bot first so
   // external_account_person_uq is preserved while historical service_credential FKs stay intact.
@@ -194,6 +239,16 @@ export async function syncServiceCredentialGrant(
     externalAccountId = inserted.id;
   }
 
+  return externalAccountId;
+}
+
+export async function commitServiceCredentialGrant(
+  input: SyncServiceCredentialInput,
+  provisioned: ServiceAccountResult,
+): Promise<void> {
+  const { trx, grant, now } = input;
+  const externalAccountId = await bindServiceCredentialAccount(input, provisioned);
+
   const existingCredential = await trx
     .selectFrom("service_credential")
     .select(["id", "external_account_id", "external_id", "expires_at"])
@@ -236,8 +291,6 @@ export async function syncServiceCredentialGrant(
       .where("id", "=", existingCredential.id)
       .execute();
   }
-
-  return { result: provisioned.result };
 }
 
 export async function revokeGrantServiceCredentials(

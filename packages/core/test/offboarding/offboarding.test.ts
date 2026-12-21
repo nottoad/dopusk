@@ -828,168 +828,170 @@ systems:
   });
 
   it("completes offboarding without deadlock when sync_grant is in flight inside connector.grant", async () => {
-    for (const releaseDelayMs of [200, 1600]) {
-      const target = await createPersonWithUser({
-        login: `inflight.${releaseDelayMs}`,
-        fullName: `Inflight User ${releaseDelayMs}`,
-        email: `inflight.${releaseDelayMs}@example.com`,
-      });
+    const target = await createPersonWithUser({
+      login: "inflight.user",
+      fullName: "Inflight User",
+      email: "inflight@example.com",
+    });
 
-      await db
-        .insertInto("external_account")
-        .values({
-          system_id: kcSystemId,
-          external_id: `kc-inflight-${releaseDelayMs}`,
-          login: `inflight.${releaseDelayMs}`,
-          person_id: target.personId,
-        })
-        .execute();
+    await db
+      .insertInto("external_account")
+      .values({
+        system_id: kcSystemId,
+        external_id: "kc-inflight",
+        login: "inflight.user",
+        person_id: target.personId,
+      })
+      .execute();
 
-      const req = await db
-        .insertInto("request")
-        .values({
-          kind: "access",
-          author_id: target.personId,
-          beneficiary_id: target.personId,
-          justification: "Inflight grant race",
-          status: "pending",
-          created_at: clock.now(),
-        })
-        .returning("id")
-        .executeTakeFirstOrThrow();
+    const req = await db
+      .insertInto("request")
+      .values({
+        kind: "access",
+        author_id: target.personId,
+        beneficiary_id: target.personId,
+        justification: "Inflight grant race",
+        status: "pending",
+        created_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
 
-      const item = await db
-        .insertInto("request_item")
-        .values({
-          request_id: req.id,
-          entitlement_id: kcEntId,
-          kind: "grant",
-          status: "pending",
-        })
-        .returning("id")
-        .executeTakeFirstOrThrow();
+    const item = await db
+      .insertInto("request_item")
+      .values({
+        request_id: req.id,
+        entitlement_id: kcEntId,
+        kind: "grant",
+        status: "pending",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
 
-      await decideRequestItemWithExtension(
-        db,
-        adminActor,
-        Number(item.id),
-        { decision: "approved" },
-        { clock, outbox, notify: async () => {} },
-        async () => {},
-      );
+    await decideRequestItemWithExtension(
+      db,
+      adminActor,
+      Number(item.id),
+      { decision: "approved" },
+      { clock, outbox, notify: async () => {} },
+      async () => {},
+    );
 
-      const grantRow = await db
-        .selectFrom("access_grant")
-        .select(["id"])
-        .where("request_item_id", "=", item.id)
-        .executeTakeFirstOrThrow();
-      const taskRow = await db
-        .selectFrom("outbox_task")
-        .selectAll()
-        .where("operation", "=", "sync_grant")
-        .where("grant_id", "=", grantRow.id)
-        .orderBy("id", "desc")
-        .executeTakeFirstOrThrow();
+    const grantRow = await db
+      .selectFrom("access_grant")
+      .select(["id"])
+      .where("request_item_id", "=", item.id)
+      .executeTakeFirstOrThrow();
+    const taskRow = await db
+      .selectFrom("outbox_task")
+      .selectAll()
+      .where("operation", "=", "sync_grant")
+      .where("grant_id", "=", grantRow.id)
+      .orderBy("id", "desc")
+      .executeTakeFirstOrThrow();
 
-      let signalGrantEntered!: () => void;
-      const grantEntered = new Promise<void>((resolve) => {
-        signalGrantEntered = resolve;
-      });
-      let releaseGrantGate!: () => void;
-      const grantGate = new Promise<void>((resolve) => {
-        releaseGrantGate = resolve;
-      });
+    let signalGrantEntered!: () => void;
+    const grantEntered = new Promise<void>((resolve) => {
+      signalGrantEntered = resolve;
+    });
+    let releaseGrantGate!: () => void;
+    const grantGate = new Promise<void>((resolve) => {
+      releaseGrantGate = resolve;
+    });
 
-      class GatedConnector extends FakeConnector {
-        override async grant(
-          account: Parameters<FakeConnector["grant"]>[0],
-          ref: Parameters<FakeConnector["grant"]>[1],
-          options?: Parameters<FakeConnector["grant"]>[2],
-        ) {
-          signalGrantEntered();
-          await grantGate;
-          return super.grant(account, ref, options);
-        }
+    class GatedConnector extends FakeConnector {
+      override async grant(
+        account: Parameters<FakeConnector["grant"]>[0],
+        ref: Parameters<FakeConnector["grant"]>[1],
+        options?: Parameters<FakeConnector["grant"]>[2],
+      ) {
+        signalGrantEntered();
+        await grantGate;
+        return super.grant(account, ref, options);
       }
+    }
 
-      const connector = new GatedConnector({
-        accounts: [
-          { externalId: `kc-inflight-${releaseDelayMs}`, login: `inflight.${releaseDelayMs}` },
-        ],
-        groups: { "/devs": "KC Developers" },
-      });
+    const connector = new GatedConnector({
+      accounts: [{ externalId: "kc-inflight", login: "inflight.user" }],
+      groups: { "/devs": "KC Developers" },
+    });
 
-      const syncTask: OutboxTaskFor<"sync_grant"> = {
-        id: taskRow.id,
-        operation: "sync_grant",
-        grantId: grantRow.id,
-        personId: taskRow.person_id,
-        systemId: taskRow.system_id,
-        entitlementId: taskRow.entitlement_id,
-        notificationId: taskRow.notification_id,
-        driftEventId: taskRow.drift_event_id,
-        payload: taskRow.payload,
-        idempotencyKey: taskRow.idempotency_key,
-        status: "queued",
-        attempts: 1,
-        lastError: taskRow.last_error,
-        result: taskRow.result,
-        requestedBy: taskRow.requested_by,
-        createdAt: taskRow.created_at,
-        finishedAt: taskRow.finished_at,
-      };
+    const syncTask: OutboxTaskFor<"sync_grant"> = {
+      id: taskRow.id,
+      operation: "sync_grant",
+      grantId: grantRow.id,
+      personId: taskRow.person_id,
+      systemId: taskRow.system_id,
+      entitlementId: taskRow.entitlement_id,
+      notificationId: taskRow.notification_id,
+      driftEventId: taskRow.drift_event_id,
+      payload: taskRow.payload,
+      idempotencyKey: taskRow.idempotency_key,
+      status: "queued",
+      attempts: 1,
+      lastError: taskRow.last_error,
+      result: taskRow.result,
+      requestedBy: taskRow.requested_by,
+      createdAt: taskRow.created_at,
+      finishedAt: taskRow.finished_at,
+    };
 
-      const syncPromise = executeSyncGrant(
-        {
-          db,
-          clock,
-          signal: new AbortController().signal,
-          attempt: 1,
-          retryCount: 0,
-          retryLimit: 1,
-        },
-        syncTask,
-        {
-          resolveConnector: () => connector,
-          reconcileConfig: minimalConfig,
-          outbox,
-          notify: async () => {},
-        },
-      );
+    const syncPromise = executeSyncGrant(
+      {
+        db,
+        clock,
+        signal: new AbortController().signal,
+        attempt: 1,
+        retryCount: 0,
+        retryLimit: 1,
+      },
+      syncTask,
+      {
+        resolveConnector: () => connector,
+        reconcileConfig: minimalConfig,
+        outbox,
+        notify: async () => {},
+      },
+    );
 
-      await grantEntered;
+    await grantEntered;
 
-      const timer = setTimeout(() => releaseGrantGate(), releaseDelayMs);
-      const offboardDetail = await offboardPerson(
+    let offboardDetail: Awaited<ReturnType<typeof offboardPerson>>;
+    try {
+      offboardDetail = await offboardPerson(
         db,
         adminActor,
         Number(target.personId),
-        { justification: `Offboard while sync_grant in flight (${releaseDelayMs}ms)` },
+        { justification: "Offboard while sync_grant in flight" },
         { clock, outbox, connectorSchemas },
-      ).finally(() => clearTimeout(timer));
-
+      );
       expect(offboardDetail.status).toBe("in_progress");
-
-      const syncResult = await syncPromise;
-      expect(["active", "revoked"]).toContain(syncResult.status);
-
-      const grantAfter = await db
-        .selectFrom("access_grant")
-        .select(["status", "revoke_reason"])
-        .where("id", "=", grantRow.id)
-        .executeTakeFirstOrThrow();
-      expect(grantAfter.status).toBe("revoking");
-      expect(grantAfter.revoke_reason).toBe("offboarding");
-
-      const queuedRevokeTasks = await db
-        .selectFrom("outbox_task")
-        .select(["id", "status"])
-        .where("operation", "=", "sync_grant")
-        .where("grant_id", "=", grantRow.id)
-        .where("status", "=", "queued")
-        .execute();
-      expect(queuedRevokeTasks.length).toBeGreaterThanOrEqual(1);
+    } finally {
+      releaseGrantGate();
     }
+
+    const syncResult = await syncPromise;
+    expect(syncResult).toEqual({ status: "revoking", result: "noop" });
+
+    const members = await connector.listMembers("/devs");
+    expect(members.map((member) => member.account.externalId)).not.toContain("kc-inflight");
+
+    const grantAfter = await db
+      .selectFrom("access_grant")
+      .select(["status", "revoke_reason"])
+      .where("id", "=", grantRow.id)
+      .executeTakeFirstOrThrow();
+    expect(grantAfter.status).toBe("revoking");
+    expect(grantAfter.revoke_reason).toBe("offboarding");
+
+    const queuedRevokeTasks = await db
+      .selectFrom("outbox_task")
+      .select(["id", "status"])
+      .where("operation", "=", "sync_grant")
+      .where("grant_id", "=", grantRow.id)
+      .where("status", "=", "queued")
+      .execute();
+    expect(queuedRevokeTasks.length).toBeGreaterThanOrEqual(1);
   });
 
   it("completes offboarding and a sync_grant without an account when offboarding holds the person first", async () => {
