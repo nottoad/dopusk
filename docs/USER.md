@@ -54,7 +54,7 @@ When GitHub sends an invitation for granted organization or team access, sign in
 
 ### Connect to a Yandex Managed PostgreSQL database
 
-On an active grant for a Yandex Managed PostgreSQL database, **My access** shows a **How to connect** section under the resource name. Expand it to see:
+On an active grant for a Yandex Managed PostgreSQL database, **My access** shows a **How to connect** button in the row actions. It opens a dialog with:
 
 - **Host** and **Port**: the primary host of the cluster and port `6432`.
 - **TLS**: the settings for a direct connection, for example from a GUI client: mode `verify-full` and the CA file. The **CA certificate** link opens the public [Yandex Cloud CA](https://storage.yandexcloud.net/cloud-certs/CA.pem). The `yc` commands below need neither.
@@ -63,26 +63,26 @@ On an active grant for a Yandex Managed PostgreSQL database, **My access** shows
 - **Database login**: the login of your account in the database.
 - For a password grant: the time of the last delivery, whether you can order a new password now, and the **Get password** button. When a new password cannot be ordered now, the button is disabled and the hint reads “A new password isn’t available right now.”; the specific reason for a refused order appears in the dialog.
 
-Only you, the holder, see the section, and only while the grant is active. The section itself holds no password.
+Only you, the holder, see the button and the dialog, and only while the grant is active. The dialog itself holds no password. Closing it returns focus to the **How to connect** button, or to the search field when the grant is no longer listed.
 
 **With IAM sign-in,** connect from the command line, which is the way verified for IAM:
 
-1. If the section shows a sign-in command, run it once: `yc init --federation-id=<federation-id>`. Without that command, sign in with your own `yc` profile as your administrator describes.
+1. If the dialog shows a sign-in command, run it once: `yc init --federation-id=<federation-id>`. Without that command, sign in with your own `yc` profile as your administrator describes.
 2. Install the `psql` client. If the grant lists several databases, choose one. Run the connect command shown: `yc managed-postgresql connect --id <cluster-id> --db=<database>`.
 
-**Copy** puts the exact command on the clipboard and the section confirms it. If the browser blocks the clipboard, the command stays on screen: select it and copy it yourself.
+**Copy** puts the exact command on the clipboard and the dialog confirms it. If the browser blocks the clipboard, the command stays on screen: select it and copy it yourself.
 
-The section also gives short notes for DBeaver and DataGrip: host, port, database, user, and SSL mode `verify-full` with the CA file. Signing in straight from a GUI client with IAM is not confirmed, so use `yc managed-postgresql connect` when you can.
+The dialog also gives short notes for DBeaver and DataGrip: host, port, database, user, and SSL mode `verify-full` with the CA file. Signing in straight from a GUI client with IAM is not confirmed, so use `yc managed-postgresql connect` when you can.
 
-**With password sign-in,** you need no Yandex Cloud account and no `yc` sign-in. Use the host, port, database, user name, `verify-full` TLS mode and CA certificate from the section in any PostgreSQL client, such as `psql` or a GUI client:
+**With password sign-in,** you need no Yandex Cloud account and no `yc` sign-in. Use the host, port, database, user name, `verify-full` TLS mode and CA certificate from the dialog in any PostgreSQL client, such as `psql` or a GUI client:
 
-1. Click **Get password** in the section. In the dialog, click **Get password** to confirm the order, or **Cancel** to close it without ordering, and keep the dialog open until the password is ready. The tab creates a one-time recipient key and orders a new password for your account. If the browser cannot securely receive a password, the dialog shows “This browser cannot securely receive a password. Use a supported browser.” and the order cannot be confirmed.
+1. Click **Get password** in the connection dialog. The password dialog replaces it: click **Get password** to confirm the order, or **Cancel** to close it without ordering, and keep the dialog open until the password is ready. The tab creates a one-time recipient key and orders a new password for your account. If the browser cannot securely receive a password, the dialog shows “This browser cannot securely receive a password. Use a supported browser.” and the order cannot be confirmed.
 2. Click **Copy password** and store the password in your password manager before closing the dialog. The password is shown once; it stays in the dialog until you close it, and clicking **Close** closes the dialog and removes the password from the page. Leaving the page or going back in the browser also closes the dialog and clears the password and the one-time key.
 3. The tab can claim the password for five minutes after it is issued. If the pickup expires before you receive the password, the password is not delivered; click **Get password** again while your access allows a new order. When password reissue is set to `once`, an unclaimed pickup does not count.
 
 Email delivery must be enabled on the installation and your account must have a usable email address; otherwise **Get password** is refused and no password is delivered. An accepted order has the installation write a new password to your cluster user; after the write, the installation stores the sealed password and queues the email to your address about the issuance in one step, so a password is not delivered unless its email notification was queued. That email is sent afterwards: if the mail server is unavailable after the email is queued, you can still receive the password before the email is sent. The email names the system, the user name and the time and never contains the password. If you did not request the password, contact an administrator. The previous password stops working when the new password is written: a client that signs in with it again is refused, while a connection already open keeps working until it has to authenticate again. Only one order can be open at a time for your account in a system. When password reissue is set to `once` for the system, you can receive one password per access period: after a delivery, further orders are refused until the access ends and is granted again; a pickup that expired unclaimed does not count. A pickup that reached the tab counts as delivered for that period even if you closed the dialog before copying it; if the response was lost before the password appeared, the pickup still counts as delivered and the password cannot be shown again. With `repeatable`, you can order another password; with `once`, it counts for the access period.
 
-If the data is incomplete, the section says what is missing:
+If the data is incomplete, the dialog says what is missing:
 
 - **No databases listed:** it shows no connect command. Ask an administrator to list the databases.
 - **No database login:** it asks you to contact an administrator, because your login in the database is not known yet. The other values stay visible.

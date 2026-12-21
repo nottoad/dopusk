@@ -1,0 +1,45 @@
+@layer components {
+  .database-connection-body {
+    min-width: 0;
+  }
+
+  .database-connection-body:focus {
+    outline: 0;
+  }
+
+  .database-command-code {
+    overflow-wrap: anywhere;
+  }
+
+  .database-connection-popup .opt > span:last-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  @variant viewport-mobile {
+    .database-connection-popup {
+      top: auto;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      transform: none;
+      width: 100%;
+      max-width: none;
+      border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+      padding-bottom: calc(var(--size-24) + env(safe-area-inset-bottom, 0));
+    }
+
+    .database-connection-popup .database-command {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .database-connection-popup .database-command .btn {
+      align-self: flex-start;
+    }
+
+    .database-connection-popup .opt {
+      min-height: var(--size-44);
+    }
+  }
+}

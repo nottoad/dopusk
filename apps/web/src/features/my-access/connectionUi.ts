@@ -1,22 +1,23 @@
 import type { MyGrant } from "@dopusk/contract";
 
-export interface DatabaseConnectionUi {
-  open?: boolean;
-  database?: string;
-}
-
-export function reconcileConnectionUi(
-  prev: Readonly<Record<number, DatabaseConnectionUi>>,
+export function reconcileConnectionDatabase(
+  prev: Readonly<Record<number, string>>,
   grants: readonly MyGrant[],
-): Record<number, DatabaseConnectionUi> {
-  const next: Record<number, DatabaseConnectionUi> = {};
-  for (const { id, databaseConnection } of grants) {
-    const ui = prev[id];
-    if (!databaseConnection || !ui) continue;
-
-    const { database, ...remaining } = ui;
-    next[id] =
-      database !== undefined && !databaseConnection.databases?.includes(database) ? remaining : ui;
+): Record<number, string> {
+  const next: Record<number, string> = {};
+  for (const { id, status, databaseConnection } of grants) {
+    const database = prev[id];
+    if (
+      database === undefined ||
+      status !== "active" ||
+      databaseConnection?.auth.method !== "iam" ||
+      !databaseConnection.databases?.includes(database)
+    ) {
+      continue;
+    }
+    next[id] = database;
   }
-  return Object.entries(prev).every(([id, ui]) => next[Number(id)] === ui) ? prev : next;
+  return Object.entries(prev).every(([id, database]) => next[Number(id)] === database)
+    ? (prev as Record<number, string>)
+    : next;
 }

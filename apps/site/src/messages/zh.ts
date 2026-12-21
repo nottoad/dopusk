@@ -239,7 +239,7 @@ export const zh = {
         icon: "database",
         title: "PostgreSQL",
         badge: "已支持",
-        text: "管理已配置分组角色的 SQL 成员关系，支持无密码个人账号或 JIT 账号；JIT 账号在最后一个受管授权被回收后自动禁用登录并终止会话。配合 Keycloak SAML 联邦，dopusk 还可管理人员的 Yandex Cloud 账号，用于临时访问 Managed PostgreSQL，并在 My access 中向每位持有人显示包含主机、TLS、数据库和 yc 命令的 How to connect 区块。对于 Yandex Managed PostgreSQL，密码方式会创建使用 dopusk 生成密码的集群用户，按请求在浏览器中一次性交付密码，并在访问结束时替换密码并禁用登录，无需 Yandex Cloud 账号或 IAM 绑定。",
+        text: "管理已配置分组角色的 SQL 成员关系，支持无密码个人账号或 JIT 账号；JIT 账号在最后一个受管授权被回收后自动禁用登录并终止会话。配合 Keycloak SAML 联邦，dopusk 还可管理人员的 Yandex Cloud 账号，用于临时访问 Managed PostgreSQL，并在 My access 中向每位持有人显示 How to connect 按钮，点击后打开包含主机、TLS、数据库和 yc 命令的对话框。对于 Yandex Managed PostgreSQL，密码方式会创建使用 dopusk 生成密码的集群用户，按请求在浏览器中一次性交付密码，并在访问结束时替换密码并禁用登录，无需 Yandex Cloud 账号或 IAM 绑定。",
         link: { label: "配置指南", docs: "zh/INSTALL#接入-postgresql-目标库" },
       },
       {

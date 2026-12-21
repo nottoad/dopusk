@@ -19,6 +19,7 @@
 @import "./components/toast.css";
 @import "./components/database-password.css";
 @import "./components/dialog.css";
+@import "./components/database-connection.css";
 @import "./components/vpn-download.css";
 @import "./components/setting-row.css";
 @import "./components/side-panel.css";

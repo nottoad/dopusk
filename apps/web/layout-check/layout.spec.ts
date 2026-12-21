@@ -95,8 +95,9 @@ async function openDemoPage(
   path: string,
   width: number,
   catalog: Readonly<Record<TranslationKey, string>> = en,
+  height = 900,
 ) {
-  await page.setViewportSize({ width, height: 900 });
+  await page.setViewportSize({ width, height });
   await page.goto(`/demo/#${path}`);
   const persona = path === "/" ? catalog["demo.persona.employee"] : catalog["demo.persona.admin"];
   await page.getByRole("button", { name: persona, exact: true }).click();
@@ -211,6 +212,159 @@ async function measureLayout(page: Page) {
     }
     return [...new Set(result)];
   });
+}
+
+const LONG_DATABASE_HOST = `c-${"a".repeat(63)}.rw.mdb.yandexcloud.net`;
+const LONG_DATABASE_NAME = `orders_${"b".repeat(55)}`;
+
+async function installLongDatabaseValues(page: Page) {
+  await page.addInitScript(
+    ({ host, database }) => {
+      const originalFetch = window.fetch.bind(window);
+      const patchedFetch = async (...args: Parameters<typeof fetch>) => {
+        const response = await originalFetch(...args);
+        const input = args[0];
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (response.ok && url.includes("/api/grants/mine") && !url.includes("history=true")) {
+          const payload = (await response.clone().json()) as {
+            items?: Array<{
+              id?: number;
+              databaseConnection?: { host?: string; databases?: string[] };
+            }>;
+          };
+          const target = payload.items?.find((item) => item.id === 119);
+          if (target?.databaseConnection) {
+            target.databaseConnection.host = host;
+            target.databaseConnection.databases = [database, `${database}_second`];
+            return new Response(JSON.stringify(payload), {
+              status: response.status,
+              statusText: response.statusText,
+              headers: response.headers,
+            });
+          }
+        }
+        return response;
+      };
+      window.fetch = Object.assign(patchedFetch, window.fetch);
+    },
+    { host: LONG_DATABASE_HOST, database: LONG_DATABASE_NAME },
+  );
+}
+
+function databaseRow(page: Page, resourceName: string) {
+  return page
+    .locator("main table.tbl tbody tr:not(.grp-row)")
+    .filter({ hasText: resourceName })
+    .first();
+}
+
+function connectTrigger(
+  page: Page,
+  resourceName: string,
+  catalog: Readonly<Record<TranslationKey, string>>,
+) {
+  return page.getByRole("button", {
+    name: catalog["myAccess.connection.openAria"].replace("{resource}", resourceName),
+  });
+}
+
+async function measureDatabaseRowGeometry(page: Page, resourceName: string) {
+  return databaseRow(page, resourceName).evaluate((row) => {
+    const table = row.closest("table");
+    if (!table) throw new Error("Database row is not inside a table");
+    const rows = [...table.querySelectorAll("tbody tr:not(.grp-row)")];
+    const index = rows.indexOf(row);
+    const next = index >= 0 ? rows[index + 1] : undefined;
+    return {
+      rowHeight: row.getBoundingClientRect().height,
+      nextTop: next ? next.getBoundingClientRect().top + window.scrollY : null,
+      hasDetails: row.querySelector("td.col-main details") !== null,
+    };
+  });
+}
+
+async function measureDialogOverflow(page: Page) {
+  return page.evaluate(() => {
+    const table = document.querySelector("main table.tbl");
+    const dialog = document.querySelector('[role="dialog"]');
+    const surfaces = [document.documentElement, table, dialog].filter(
+      (surface): surface is Element => surface !== null,
+    );
+    return surfaces
+      .filter((surface) => surface.scrollWidth > surface.clientWidth + 1)
+      .map(
+        (surface) =>
+          `${surface.tagName.toLowerCase()}: ${surface.scrollWidth}px wide in ${surface.clientWidth}px`,
+      );
+  });
+}
+
+async function measureDialogTelemetry(page: Page) {
+  return page.evaluate(() => {
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    if (!dialog) throw new Error("No open dialog");
+    const box = dialog.getBoundingClientRect();
+    const buttons = [...dialog.querySelectorAll<HTMLElement>("button")].map((button) => ({
+      label: button.textContent?.trim() || button.getAttribute("aria-label") || "",
+      height: button.getBoundingClientRect().height,
+      width: button.getBoundingClientRect().width,
+    }));
+    const labels = [...dialog.querySelectorAll<HTMLElement>(".opt > span")].map((label) => ({
+      text: label.textContent ?? "",
+      clipped: label.scrollWidth > label.clientWidth + 1,
+    }));
+    const clippedValues = [...dialog.querySelectorAll<HTMLElement>("dd, code, .opt > span")]
+      .filter((element) => element.scrollWidth > element.clientWidth + 1)
+      .map((element) => element.textContent?.slice(0, 60) ?? "");
+    const optHeights = [...dialog.querySelectorAll<HTMLElement>(".opt")].map(
+      (option) => option.getBoundingClientRect().height,
+    );
+    return {
+      box: {
+        left: box.left,
+        right: box.right,
+        top: box.top,
+        bottom: box.bottom,
+        width: box.width,
+        height: box.height,
+      },
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+      scrollable: dialog.scrollHeight > dialog.clientHeight,
+      overflowY: getComputedStyle(dialog).overflowY,
+      buttons,
+      labels,
+      clippedValues,
+      optHeights,
+    };
+  });
+}
+
+async function expectMobileBottomSheet(page: Page, dialog: Locator) {
+  const telemetry = await measureDialogTelemetry(page);
+  expect(Math.abs(telemetry.box.bottom - telemetry.viewport.height)).toBeLessThanOrEqual(1);
+  expect(Math.abs(telemetry.box.left)).toBeLessThanOrEqual(1);
+  expect(Math.abs(telemetry.box.width - telemetry.viewport.width)).toBeLessThanOrEqual(1);
+  expect(telemetry.overflowY).toBe("auto");
+  for (const button of telemetry.buttons) {
+    expect(button.height, `Touch target ${button.label}`).toBeGreaterThanOrEqual(44);
+  }
+  for (const height of telemetry.optHeights) {
+    expect(height, "Database option touch target").toBeGreaterThanOrEqual(44);
+  }
+  for (const label of telemetry.labels) {
+    expect(label.clipped, `Clipped option label ${label.text}`).toBe(false);
+  }
+  expect(telemetry.clippedValues).toEqual([]);
+  const lastButton = dialog.locator("button").last();
+  await lastButton.scrollIntoViewIfNeeded();
+  await expect(lastButton).toBeVisible();
+  const box = await lastButton.boundingBox();
+  expect(box, "Last button bounds").not.toBeNull();
+  if (!box) return;
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(telemetry.viewport.height + 1);
+  return telemetry;
 }
 
 function measureDialogFooter(dialog: Locator) {
@@ -541,6 +695,134 @@ for (const language of LANGUAGES) {
     test.use({ locale: language.browserLocale });
 
     registerRouteChecks(language);
+
+    test("/access How to connect opens on every viewport, keeps rows still, handles long values and hands off to password", async ({
+      page,
+    }) => {
+      await installLongDatabaseValues(page);
+      await openDemoPage(page, "/access", 360, catalog, 900);
+      for (const [width, height] of [
+        [360, 900],
+        [390, 844],
+        [768, 900],
+        [1280, 900],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        const trigger = connectTrigger(page, "Orders read-only", catalog);
+        await trigger.scrollIntoViewIfNeeded();
+        const baseline = await measureDatabaseRowGeometry(page, "Orders read-only");
+        expect(baseline.hasDetails).toBe(false);
+        expect(baseline.rowHeight).toBeGreaterThan(0);
+        expect(baseline.nextTop).not.toBeNull();
+
+        await trigger.click();
+        const dialog = page.getByRole("dialog", { name: catalog["myAccess.connection.title"] });
+        await expect(dialog).toBeVisible();
+        await expect(page.getByRole("dialog")).toHaveCount(1);
+        await expect(dialog.getByText(LONG_DATABASE_HOST, { exact: true }).first()).toBeVisible();
+        await expect(dialog.getByText(LONG_DATABASE_NAME, { exact: true }).first()).toBeVisible();
+
+        const opened = await measureDatabaseRowGeometry(page, "Orders read-only");
+        expect(opened.hasDetails).toBe(false);
+        expect(Math.abs(opened.rowHeight - baseline.rowHeight)).toBeLessThanOrEqual(1);
+        expect(Math.abs((opened.nextTop ?? 0) - (baseline.nextTop ?? 0))).toBeLessThanOrEqual(1);
+        expect(await measureDialogOverflow(page)).toEqual([]);
+
+        const dialogBox = await dialog.boundingBox();
+        expect(dialogBox, "Dialog bounds").not.toBeNull();
+        if (dialogBox && width >= 768) {
+          expect(Math.abs(dialogBox.width - 480)).toBeLessThanOrEqual(1);
+        }
+        if (width <= 767) {
+          await expectMobileBottomSheet(page, dialog);
+        }
+
+        await dialog.getByRole("button", { name: catalog["common.close"], exact: true }).click();
+        await expect(page.getByRole("dialog")).toHaveCount(0);
+        await expect(trigger).toBeFocused();
+
+        const archiveTrigger = connectTrigger(page, "Archive read-only", catalog);
+        await archiveTrigger.scrollIntoViewIfNeeded();
+        await archiveTrigger.click();
+        const connectionDialog = page.getByRole("dialog", {
+          name: catalog["myAccess.connection.title"],
+        });
+        await expect(connectionDialog).toBeVisible();
+        await connectionDialog
+          .getByRole("button", { name: catalog["myAccess.databasePassword.title"], exact: true })
+          .click();
+        const passwordDialog = page.getByRole("dialog", {
+          name: catalog["myAccess.databasePassword.title"],
+        });
+        await expect(passwordDialog).toBeVisible();
+        await expect(page.getByRole("dialog")).toHaveCount(1);
+        const cancel = passwordDialog.getByRole("button", {
+          name: catalog["common.cancel"],
+          exact: true,
+        });
+        await expect(cancel).toBeFocused();
+        if (width <= 767) {
+          await expectMobileBottomSheet(page, passwordDialog);
+        }
+        await cancel.click();
+        await expect(page.getByRole("dialog")).toHaveCount(0);
+        await expect(archiveTrigger).toBeFocused();
+      }
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      const trigger = connectTrigger(page, "Orders read-only", catalog);
+      await trigger.scrollIntoViewIfNeeded();
+      await trigger.focus();
+      await page.keyboard.press("Enter");
+      const dialog = page.getByRole("dialog", { name: catalog["myAccess.connection.title"] });
+      await expect(dialog).toBeVisible();
+      await expect(page.getByRole("dialog")).toHaveCount(1);
+      await expect(page.locator(".database-connection-body")).toBeFocused();
+
+      const focusInsideDialog = () =>
+        page.evaluate(() => Boolean(document.activeElement?.closest('[role="dialog"]')));
+      for (let index = 0; index < 6; index += 1) {
+        await page.keyboard.press("Tab");
+        await expect.poll(focusInsideDialog, { message: "Tab stays inside the dialog" }).toBe(true);
+      }
+      for (let index = 0; index < 6; index += 1) {
+        await page.keyboard.press("Shift+Tab");
+        await expect
+          .poll(focusInsideDialog, { message: "Shift+Tab stays inside the dialog" })
+          .toBe(true);
+      }
+
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+
+      await page.keyboard.press("Enter");
+      await expect(dialog).toBeVisible();
+      await page.mouse.click(5, 5);
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+
+      await page.keyboard.press("Space");
+      await expect(dialog).toBeVisible();
+      await page.evaluate(() => {
+        window.history.pushState(null, "", window.location.href);
+      });
+      await page.evaluate(() => window.history.back());
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+
+      await trigger.click();
+      await expect(dialog).toBeVisible();
+      await page.evaluate((historyLabel) => {
+        const tab = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((element) =>
+          (element.textContent ?? "").includes(historyLabel),
+        );
+        tab?.click();
+      }, catalog["myAccess.tabs.history"]);
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      const search = page.getByRole("searchbox", { name: catalog["myAccess.searchAria"] });
+      await expect(search).toBeFocused();
+    });
 
     for (const width of [1024, 1280]) {
       test(`${width}px sidebar opens the language menu with every language inside the viewport`, async ({
