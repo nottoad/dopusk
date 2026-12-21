@@ -20,7 +20,7 @@ import {
 } from "@dopusk/core";
 import type { DopuskDatabase } from "@dopusk/db";
 import { createNotifier } from "@dopusk/notify";
-import { getMeter } from "@dopusk/observability";
+import { getMeter, traceConnectorCall } from "@dopusk/observability";
 import type { PgBoss } from "pg-boss";
 import { classifyConnectorFailureKind, recordConnectorError } from "../metrics";
 
@@ -191,6 +191,7 @@ function wrapGrantConnector(
   systemCode: string,
   connector: Connector,
   endAlreadyDecided: () => Promise<boolean>,
+  secretValues: readonly string[],
 ): Connector {
   return new Proxy(connector, {
     get(target, prop, receiver) {
@@ -201,7 +202,12 @@ function wrapGrantConnector(
           options?: Parameters<Connector["grant"]>[2],
         ) => {
           try {
-            return await target.grant(account, ref, options);
+            return await traceConnectorCall(
+              systemCode,
+              "grant",
+              () => target.grant(account, ref, options),
+              { secretValues },
+            );
           } catch (error) {
             recordConnectorError(systemCode, classifyConnectorFailureKind(error));
             throw error;
@@ -214,14 +220,15 @@ function wrapGrantConnector(
           ref: Parameters<Connector["revoke"]>[1],
         ) => {
           try {
-            if (
+            const revokeFn =
               "revokePasswordAfterDecision" in target &&
               typeof target.revokePasswordAfterDecision === "function" &&
               (await endAlreadyDecided())
-            ) {
-              return await target.revokePasswordAfterDecision(account, ref);
-            }
-            return await target.revoke(account, ref);
+                ? target.revokePasswordAfterDecision.bind(target)
+                : target.revoke.bind(target);
+            return await traceConnectorCall(systemCode, "revoke", () => revokeFn(account, ref), {
+              secretValues,
+            });
           } catch (error) {
             recordConnectorError(systemCode, classifyConnectorFailureKind(error));
             throw error;
@@ -235,7 +242,12 @@ function wrapGrantConnector(
           options: Parameters<NonNullable<Connector["createServiceAccount"]>>[1],
         ) => {
           try {
-            return await createServiceAccount(ref, options);
+            return await traceConnectorCall(
+              systemCode,
+              "createServiceAccount",
+              () => createServiceAccount(ref, options),
+              { secretValues },
+            );
           } catch (error) {
             recordConnectorError(systemCode, classifyConnectorFailureKind(error));
             throw error;
@@ -289,7 +301,12 @@ export function registerGrantHandlers(
 
       const outcome = await executeSyncGrant(ctx, task, {
         resolveConnector: (systemCode) =>
-          wrapGrantConnector(systemCode, deps.resolveConnector(systemCode), endAlreadyDecided),
+          wrapGrantConnector(
+            systemCode,
+            deps.resolveConnector(systemCode),
+            endAlreadyDecided,
+            secretValues,
+          ),
         outbox,
         reconcileConfig: deps.config,
         notify: (trx, event) => notifier.notify(trx, event),

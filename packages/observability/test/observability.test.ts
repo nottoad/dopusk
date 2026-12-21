@@ -4,6 +4,7 @@ import {
   initObservability,
   type ObservabilityRuntime,
   type PgPoolLike,
+  recordActiveSpanError,
   resolveOtlpTracesUrl,
   type SpanProcessorLike,
   scrubString,
@@ -24,7 +25,9 @@ interface RecordedSpan {
   name: string;
   traceId: string;
   spanId: string;
+  status: { code: number; message?: string };
   attributes: Record<string, unknown>;
+  events: Array<{ name: string; attributes: Record<string, unknown> }>;
 }
 
 function createRecordingSpanProcessor(): {
@@ -40,7 +43,15 @@ function createRecordingSpanProcessor(): {
         name: span.name,
         traceId: ctx.traceId,
         spanId: ctx.spanId,
+        status: {
+          code: span.status.code,
+          ...(span.status.message !== undefined ? { message: span.status.message } : {}),
+        },
         attributes: { ...span.attributes },
+        events: span.events.map((event) => ({
+          name: event.name,
+          attributes: { ...(event.attributes ?? {}) },
+        })),
       });
     },
     forceFlush: async () => {},
@@ -307,5 +318,73 @@ describe("@dopusk/observability", () => {
     });
 
     expect(activeRuntime.otlpExportEnabled).toBe(false);
+  });
+
+  it("recordActiveSpanError records redacted error status and exception without stack and is a no-op without active span", async () => {
+    const { processor, spans } = createRecordingSpanProcessor();
+    activeRuntime = await initObservability({
+      component: "worker",
+      enableMetricsServer: false,
+      writeLogLine: () => {},
+      extraSpanProcessors: [processor],
+    });
+
+    // Safe no-op when there is no active span.
+    expect(() => recordActiveSpanError(new Error("boom"), "boom")).not.toThrow();
+
+    const secret = "ultra-secret-span-token-112233";
+    await activeRuntime.tracer.startActiveSpan("process sync_grant", async (span) => {
+      const err = new Error(`raw failure ${secret}`);
+      err.name = "TaskError";
+      err.stack = `TaskError: raw failure ${secret}\n    at secretFrame (${secret}:1:1)`;
+      recordActiveSpanError(err, `safe failure ${secret}`, [secret]);
+      span.end();
+    });
+
+    const recorded = spans.find((s) => s.name === "process sync_grant");
+    expect(recorded).toBeDefined();
+    expect(recorded?.status.code).toBe(2);
+    expect(recorded?.status.message).toBe("safe failure ***");
+    const exEvent = recorded?.events.find((e) => e.name === "exception");
+    expect(exEvent?.attributes["exception.type"]).toBe("TaskError");
+    expect(exEvent?.attributes["exception.message"]).toBe("safe failure ***");
+    expect(exEvent?.attributes["exception.stacktrace"]).toBeUndefined();
+    expect(JSON.stringify(recorded)).not.toContain(secret);
+  });
+
+  it("traceConnectorCall redacts secretValues and strips stack traces from recorded connector span errors", async () => {
+    const { processor, spans } = createRecordingSpanProcessor();
+    activeRuntime = await initObservability({
+      component: "worker",
+      enableMetricsServer: false,
+      writeLogLine: () => {},
+      extraSpanProcessors: [processor],
+    });
+
+    const secret = "connector-api-secret-445566";
+    const err = new Error(`upstream rejected Bearer ${secret}`);
+    err.name = "ConnectorError";
+    err.stack = `ConnectorError: upstream rejected ${secret}\n    at call (${secret}:2:3)`;
+
+    await expect(
+      traceConnectorCall(
+        "gitlab",
+        "revoke",
+        async () => {
+          throw err;
+        },
+        { tracer: activeRuntime.tracer, secretValues: [secret] },
+      ),
+    ).rejects.toThrow(err);
+
+    const recorded = spans.find((s) => s.name === "connector.gitlab.revoke");
+    expect(recorded).toBeDefined();
+    expect(recorded?.status.code).toBe(2);
+    expect(recorded?.status.message).toBe("upstream rejected Bearer ***");
+    const exEvent = recorded?.events.find((e) => e.name === "exception");
+    expect(exEvent?.attributes["exception.type"]).toBe("ConnectorError");
+    expect(exEvent?.attributes["exception.message"]).toBe("upstream rejected Bearer ***");
+    expect(exEvent?.attributes["exception.stacktrace"]).toBeUndefined();
+    expect(JSON.stringify(recorded)).not.toContain(secret);
   });
 });

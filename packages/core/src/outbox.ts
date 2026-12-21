@@ -18,6 +18,7 @@ import {
   type OutboxOperation,
   type OutboxTask,
 } from "@dopusk/db";
+import { recordActiveSpanError } from "@dopusk/observability";
 import { type Selectable, sql, type Transaction } from "kysely";
 import {
   fromKysely,
@@ -1287,15 +1288,53 @@ export function createWorkerRunner(deps: WorkerRunnerDeps): WorkerRunner {
     }
 
     deps.metrics?.onAttempt?.(operation);
+    const startedMs = performance.now();
 
-    const timeoutResult = (): JobResult => {
+    const recordFailure = (
+      failureError: unknown,
+      fields: {
+        kind: TaskFailureKind;
+        code: string | undefined;
+        terminal: boolean;
+        safeMessage: string;
+      },
+    ): void => {
+      const duration_ms = Math.round(performance.now() - startedMs);
+      logger.error("outbox task failed", {
+        operation,
+        taskId: claimedRow.id,
+        jobId: job.id,
+        ...(claimedRow.grant_id !== null ? { grantId: claimedRow.grant_id } : {}),
+        ...(claimedRow.person_id !== null ? { personId: claimedRow.person_id } : {}),
+        ...(claimedRow.system_id !== null ? { systemId: claimedRow.system_id } : {}),
+        ...(claimedRow.entitlement_id !== null ? { entitlementId: claimedRow.entitlement_id } : {}),
+        attempt: nextAttempt,
+        retryCount: job.retryCount,
+        retryLimit: job.retryLimit,
+        kind: fields.kind,
+        ...(fields.code !== undefined ? { code: fields.code } : {}),
+        terminal: fields.terminal,
+        duration_ms,
+        error: fields.safeMessage,
+      });
+      recordActiveSpanError(failureError, fields.safeMessage, secretValues);
+    };
+
+    const timeoutResult = (abortError?: unknown): JobResult => {
       const code = failureCode(operation, undefined);
+      const timeoutMessage = "Task attempt aborted after timeout";
+      recordFailure(abortError, {
+        kind: "retryable",
+        code,
+        terminal: job.retryCount >= job.retryLimit,
+        safeMessage: timeoutMessage,
+      });
       return {
         id: job.id,
         status: "failed",
         output: {
           kind: "retryable",
-          message: "Task attempt aborted after timeout",
+          message: timeoutMessage,
           ...(code !== undefined ? { code } : {}),
         },
       };
@@ -1313,7 +1352,7 @@ export function createWorkerRunner(deps: WorkerRunnerDeps): WorkerRunner {
 
       // Avoid overwriting a newer retry if pg-boss already expired this attempt.
       if (job.signal.aborted) {
-        return timeoutResult();
+        return timeoutResult(job.signal.reason);
       }
 
       if (registration.onSuccess) {
@@ -1375,7 +1414,7 @@ export function createWorkerRunner(deps: WorkerRunnerDeps): WorkerRunner {
       };
     } catch (error) {
       if (job.signal.aborted) {
-        return timeoutResult();
+        return timeoutResult(error);
       }
       const kind: TaskFailureKind = error instanceof TaskError ? error.kind : "retryable";
       const code = failureCode(operation, error instanceof TaskError ? error.code : undefined);
@@ -1384,6 +1423,8 @@ export function createWorkerRunner(deps: WorkerRunnerDeps): WorkerRunner {
       const rawMessage = error instanceof Error ? error.message : String(error);
       const safeMessage = safeFailureMessage(rawMessage);
       const isTerminal = kind === "permanent" || job.retryCount >= job.retryLimit;
+
+      recordFailure(error, { kind, code, terminal: isTerminal, safeMessage });
 
       if (!isTerminal) {
         const keepVpnReservation =

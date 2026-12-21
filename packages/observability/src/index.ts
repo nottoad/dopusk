@@ -21,19 +21,22 @@ import {
   instrumentPgPool,
   isOtlpExporterConfigured,
   type PgPoolLike,
+  recordActiveSpanError,
   resolveOtlpTracesUrl,
   type SpanProcessorLike,
+  type TraceConnectorCallOptions,
   traceConnectorCall,
   traceHttpRequest,
 } from "./tracing";
 
-export type { AppLogger, PgPoolLike, SpanProcessorLike };
+export type { AppLogger, PgPoolLike, SpanProcessorLike, TraceConnectorCallOptions };
 
 export {
   configureLogging,
   getAppLogger,
   getMeter,
   isSensitiveLogKey,
+  recordActiveSpanError,
   resolveOtlpTracesUrl,
   runWithLogContext,
   scrubString,
