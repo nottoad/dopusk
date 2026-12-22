@@ -915,4 +915,70 @@ describe("core roles, bootstrap, and CLI operations", () => {
       }
     }
   });
+
+  it("deletes the blocked user's sessions in the same transaction as the block", async () => {
+    const admin = await seedUser({
+      id: "ban-admin",
+      login: "ban.admin",
+      name: "Ban Admin",
+      email: "ban.admin@example.com",
+      role: "admin",
+    });
+    const target = await seedUser({
+      id: "ban-target",
+      login: "ban.target",
+      name: "Ban Target",
+      email: "ban.target@example.com",
+    });
+    const bystander = await seedUser({
+      id: "ban-bystander",
+      login: "ban.bystander",
+      name: "Ban Bystander",
+      email: "ban.bystander@example.com",
+    });
+    const actor: Actor = {
+      kind: "user",
+      userId: admin.userId,
+      personId: Number(admin.personId),
+      login: "ban.admin",
+      role: "admin",
+      locale: "en",
+    };
+    const expiresAt = new Date("2026-06-02T10:00:00.000Z");
+    await db
+      .insertInto("auth_session")
+      .values([
+        { id: "ban-s1", user_id: target.userId, token: "ban-t1", expires_at: expiresAt },
+        { id: "ban-s2", user_id: target.userId, token: "ban-t2", expires_at: expiresAt },
+        { id: "ban-s3", user_id: bystander.userId, token: "ban-t3", expires_at: expiresAt },
+      ])
+      .execute();
+    const sessionIds = async () =>
+      (
+        await db
+          .selectFrom("auth_session")
+          .select("id")
+          .where("id", "like", "ban-s%")
+          .orderBy("id")
+          .execute()
+      ).map((row) => row.id);
+
+    await expect(
+      banUser(
+        db,
+        actor,
+        target.userId,
+        { reason: "leaked secret-xyz-123" },
+        { clock, secretValues: ["secret-xyz-123"] },
+      ),
+    ).rejects.toThrow(AppError);
+    expect(await sessionIds()).toEqual(["ban-s1", "ban-s2", "ban-s3"]);
+
+    const blocked = await banUser(db, actor, target.userId, { reason: "Suspended" }, { clock });
+    expect(blocked.banned).toBe(true);
+    expect(await sessionIds()).toEqual(["ban-s3"]);
+
+    await unbanUser(db, actor, target.userId, {}, { clock });
+    expect(await sessionIds()).toEqual(["ban-s3"]);
+  });
 });

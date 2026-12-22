@@ -1486,7 +1486,8 @@ CREATE TABLE public.yandex_mdb_creation_claim (
     system_id bigint NOT NULL,
     person_id bigint NOT NULL,
     name text NOT NULL,
-    attempt_key uuid NOT NULL
+    attempt_key uuid NOT NULL,
+    operation_id text
 );
 
 
