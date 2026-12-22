@@ -3,7 +3,13 @@ import type {
   CreateRecertificationCampaignBody,
   DecideRecertificationItemBody,
 } from "@dopusk/contract";
-import { createApiBoss, type DB, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
+import {
+  createApiBoss,
+  type DB,
+  type DopuskDatabase,
+  grantAppRolePrivileges,
+  migratePgBoss,
+} from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import { sql, type Transaction } from "kysely";
 import type { PgBoss } from "pg-boss";
@@ -13,6 +19,7 @@ import {
   type ExtensionNotifier,
   mergePersons,
   type OutboxService,
+  resolveNotificationMailboxes,
   setServiceIdentityOwner,
 } from "../../src/index";
 import {
@@ -23,7 +30,13 @@ import {
   listRecertificationTasks,
   runRecertificationCheck,
 } from "../../src/recertification";
-import { grantLocksHeldBy, holdTransaction, openNamedDb, waitForLockWait } from "../locks";
+import {
+  grantLocksHeldBy,
+  type HeldTransaction,
+  holdTransaction,
+  openNamedDb,
+  waitForLockWait,
+} from "../locks";
 
 const DAY_MS = 86_400_000;
 const NOW = "2026-12-08T10:00:00.000Z";
@@ -1573,6 +1586,157 @@ describe("owner recertification", () => {
       blocker.release();
       await Promise.allSettled([blocker.done, merge, decision]);
       await Promise.all([blockerDb.destroy(), mergeDb.destroy(), deciderDb.destroy()]);
+    }
+  }, 30_000);
+
+  it("revokes an identity grant when a transfer changes its owner before the lock", async () => {
+    await setSettings({ enabled: true, periodDays: 90, dueDays: 14 });
+    const decider = await createPerson("recert.change-admin", "Change Admin", "admin");
+    // Created before the identity, so the decision locks the previous owner first.
+    const previous = await createPerson("recert.change-previous", "Change Previous");
+    const identity = await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: "recert.svc.change",
+        full_name: "Change Service",
+        kind: "service",
+        owner_id: previous.id,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const next = await createPerson("recert.change-next", "Change Next");
+    const grantId = await createGrant(identity.id, e2);
+    const change = await tdb.ownerDb
+      .insertInto("request")
+      .values({ author_id: previous.id, beneficiary_id: identity.id, justification: "Needs more" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const item = await tdb.ownerDb
+      .insertInto("request_item")
+      .values({
+        request_id: change.id,
+        entitlement_id: e2,
+        kind: "level",
+        grant_id: grantId,
+        level: "maintainer",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const campaign = await createCampaign("Revocation after a transfer", {
+      kind: "entitlement",
+      entitlementId: Number(e2),
+    });
+    const itemId = await itemIdOf(campaign.id, grantId);
+    // Writes one email row per mailbox, resolved as the notifier resolves it.
+    const notify: ExtensionNotifier = async (trx, event) => {
+      if (!("recipientId" in event)) return;
+      const mailboxes = await resolveNotificationMailboxes(trx, event.recipients.map(String));
+      await trx
+        .insertInto("notification")
+        .values(
+          [...mailboxes].map(([address, sharing]) => ({
+            event: event.event,
+            recipient_id: sharing[0],
+            channel: "email",
+            dedupe_key: `${event.dedupeKey}:email:${address}`,
+            payload: JSON.stringify(event.payload),
+          })),
+        )
+        .execute();
+    };
+
+    const previousDb = openNamedDb(tdb.appUrl, "recert-change-previous");
+    const nextDb = openNamedDb(tdb.appUrl, "recert-change-next");
+    const deciderDb = openNamedDb(tdb.appUrl, "recert-change-decider", { lockTimeoutMs: 5_000 });
+    const lockPerson = (db: DopuskDatabase, id: string) =>
+      holdTransaction(db, async (trx) => {
+        await trx.selectFrom("person").select("id").where("id", "=", id).forUpdate().execute();
+      });
+    // Stops the decision after it has read the owner and before it locks the identity.
+    const previousLock = lockPerson(previousDb, previous.id);
+    previousLock.done.catch(() => {});
+    let nextLock: HeldTransaction | undefined;
+    let decisionSettled = false;
+    let decision: ReturnType<typeof decideRecertificationItem> | undefined;
+    try {
+      await previousLock.held;
+      decision = decideRecertificationItem(
+        deciderDb,
+        decider.actor,
+        itemId,
+        { action: "revoke" },
+        { clock, outbox, notify },
+      ).finally(() => {
+        decisionSettled = true;
+      });
+      decision.catch(() => {});
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "recert-change-decider",
+          blocker: "recert-change-previous",
+          settled: () => decisionSettled,
+        }),
+      ).toBe("waited");
+      await setServiceIdentityOwner(
+        tdb.appDb,
+        admin,
+        Number(identity.id),
+        { ownerId: Number(next.id) },
+        { clock },
+      );
+      // Locked after the transfer, whose foreign key check shares the new owner's row.
+      nextLock = lockPerson(nextDb, next.id);
+      nextLock.done.catch(() => {});
+      await nextLock.held;
+      previousLock.release();
+      await previousLock.done;
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "recert-change-decider",
+          blocker: "recert-change-next",
+          settled: () => decisionSettled,
+        }),
+      ).toBe("waited");
+      // The revocation waits for the new owner before it takes the campaign and the grant.
+      await expect(
+        tdb.ownerDb
+          .selectFrom("recertification_campaign")
+          .select("id")
+          .where("id", "=", String(campaign.id))
+          .forUpdate()
+          .noWait()
+          .execute(),
+      ).resolves.toEqual([{ id: String(campaign.id) }]);
+      nextLock.release();
+      await nextLock.done;
+      await expect(decision).resolves.toMatchObject({ status: "revoked" });
+      expect(
+        await tdb.appDb
+          .selectFrom("request_item")
+          .select(["status", "cancel_reason"])
+          .where("id", "=", item.id)
+          .executeTakeFirstOrThrow(),
+      ).toEqual({ status: "cancelled", cancel_reason: "grant_revoked" });
+      // The identity's mail goes to its new owner, and the previous one hears as the author.
+      const mail = `item.cancelled_grant_revoked:${item.id}:email`;
+      expect(
+        await tdb.appDb
+          .selectFrom("notification")
+          .select(["dedupe_key", "recipient_id"])
+          .where("dedupe_key", "like", `${mail}:%`)
+          .orderBy("dedupe_key")
+          .execute(),
+      ).toEqual([
+        { dedupe_key: `${mail}:recert.change-next@example.com`, recipient_id: next.id },
+        { dedupe_key: `${mail}:recert.change-previous@example.com`, recipient_id: previous.id },
+      ]);
+    } finally {
+      previousLock.release();
+      nextLock?.release();
+      await Promise.allSettled([previousLock.done, nextLock?.done, decision]);
+      await Promise.all([previousDb.destroy(), nextDb.destroy(), deciderDb.destroy()]);
     }
   }, 30_000);
 });

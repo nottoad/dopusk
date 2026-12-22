@@ -744,7 +744,7 @@ function campaignClosed(): AppError {
   });
 }
 
-// A merge moved the grant before its holder was locked.
+// The grant moved to another holder, or the holder got another owner, before the holder was locked.
 class RetryDecisionWithHolderError extends Error {}
 
 async function decideOnce(
@@ -803,8 +803,16 @@ async function decideOnce(
       people.add(task.holder_owner_id);
     }
     for (const id of [...people].sort((a, b) => Number(a) - Number(b))) {
-      const person = trx.selectFrom("person").select("id").where("id", "=", id);
-      await (id === task.holder_id ? person.forShare() : person.forKeyShare()).execute();
+      const person = trx.selectFrom("person").select("owner_id").where("id", "=", id);
+      if (id === task.holder_id) {
+        const holder = await person.forShare().executeTakeFirst();
+        // A new owner has to be locked in id order too, so the decision starts over.
+        if (holder && holder.owner_id !== task.holder_owner_id) {
+          throw new RetryDecisionWithHolderError();
+        }
+      } else {
+        await person.forKeyShare().execute();
+      }
     }
     // The campaign lock serializes decisions with a cancellation, which skips the pending items.
     const campaign = await trx
