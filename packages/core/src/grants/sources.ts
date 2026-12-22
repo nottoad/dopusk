@@ -887,7 +887,10 @@ export async function prepareReleases(
   ctx: SourcesContext,
 ): Promise<() => Promise<(RecomputeResult & { grantId: string })[]>> {
   const expiring = inputs.filter((input) => input.cause.reason === "expired");
-  await lockPasswordOrders(trx, expiring.map((input) => input.grantId));
+  await lockPasswordOrders(
+    trx,
+    expiring.map((input) => input.grantId),
+  );
   const deferredPasswordExpiries: DeferredPasswordExpiry[] = [];
   const batch = { ...ctx, deferredPasswordExpiries };
   const releases: (PreparedRelease & { grantId: string })[] = [];
