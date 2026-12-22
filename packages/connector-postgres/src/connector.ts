@@ -1694,26 +1694,26 @@ class PostgresConnector implements Connector {
         if (claim?.attempt_key !== input.claimKey) throw claimChanged();
         const release = (operationId: string) =>
           this.releaseCreationOperation(yandexMdb, lockClient, input, operationId, requireLock);
+        const retryCreation = () =>
+          new ConnectorError(
+            "retryable",
+            "system_unavailable",
+            "The cluster user creation left no user",
+          );
         const onTerminal = async (operation: YandexMdbOperation) => {
-          if (operation.error) await release(operation.id);
+          // A failed operation confirms nothing about a user of that name.
+          if (operation.error && !(await release(operation.id))) throw unconfirmed();
         };
         let claimKey = input.claimKey;
+        let recordedId = claim.operation_id;
         try {
           if (claim.operation_id !== null) {
-            try {
-              await yandexMdb.waitCreateUserOperation(claim.operation_id, { onTerminal });
-            } catch (error) {
-              if (
-                error instanceof YandexMdbOperationNotFoundError &&
-                !(await release(claim.operation_id))
-              ) {
-                throw unconfirmed();
-              }
-              throw error;
-            }
-          }
-          const current = await yandexMdb.getUser(input.name);
-          if (!current) {
+            await yandexMdb.waitCreateUserOperation(claim.operation_id, { onTerminal });
+            // This attempt sends no request: the next one creates the user under a new key.
+            if (await release(claim.operation_id)) throw retryCreation();
+          } else {
+            // Without a recorded operation nothing shows that dopusk created this user.
+            if (await yandexMdb.getUser(input.name)) throw unconfirmed();
             const roles = await readRoles(client, [input.name, ...this.accountRoles]);
             const existingRole = roles.find((role) => role.name === input.name);
             if (existingRole) {
@@ -1728,17 +1728,10 @@ class PostgresConnector implements Connector {
             claimKey = crypto.randomUUID();
             requireLock();
             const updated = await lockClient.query(
-              `UPDATE yandex_mdb_creation_claim SET attempt_key = $1, operation_id = NULL
+              `UPDATE yandex_mdb_creation_claim SET attempt_key = $1
                WHERE system_id = $2 AND person_id = $3 AND name = $4 AND attempt_key = $5
-                 AND operation_id IS NOT DISTINCT FROM $6`,
-              [
-                claimKey,
-                input.systemId,
-                input.personId,
-                input.name,
-                input.claimKey,
-                claim.operation_id,
-              ],
+                 AND operation_id IS NULL`,
+              [claimKey, input.systemId, input.personId, input.name, input.claimKey],
             );
             if (updated.rowCount !== 1) throw claimChanged();
             requireLock();
@@ -1762,16 +1755,17 @@ class PostgresConnector implements Connector {
                     [operation.id, input.systemId, input.personId, input.name, claimKey],
                   );
                   if (saved.rowCount !== 1) throw claimChanged();
+                  recordedId = operation.id;
                 },
                 onTerminal,
               },
             );
-          } else if (claim.operation_id === null) {
-            // Without a recorded operation nothing shows that dopusk created this user.
-            throw unconfirmed();
           }
         } catch (error) {
           if (error instanceof YandexMdbUserAlreadyExistsError) throw unconfirmed();
+          if (error instanceof YandexMdbOperationNotFoundError && recordedId !== null) {
+            throw (await release(recordedId)) ? retryCreation() : unconfirmed();
+          }
           throw error;
         }
         requireLock();

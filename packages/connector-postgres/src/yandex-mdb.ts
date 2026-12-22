@@ -731,17 +731,8 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
       }
       await sleep(pollIntervalMs);
       attempts += 1;
-      const opUrl = `${operationEndpoint}/operations/${encodeURIComponent(op.id)}`;
-      const next = await requestJson(opUrl, { method: "GET" }, yandexOperationSchema, {
-        notFoundReason: "system_unavailable",
-      });
-      if (!next) {
-        throw new ConnectorError(
-          "permanent",
-          "system_unavailable",
-          "Yandex Managed PostgreSQL operation was not found",
-        );
-      }
+      const next = await readOperation(op.id);
+      if (!next) throw new YandexMdbOperationNotFoundError();
       op = next;
     }
 
@@ -766,11 +757,12 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
           : {}),
       },
     );
+    // A finished operation counts as proof, so every read must answer for the requested ID.
     if (operation && operation.id !== id)
       throw new ConnectorError(
         "retryable",
         "system_unavailable",
-        "Yandex Managed PostgreSQL returned another operation",
+        "Yandex MDB returned an unexpected operation ID",
       );
     return operation;
   }

@@ -208,6 +208,9 @@ test("an interrupted creation is confirmed by its recorded operation before the 
   ).toBe("succeeded");
 });
 
+// null stands for an operation the service no longer knows.
+type StubOperation = { done: boolean; error?: { code: number } } | null;
+
 // Like the live service, the stub refuses a used Idempotency-Key with HTTP 400: every
 // creation request carries a new password, so its body never matches the first one.
 async function claimFixture(login: string) {
@@ -233,11 +236,20 @@ async function claimFixture(login: string) {
     .execute();
   const cluster: {
     user: boolean;
-    // null stands for an operation the service no longer knows.
-    operation: { done: boolean; error?: { code: number } } | null;
+    operation: StubOperation;
+    // Given in order to the next operation reads, before `operation` applies.
+    answers: StubOperation[];
+    createsUser: boolean;
     loseAnswer: boolean;
     createKeys: (string | null)[];
-  } = { user: false, operation: { done: false }, loseAnswer: false, createKeys: [] };
+  } = {
+    user: false,
+    operation: { done: false },
+    answers: [],
+    createsUser: true,
+    loseAnswer: false,
+    createKeys: [],
+  };
   const setUser = async (exists: boolean) => {
     if (cluster.user === exists) return;
     cluster.user = exists;
@@ -268,10 +280,12 @@ async function claimFixture(login: string) {
         if (url.endsWith("/iam/v1/tokens"))
           return Response.json({ iamToken: "fixture-token", expiresAt: "2027-01-01T00:00:00Z" });
         const operationId = url.split("/operations/")[1];
-        if (operationId)
-          return cluster.operation
-            ? Response.json({ id: operationId, ...cluster.operation })
+        if (operationId) {
+          const answer = cluster.answers.length > 0 ? cluster.answers.shift() : cluster.operation;
+          return answer
+            ? Response.json({ id: operationId, ...answer })
             : Response.json({}, { status: 404 });
+        }
         if (init?.method === "GET" && url.endsWith(`/users/${name}`))
           return cluster.user
             ? Response.json({
@@ -287,7 +301,7 @@ async function claimFixture(login: string) {
           const used = cluster.createKeys.includes(key);
           cluster.createKeys.push(key);
           if (used) return Response.json({}, { status: 400 });
-          if (!cluster.operation?.error) await setUser(true);
+          if (cluster.createsUser && !cluster.operation?.error) await setUser(true);
           if (cluster.loseAnswer) throw new Error("lost response");
           return Response.json({ id: `op-${cluster.createKeys.length}`, done: false });
         }
@@ -317,6 +331,7 @@ async function claimFixture(login: string) {
 }
 
 const conflict = { kind: "permanent", reason: "yandex_mdb_user_conflict" };
+const unavailable = { kind: "retryable", reason: "system_unavailable" };
 
 test("a creation that outlives polling is confirmed by its operation without a second request", async () => {
   const fixture = await claimFixture("omar");
@@ -337,39 +352,79 @@ test("a cluster user without a recorded operation is a conflict and gets no seco
   expect(fixture.cluster.createKeys).toHaveLength(1);
 });
 
-test("a recorded operation that cannot account for the user gives way to a new request", async () => {
+const forgettingPoints = [
+  { point: "on the first read of a recorded operation", recorded: true, answers: [] },
+  { point: "while a recorded operation is polled", recorded: true, answers: [{ done: false }] },
+  { point: "while the creating request polls", recorded: false, answers: [] },
+];
+
+for (const [index, { point, recorded, answers }] of forgettingPoints.entries()) {
+  test(`an operation forgotten ${point} is retried when it left no user`, async () => {
+    const fixture = await claimFixture(`gone${index}`);
+    const { cluster } = fixture;
+    if (recorded) await expect(fixture.ensure()).rejects.toMatchObject({ kind: "retryable" });
+    await fixture.setUser(false);
+    cluster.createsUser = false;
+    cluster.answers = [...answers];
+    cluster.operation = null;
+    await expect(fixture.ensure()).rejects.toMatchObject(unavailable);
+    expect(await fixture.operationId()).toBeNull();
+    expect(cluster.createKeys).toHaveLength(1);
+
+    cluster.createsUser = true;
+    cluster.operation = { done: true };
+    await expect(fixture.ensure()).resolves.toMatchObject({ roleOid: expect.any(Number) });
+    expect(new Set(cluster.createKeys).size).toBe(2);
+  });
+
+  test(`an operation forgotten ${point} is a conflict when a user exists`, async () => {
+    const fixture = await claimFixture(`kept${index}`);
+    const { cluster } = fixture;
+    if (recorded) await expect(fixture.ensure()).rejects.toMatchObject({ kind: "retryable" });
+    cluster.answers = [...answers];
+    cluster.operation = null;
+    await expect(fixture.ensure()).rejects.toMatchObject(conflict);
+    expect(await fixture.operationId()).toBe("op-1");
+    expect(cluster.createKeys).toHaveLength(1);
+  });
+}
+
+test("a failed or vanished creation sends its replacement only in a later attempt", async () => {
   const fixture = await claimFixture("petr");
   const { cluster } = fixture;
   await expect(fixture.ensure()).rejects.toMatchObject({ kind: "retryable" });
 
-  // Fails after the polling limit and leaves no user.
+  // A failed operation confirms nothing about a user that exists.
   cluster.operation = { done: true, error: { code: 14 } };
+  await expect(fixture.ensure()).rejects.toMatchObject(conflict);
+  expect(await fixture.operationId()).toBe("op-1");
+
+  // Fails after the polling limit and leaves no user.
   await fixture.setUser(false);
-  await expect(fixture.ensure()).rejects.toMatchObject({ kind: "retryable" });
+  await expect(fixture.ensure()).rejects.toMatchObject(unavailable);
   expect(await fixture.operationId()).toBeNull();
 
   // Fails while the request that started it is still polling.
-  await expect(fixture.ensure()).rejects.toMatchObject({ kind: "retryable" });
+  await expect(fixture.ensure()).rejects.toMatchObject(unavailable);
   expect(cluster.createKeys).toHaveLength(2);
   expect(await fixture.operationId()).toBeNull();
 
-  // The service forgets the operation.
-  cluster.operation = { done: false };
-  await expect(fixture.ensure()).rejects.toMatchObject({ kind: "retryable" });
-  cluster.operation = null;
-  await expect(fixture.ensure()).rejects.toMatchObject(conflict);
-  expect(await fixture.operationId()).toBe("op-3");
-  await fixture.setUser(false);
+  // A refusal of the service keeps its own reason.
+  cluster.operation = { done: true, error: { code: 7 } };
   await expect(fixture.ensure()).rejects.toMatchObject({
     kind: "permanent",
-    reason: "system_unavailable",
+    reason: "system_denied",
   });
   expect(await fixture.operationId()).toBeNull();
 
   // The operation succeeded, then the user was removed from the cluster.
-  cluster.operation = { done: true };
-  await expect(fixture.ensure()).resolves.toMatchObject({ roleOid: expect.any(Number) });
+  cluster.operation = { done: false };
+  await expect(fixture.ensure()).rejects.toMatchObject({ kind: "retryable" });
   await fixture.setUser(false);
+  cluster.operation = { done: true };
+  await expect(fixture.ensure()).rejects.toMatchObject(unavailable);
+  expect(await fixture.operationId()).toBeNull();
+  expect(cluster.createKeys).toHaveLength(4);
   await expect(fixture.ensure()).resolves.toMatchObject({ roleOid: expect.any(Number) });
   expect(cluster.createKeys).toHaveLength(5);
   expect(new Set(cluster.createKeys).size).toBe(5);

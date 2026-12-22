@@ -1029,6 +1029,7 @@ test("a write whose answer was lost is settled under a new key, never by repeati
   });
   const dbName = new URL(database.appUrl).pathname.slice(1);
   const sent: (string | null)[] = [];
+  const passwordFormats: boolean[] = [];
   let busy = true;
   const connector = createPostgresConnector(
     {
@@ -1063,6 +1064,8 @@ test("a write whose answer was lost is settled under a new key, never by repeati
         if (init?.method === "PATCH") {
           const key = new Headers(init.headers).get("Idempotency-Key");
           sent.push(key);
+          const { password } = JSON.parse(String(init.body)) as Record<string, unknown>;
+          passwordFormats.push(typeof password === "string" && /^[A-Za-z0-9]{32}$/.test(password));
           // The live service refuses a used key that arrives with a new password.
           if (key === lostKey) return Response.json({}, { status: 400 });
           if (busy) return Response.json({}, { status: 409 });
@@ -1098,4 +1101,5 @@ test("a write whose answer was lost is settled under a new key, never by repeati
   });
   expect(sent).toHaveLength(2);
   expect(new Set([lostKey, ...sent]).size).toBe(3);
+  expect(passwordFormats).toEqual([true, true]);
 });

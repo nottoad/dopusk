@@ -453,3 +453,166 @@ test("worker confirms its recorded creation operation after creation succeeds be
   expect(state.role_oid).not.toBeNull();
   expect(state.person_id).toBe(person.id);
 }, 60_000);
+
+test("worker links a creation that outlived polling by its operation and removes the claim", async () => {
+  const db = database.appDb;
+  const clock = new ManualClock("2026-01-01T00:00:00Z");
+  await database.ownerPool.query("CREATE ROLE timeout_ro NOLOGIN");
+  const person = await db
+    .insertInto("person")
+    .values({ login: "omar", full_name: "Omar" })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const system = await db
+    .insertInto("target_system")
+    .values({ code: "password-timeout", name: "Database", connector_type: "postgres", mark: 0 })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const connection = {
+    accounts: "jit",
+    roles: ["timeout_ro"],
+    auth: { provider: "yandex_mdb", clusterId: "cluster-timeout", method: "password" },
+  };
+  const config = loadConfig(
+    { DOPUSK_ENV: "test" },
+    {
+      yaml: JSON.stringify({
+        app: { baseUrl: "https://dopusk.example.com" },
+        auth: {
+          identitySystem: "password-timeout",
+          providers: [
+            {
+              id: "keycloak",
+              name: "Keycloak",
+              type: "oidc",
+              issuer: "https://idp.example.com/realms/main",
+              clientId: "dopusk-web",
+              clientSecretEnv: "DOPUSK_OIDC_CLIENT_SECRET",
+            },
+          ],
+        },
+        systems: [{ code: "password-timeout", name: "Database", type: "postgres", connection }],
+      }),
+    },
+  );
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  const dbName = new URL(database.appUrl).pathname.slice(1);
+  let created = false;
+  let operationDone = false;
+  const createKeys: (string | null)[] = [];
+  const connector = createPostgresConnector(
+    {
+      connection,
+      secrets: {
+        urlEnv: database.url,
+        yandexSaKeyJsonEnv: JSON.stringify({
+          id: "key",
+          service_account_id: "account",
+          private_key: privateKey,
+        }),
+      },
+    },
+    {
+      yandexMdbLockUrl: database.appUrl,
+      clock,
+      yandexMdb: { pollIntervalMs: 1, maxPollAttempts: 2, sleep: async () => {} },
+      fetch: async (url, init) => {
+        if (url.endsWith("/iam/v1/tokens"))
+          return Response.json({ iamToken: "fixture-token", expiresAt: "2027-01-01T00:00:00Z" });
+        if (url.endsWith("/operations/timeout-operation"))
+          return Response.json({ id: "timeout-operation", done: operationDone });
+        if (url.endsWith("/users/dopusk_omar") && init?.method === "GET")
+          return created
+            ? Response.json({
+                name: "dopusk_omar",
+                login: false,
+                grants: [],
+                permissions: [{ databaseName: dbName }],
+                authMethod: "AUTH_METHOD_PASSWORD",
+              })
+            : Response.json({}, { status: 404 });
+        if (url.endsWith("/users") && init?.method === "POST") {
+          const key = new Headers(init.headers).get("Idempotency-Key");
+          const used = createKeys.includes(key);
+          createKeys.push(key);
+          // The live service refuses a used key that arrives with a new password.
+          if (used) return Response.json({}, { status: 400 });
+          created = true;
+          await database.ownerPool.query("CREATE ROLE dopusk_omar NOLOGIN");
+          return Response.json({ id: "timeout-operation", done: false });
+        }
+        return Response.json({}, { status: 500 });
+      },
+    },
+  );
+  const handler = registerAccountHandlers(createOutboxRegistry(), {
+    config,
+    resolveConnector: () => connector,
+    onSecretRejected: async () => {},
+  }).getInternal("ensure_account");
+  if (!handler) throw new Error("missing handler");
+  const task = {
+    id: "1",
+    operation: "ensure_account" as const,
+    grant_id: null,
+    person_id: person.id,
+    system_id: system.id,
+    entitlement_id: null,
+    notification_id: null,
+    drift_event_id: null,
+    payload: {},
+    idempotency_key: "fixture-task",
+    status: "queued" as const,
+    attempts: 1,
+    last_error: null,
+    result: null,
+    requested_by: null,
+    created_at: clock.now(),
+    finished_at: null,
+  };
+  const ctx = {
+    db,
+    clock,
+    signal: new AbortController().signal,
+    attempt: 1,
+    retryCount: 0,
+    retryLimit: 2,
+  };
+  const claims = () =>
+    db.selectFrom("yandex_mdb_creation_claim").where("person_id", "=", person.id);
+  const linked = () =>
+    db
+      .selectFrom("external_account")
+      .innerJoin(
+        "yandex_mdb_password_state",
+        "yandex_mdb_password_state.external_account_id",
+        "external_account.id",
+      )
+      .select(["external_account.external_id", "yandex_mdb_password_state.role_oid"])
+      .where("external_account.person_id", "=", person.id)
+      .execute();
+
+  await expect(handler.execute(task, ctx)).rejects.toMatchObject({ kind: "retryable" });
+  expect(await claims().select("operation_id").execute()).toEqual([
+    { operation_id: "timeout-operation" },
+  ]);
+  expect(await linked()).toEqual([]);
+
+  operationDone = true;
+  expect(await handler.execute(task, ctx)).toEqual({
+    result: "changed",
+    externalId: "dopusk_omar",
+  });
+  expect(createKeys).toHaveLength(1);
+  const role = await database.ownerPool.query<{ oid: string }>(
+    "SELECT oid::bigint AS oid FROM pg_roles WHERE rolname = 'dopusk_omar'",
+  );
+  expect(await linked()).toEqual([
+    { external_id: "dopusk_omar", role_oid: role.rows[0]?.oid ?? null },
+  ]);
+  expect(await claims().select("name").execute()).toHaveLength(0);
+}, 60_000);
