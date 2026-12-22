@@ -11,10 +11,11 @@ import {
   flushTransactionAuditLogs,
   getConnectorSchema,
   isCascadeGrantSyncKey,
-  isReconcileGrantSyncKey,
+  isSyncRaceReconcileKey,
   type OutboxHandlerContext,
   type OutboxRegistry,
   type OutboxTaskFor,
+  reconcileFailedSync,
   resolveEffectiveReconcileMode,
   snapshotGroupEnforceBlock,
   type WorkerLogger,
@@ -71,7 +72,7 @@ async function skipAutomaticMissingSyncIfNotEnforced(
   if (
     task.requestedBy !== null ||
     isCascadeGrantSyncKey(task.idempotencyKey, task.grantId) ||
-    isReconcileGrantSyncKey(task.idempotencyKey, task.grantId)
+    isSyncRaceReconcileKey(task.idempotencyKey, task.grantId)
   ) {
     return null;
   }
@@ -329,6 +330,7 @@ export function registerGrantHandlers(
       return { status: outcome.status, result: outcome.result };
     },
     onFailure: async (trx, task, error, ctx) => {
+      await reconcileFailedSync(trx, task, outbox);
       await failSyncGrant(
         trx,
         task,

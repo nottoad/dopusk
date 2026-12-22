@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, it } from "bun:test";
 import { type AppConfig, loadConfig } from "@dopusk/config";
-import type { ConnectorAccount, ExternalRef } from "@dopusk/connector-kit";
+import { type ConnectorAccount, ConnectorError, type ExternalRef } from "@dopusk/connector-kit";
 import { FakeConnector } from "@dopusk/connector-kit/testing";
 import { createOutbox, createOutboxRegistry, runSystemReconcile } from "@dopusk/core";
 import {
@@ -27,7 +27,7 @@ class CascadingConnector extends FakeConnector {
 }
 
 // One database for the file; each test keeps to its own system.
-const systemCodes = ["gitlab", "gitlab-late", "gitlab-repair"] as const;
+const systemCodes = ["gitlab", "gitlab-late", "gitlab-repair", "gitlab-replaced"] as const;
 const clock = new ManualClock("2026-10-01T10:00:00.000Z");
 let tdb: TestDatabase;
 let boss: PgBoss;
@@ -103,7 +103,7 @@ async function createStand(code: (typeof systemCodes)[number], connector: FakeCo
         system_id: system.id,
         code: path === parentPath ? "tree" : "child",
         name: path,
-        external_ref: JSON.stringify({ object: path, level: "developer" }),
+        external_ref: JSON.stringify({ object: path, level: "developer", maxLevel: "developer" }),
         reconcile_mode: "observe",
       })
       .returning("id")
@@ -183,6 +183,14 @@ function treeConnector(memberships: Record<string, readonly string[]>) {
     groups: { [parentPath]: "Tree", [childPath]: "Child" },
     members: memberships,
   });
+}
+
+function gate() {
+  let open = () => {};
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { open, opened };
 }
 
 it("restores a separately granted GitLab membership with open drift in observe mode", async () => {
@@ -271,22 +279,174 @@ it("restores a descendant after a late parent grant is compensated, with open dr
   }
 }, 60_000);
 
-it("runs its own reconcile repair while a missing drift is open in observe mode", async () => {
+it("repairs a sync the queue gave up on, with open drift in observe mode", async () => {
+  const entered = gate();
+  const mayApply = gate();
+  const applied = gate();
+  const mayReturn = gate();
   const connector = treeConnector({});
+  const grantMembership = connector.grant.bind(connector);
+  let externalLevel: string | undefined;
+  let calls = 0;
+  connector.grant = async (account, ref, options) => {
+    calls += 1;
+    const unanswered = calls === 1;
+    if (unanswered) {
+      entered.open();
+      await mayApply.opened;
+    }
+    externalLevel = options?.level;
+    const result = await grantMembership(account, ref, options);
+    if (unanswered) {
+      applied.open();
+      await mayReturn.opened;
+    }
+    return result;
+  };
   const stand = await createStand("gitlab-repair", connector);
-  const { db, ctx, handler, outbox, readTask } = stand;
+  const { db, ctx, handler, outbox, enqueueSync, readTask } = stand;
   const child = await stand.seedGrant(childPath, "active");
-  await stand.findMissingMembership();
-  const repair = await db.transaction().execute((trx) =>
-    outbox.enqueue(trx, {
-      operation: "sync_grant",
-      grantId: child.id,
-      idempotencyKey: `sync_grant:${child.id}:reconcile:1`,
-    }),
-  );
-  expect(await handler.execute(await readTask(repair.id), ctx)).toEqual({
-    status: "active",
-    result: "changed",
+  const { person_id, entitlement_id } = await db
+    .selectFrom("access_grant")
+    .select(["person_id", "entitlement_id"])
+    .where("id", "=", child.id)
+    .executeTakeFirstOrThrow();
+  const repairs = () =>
+    db
+      .selectFrom("outbox_task")
+      .selectAll()
+      .where("grant_id", "=", child.id)
+      .where("idempotency_key", "like", `sync_grant:${child.id}:reconcile%`)
+      .orderBy("id")
+      .execute();
+  const old = await enqueueSync(child.id, "active");
+  const syncing = Promise.resolve(handler.execute(await readTask(old.id), ctx));
+  try {
+    await Promise.race([entered.opened, syncing]);
+    const request = await db
+      .insertInto("request")
+      .values({
+        kind: "access",
+        author_id: person_id,
+        beneficiary_id: person_id,
+        justification: "Adjust access",
+        status: "in_progress",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const item = await db
+      .insertInto("request_item")
+      .values({
+        request_id: request.id,
+        entitlement_id,
+        kind: "level",
+        grant_id: child.id,
+        status: "approved",
+        level: "reporter",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const level = await db.transaction().execute((trx) =>
+      outbox.enqueue(trx, {
+        operation: "sync_grant",
+        grantId: child.id,
+        idempotencyKey: `sync_grant:${child.id}:level:${item.id}`,
+      }),
+    );
+    await handler.execute(await readTask(level.id), ctx);
+    const [first] = await repairs();
+    if (!first) throw new Error("Missing repair task");
+    await handler.execute(first, ctx);
+    mayApply.open();
+    await Promise.race([applied.opened, syncing]);
+    expect(externalLevel).toBe("developer");
+
+    // The attempt timed out without a response: the queue fails the task and runs its handler.
+    await db
+      .updateTable("outbox_task")
+      .set({ status: "failed", finished_at: clock.now() })
+      .where("id", "=", old.id)
+      .execute();
+    const failed = await readTask(old.id);
+    await db.transaction().execute(async (trx) => {
+      await handler.onFailure?.(
+        trx,
+        failed,
+        { kind: "retryable", message: "Task attempt aborted after timeout" },
+        { clock },
+      );
+    });
+    const queued = (await repairs()).filter((task) => task.id !== first.id);
+    expect(queued).toHaveLength(1);
+    const [second] = queued;
+    if (!second) return;
+    connector.memberships.get(childPath)?.delete(externalId);
+    await stand.findMissingMembership();
+    expect(await handler.execute(second, ctx)).toEqual({ status: "active", result: "changed" });
+    expect(externalLevel).toBe("reporter");
+    expect(connector.memberships.get(childPath)?.has(externalId)).toBe(true);
+  } finally {
+    mayApply.open();
+    mayReturn.open();
+    await Promise.allSettled([syncing]);
+  }
+}, 60_000);
+
+it("leaves the reconcile of a replacement grant within the ceiling", async () => {
+  const connector = treeConnector({});
+  const grantMembership = connector.grant.bind(connector);
+  let lost = false;
+  connector.grant = async (account, ref, options) => {
+    const result = await grantMembership(account, ref, options);
+    if (!lost) {
+      lost = true;
+      throw new ConnectorError("retryable", "system_unavailable", "lost response");
+    }
+    return result;
+  };
+  const stand = await createStand("gitlab-replaced", connector);
+  const { db, ctx, handler, enqueueSync, readTask } = stand;
+  const old = await stand.seedGrant(childPath, "pending");
+  const oldTask = await enqueueSync(old.id, "pending");
+  await expect(handler.execute(await readTask(oldTask.id), ctx)).rejects.toMatchObject({
+    kind: "retryable",
   });
-  expect(connector.memberships.get(childPath)?.has(externalId)).toBe(true);
+  const revoked = await db
+    .updateTable("access_grant")
+    .set({ status: "revoked", revoke_reason: "manual", revoked_at: clock.now() })
+    .where("id", "=", old.id)
+    .returning(["person_id", "entitlement_id"])
+    .executeTakeFirstOrThrow();
+  const replacement = await db
+    .insertInto("access_grant")
+    .values({
+      ...revoked,
+      origin: "import",
+      status: "active",
+      valid_from: clock.now(),
+      level: "developer",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  // The retry finds its intent on the revoked grant and hands over to the replacement.
+  expect(await handler.execute(await readTask(oldTask.id), ctx)).toEqual({
+    status: "revoked",
+    result: "noop",
+  });
+  const handover = await db
+    .selectFrom("outbox_task")
+    .selectAll()
+    .where("grant_id", "=", replacement.id)
+    .executeTakeFirstOrThrow();
+  expect(handover.idempotency_key).toBe(`sync_grant:${replacement.id}:reconcile:${oldTask.id}`);
+
+  // The access is then removed by hand in the system.
+  connector.memberships.get(childPath)?.delete(externalId);
+  await stand.findMissingMembership();
+  expect(await handler.execute(handover, ctx)).toEqual({
+    status: "skipped",
+    result: "noop",
+    reason: "system_ceiling",
+  });
+  expect(connector.memberships.get(childPath)?.has(externalId)).toBe(false);
 }, 60_000);
