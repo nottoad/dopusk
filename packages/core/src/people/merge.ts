@@ -48,7 +48,6 @@ interface MergeEvaluation {
 const OPEN_GRANT_STATUSES = ["pending", "active", "revoking"] as const;
 const CLOSED_GRANT_STATUSES = ["revoked", "failed"] as const;
 const OPEN_REQUEST_STATUSES = ["pending", "in_progress"] as const;
-const MAX_MERGE_LOCK_ATTEMPTS = 3;
 
 // A disabled source keeps its external accounts and sign-in user so disabled accounts cannot
 // wake up on the kept person; only closed grants, requests, approvals, and history move.
@@ -83,24 +82,27 @@ async function loadPeople(
   targetId: number,
   sourceId: number,
   lock: boolean,
-): Promise<{ target: MergePerson; source: MergePerson; loadedIds: ReadonlySet<string> }> {
-  const pair = [String(targetId), String(sourceId)];
+): Promise<{ target: MergePerson; source: MergePerson }> {
   const rows = lock
     ? await trx
         .selectFrom("person")
         .selectAll()
-        // The identities a merge hands over are locked with the pair, in one id order.
-        .where((eb) => eb.or([eb("id", "in", pair), eb("owner_id", "=", String(sourceId))]))
+        .where("id", "in", [String(targetId), String(sourceId)])
         .orderBy("id")
         .forUpdate()
         .execute()
-    : await trx.selectFrom("person").selectAll().where("id", "in", pair).orderBy("id").execute();
+    : await trx
+        .selectFrom("person")
+        .selectAll()
+        .where("id", "in", [String(targetId), String(sourceId)])
+        .orderBy("id")
+        .execute();
   const target = rows.find((row) => row.id === String(targetId));
   const source = rows.find((row) => row.id === String(sourceId));
   if (!target || !source) {
     throw new AppError("not_found", "Person not found");
   }
-  return { target, source, loadedIds: new Set(rows.map((row) => row.id)) };
+  return { target, source };
 }
 
 // Every rule that forbids the merge, in the order of docs/ARCHITECTURE.md, each with what it
@@ -629,16 +631,15 @@ export async function previewPersonMerge(
     });
 }
 
-// An identity was assigned to the source while the merge waited for its locks.
-class RetryMergeWithIdentityError extends Error {}
-
-function mergeOnce(
+export async function mergePersons(
   db: DopuskDatabase,
-  admin: UserActor,
+  actor: Actor | null,
   targetId: number,
   sourceId: number,
   options: MergePersonOptions,
 ): Promise<PersonMergePreviewResponse> {
+  const admin = requireAdmin(actor);
+  assertValidPair(targetId, sourceId);
   return withDeadlockRetry(() =>
     auditedTransaction(
       db,
@@ -650,16 +651,7 @@ function mergeOnce(
         secretValues: options.secretValues,
       },
       async ({ trx, clock, audit: record }) => {
-        const { target, source, loadedIds } = await loadPeople(trx, targetId, sourceId, true);
-        // The locked source takes no further identity, so a new transaction locks all of them.
-        const owned = await trx
-          .selectFrom("person")
-          .select("id")
-          .where("owner_id", "=", source.id)
-          .execute();
-        if (owned.some((row) => !loadedIds.has(row.id))) {
-          throw new RetryMergeWithIdentityError();
-        }
+        const { target, source } = await loadPeople(trx, targetId, sourceId, true);
         if (
           target.email === null &&
           source.email !== null &&
@@ -768,27 +760,6 @@ function mergeOnce(
   );
 }
 
-export async function mergePersons(
-  db: DopuskDatabase,
-  actor: Actor | null,
-  targetId: number,
-  sourceId: number,
-  options: MergePersonOptions,
-): Promise<PersonMergePreviewResponse> {
-  const admin = requireAdmin(actor);
-  assertValidPair(targetId, sourceId);
-  for (let attempt = 1; attempt <= MAX_MERGE_LOCK_ATTEMPTS; attempt += 1) {
-    try {
-      return await mergeOnce(db, admin, targetId, sourceId, options);
-    } catch (error) {
-      if (!(error instanceof RetryMergeWithIdentityError)) {
-        throw error;
-      }
-    }
-  }
-  throw new AppError("conflict", "Person merge exceeded lock retry limit");
-}
-
 // Moves every reference to the source person. Ownership rows the kept person already has are
 // dropped instead, so the unique keys hold.
 async function moveRows(
@@ -865,6 +836,26 @@ async function moveRows(
       .where("person_id", "=", sourceId)
       .executeTakeFirst(),
   );
+  // Identities are locked after their owner, as offboarding does, and only for a merge that no rule
+  // refuses. This precedes the campaign updates: a decision locks a campaign holding the identity.
+  const movedServiceIdentities = await trx
+    .selectFrom("person")
+    .select(["id", "login", "full_name"])
+    .where("owner_id", "=", sourceId)
+    .orderBy("id", "asc")
+    .forUpdate()
+    .execute();
+  if (movedServiceIdentities.length > 0) {
+    await trx
+      .updateTable("person")
+      .set({ owner_id: targetId })
+      .where(
+        "id",
+        "in",
+        movedServiceIdentities.map((si) => si.id),
+      )
+      .execute();
+  }
   const requests = await count(
     trx
       .selectFrom("request")
@@ -1020,24 +1011,6 @@ async function moveRows(
     .where("decided_by", "=", sourceId)
     .execute();
 
-  const movedServiceIdentities = await trx
-    .selectFrom("person")
-    .select(["id", "login", "full_name"])
-    .where("owner_id", "=", sourceId)
-    .orderBy("id", "asc")
-    .forUpdate()
-    .execute();
-  if (movedServiceIdentities.length > 0) {
-    await trx
-      .updateTable("person")
-      .set({ owner_id: targetId })
-      .where(
-        "id",
-        "in",
-        movedServiceIdentities.map((si) => si.id),
-      )
-      .execute();
-  }
   await trx
     .updateTable("service_credential")
     .set({ issued_by: targetId })

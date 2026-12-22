@@ -37,6 +37,7 @@ import { ExtensionBusyError, type ExtensionNotifier, waitForExtensionHolders } f
 import { grantChangeAuthority } from "../grants/change";
 import { releaseSources } from "../grants/sources";
 import type { ListPage } from "../list";
+import { withDeadlockRetry } from "../offboarding/service";
 import type { OutboxService } from "../outbox";
 import { requireUser, toPersonSummary } from "../requests/common";
 import { getSettings } from "../settings";
@@ -793,11 +794,15 @@ async function decideOnce(
     // task gets the same refusal whether it is pending, decided or skipped.
     const task = await authorize();
 
-    // The holder and the decider, whose row decided_by and requested_by reference, are locked in id
-    // order, as an ownership transfer and a merge lock people, and before the campaign, item and
-    // grant, as offboarding locks a person before grants.
-    const deciderId = String(user.personId);
-    for (const id of [deciderId, task.holder_id].sort((a, b) => Number(a) - Number(b))) {
+    // The holder, the decider, whose row decided_by and requested_by reference, and the holder's
+    // owner, whom a cancelled change may notify, are locked in id order, as an ownership transfer
+    // and a merge lock people, and before the campaign, item and grant, as offboarding locks a
+    // person before grants.
+    const people = new Set([String(user.personId), task.holder_id]);
+    if (task.holder_owner_id !== null) {
+      people.add(task.holder_owner_id);
+    }
+    for (const id of [...people].sort((a, b) => Number(a) - Number(b))) {
       const person = trx.selectFrom("person").select("id").where("id", "=", id);
       await (id === task.holder_id ? person.forShare() : person.forKeyShare()).execute();
     }
@@ -937,9 +942,10 @@ export async function decideRecertificationItem(
   const note = normalizeNote(body.note);
 
   // A pending extension held by a concurrent decision rolls the decision back, like a revocation.
+  // A deadlock restarts one transaction on its own budget, so the attempts here are not spent.
   for (let attempt = 1; ; attempt += 1) {
     try {
-      return await decideOnce(db, user, id, body.action, note, options);
+      return await withDeadlockRetry(() => decideOnce(db, user, id, body.action, note, options));
     } catch (error) {
       if (error instanceof RetryDecisionWithHolderError) {
         if (attempt >= MAX_DECISION_TRIES) {
