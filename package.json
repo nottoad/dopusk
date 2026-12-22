@@ -63,7 +63,7 @@
     }
   },
   "scripts": {
-    "check": "bunx biome check . && bun run layers:check && bun run i18n:check && bun run --cwd apps/web lint",
+    "check": "bunx biome check --max-diagnostics=none . && bun run layers:check && bun run i18n:check && bun run --cwd apps/web lint",
     "config:print": "bun run apps/cli/src/main.ts config print",
     "contract:check": "bun --filter @dopusk/contract contract:check",
     "db:migrate": "bun run apps/cli/src/main.ts migrate",
