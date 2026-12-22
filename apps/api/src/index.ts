@@ -175,6 +175,16 @@ function isAuthPath(requestUrl: string): boolean {
   return pathname === "/api/auth" || pathname.startsWith("/api/auth/");
 }
 
+function isStaticAssetPath(requestUrl: string): boolean {
+  const pathname = new URL(requestUrl, "http://localhost").pathname;
+  return pathname === "/assets" || pathname.startsWith("/assets/");
+}
+
+function isIndexHtmlPath(requestUrl: string): boolean {
+  const pathname = new URL(requestUrl, "http://localhost").pathname;
+  return pathname === "/" || pathname === "/index.html";
+}
+
 interface ElysiaServerLike {
   readonly modules: PromiseLike<unknown>;
   handle: (request: Request) => Promise<Response>;
@@ -869,7 +879,11 @@ export function createApp(deps: ApiDeps): ApiApp {
     })
     .onError({ as: "global" }, ({ code, error, request, set }) => {
       if (code === "NOT_FOUND") {
-        if (!isApiPath(request.url) && (request.method === "GET" || request.method === "HEAD")) {
+        if (
+          !isApiPath(request.url) &&
+          !isStaticAssetPath(request.url) &&
+          (request.method === "GET" || request.method === "HEAD")
+        ) {
           if (existsSync(indexHtmlPath)) {
             set.status = 200;
             return staticCompressor.createFallbackResponse(
@@ -877,6 +891,7 @@ export function createApp(deps: ApiDeps): ApiApp {
               Bun.file(indexHtmlPath),
               new Headers({
                 "content-type": "text/html; charset=utf-8",
+                "cache-control": "no-cache",
                 ...SECURITY_HEADERS,
               }),
             );
@@ -910,6 +925,11 @@ export function createApp(deps: ApiDeps): ApiApp {
         .mapResponse({ as: "global" }, async ({ request, responseValue, set }) => {
           if (isApiPath(request.url) || !(responseValue instanceof Blob)) {
             return undefined;
+          }
+          if (isIndexHtmlPath(request.url)) {
+            set.headers["cache-control"] = "no-cache";
+          } else if (isStaticAssetPath(request.url)) {
+            set.headers["cache-control"] = "public, max-age=31536000, immutable";
           }
           return staticCompressor.compressStaticBlob(request, responseValue, set);
         })

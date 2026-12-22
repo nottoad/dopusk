@@ -823,30 +823,33 @@ export const devPeopleHandlers = [
 
   http.delete("*/api/admin/external-accounts/:id/link", ({ params, request }) => {
     const accountId = Number(params.id);
-    if (accountId === mockAccount.id && mockAccountPersonId !== undefined) {
-      const card = getOrCreateCard(mockAccountPersonId);
-      if (card) {
-        statefulCards.set(mockAccountPersonId, {
-          ...card,
-          accounts: card.accounts?.filter(({ id }) => id !== mockAccount.id),
-        });
-      }
-      mockAccountPersonId = undefined;
-      return HttpResponse.json({ id: mockAccount.id });
-    }
     const personIdParam = new URL(request.url).searchParams.get("personId");
     const targetPersonId = personIdParam ? Number(personIdParam) : Number.NaN;
     if (!Number.isFinite(targetPersonId)) return undefined;
     const card = getOrCreateCard(targetPersonId);
     const account = card?.accounts?.find(({ id }) => id === accountId);
-    if (!card || !account) return undefined;
+    if (!card) return undefined;
+    if (targetPersonId === PERSON_1.id && !account) {
+      return HttpResponse.json(
+        createErrorEnvelope("forbidden", { details: { reason: "own_account" } }),
+        { status: 403 },
+      );
+    }
+    if (!account) return undefined;
     if (account.identitySystem) {
       return HttpResponse.json(
         createErrorEnvelope("forbidden", { details: { reason: "identity_system_manual_link" } }),
         { status: 403 },
       );
     }
-    if (!account.manualLink && !account.missingInSnapshot) {
+    if (targetPersonId === PERSON_1.id) {
+      if (!account.canSelfUnlink) {
+        return HttpResponse.json(
+          createErrorEnvelope("forbidden", { details: { reason: "own_account" } }),
+          { status: 403 },
+        );
+      }
+    } else if (!account.manualLink && !account.missingInSnapshot) {
       return HttpResponse.json(
         createErrorEnvelope("conflict", { details: { reason: "account_link_not_manual" } }),
         { status: 409 },
@@ -856,6 +859,9 @@ export const devPeopleHandlers = [
       ...card,
       accounts: card.accounts?.filter(({ id }) => id !== accountId),
     });
+    if (accountId === mockAccount.id && mockAccountPersonId === targetPersonId) {
+      mockAccountPersonId = undefined;
+    }
     return HttpResponse.json({ id: accountId });
   }),
 

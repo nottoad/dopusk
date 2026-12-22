@@ -45562,6 +45562,10 @@
                             "type": "boolean",
                             "const": true
                           },
+                          "canSelfUnlink": {
+                            "type": "boolean",
+                            "const": true
+                          },
                           "directRoles": {
                             "type": "array",
                             "items": {
@@ -66285,6 +66289,10 @@
                       "const": true
                     },
                     "identitySystem": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "canSelfUnlink": {
                       "type": "boolean",
                       "const": true
                     },

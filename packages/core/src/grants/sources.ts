@@ -15,6 +15,11 @@ import { closePasswordOrdersForGrants } from "../database-password/close";
 import { AppError } from "../errors";
 import { cancelPendingGrantChanges } from "../extension/cancel";
 import type { ExtensionNotifier } from "../extension/notifications";
+import {
+  lockPersonSystemAccess,
+  lockPersonSystemAdvisory,
+  lockReferencedPeople,
+} from "../external-accounts/snapshot-presence";
 import type { OutboxService, OutboxTaskRecord } from "../outbox";
 import { type ExpiryReconcileConfig, getGrantExpiryMode, transitionExpiredGrant } from "./expiry";
 import { isEffectiveGrant } from "./mine";
@@ -132,6 +137,7 @@ async function loadSubject(trx: Transaction<DB>, grantId: string) {
         "entitlement.name",
         "entitlement.reconcile_mode",
         "entitlement.external_ref",
+        "entitlement.system_id",
         "target_system.connector_type",
         eb.ref("target_system.code").as("system_code"),
         eb.ref("target_system.name").as("system_name"),
@@ -421,6 +427,14 @@ export async function attachSource(
     .executeTakeFirst();
 
   if (!open) {
+    const { system_id: systemId } = await trx
+      .selectFrom("entitlement")
+      .select("system_id")
+      .where("id", "=", input.entitlementId)
+      .executeTakeFirstOrThrow();
+    await lockPersonSystemAccess(trx, input.personId, systemId, {
+      entitlementIds: [input.entitlementId],
+    });
     const grant = await trx
       .insertInto("access_grant")
       .values({
@@ -527,6 +541,31 @@ async function recordSourceChange(
   });
 }
 
+// Ending a failed grant creates a self-unlink blocker. Call before the first audit record of the
+// transaction. The holder row is not locked: ending writes no row that references the holder, and
+// locking it after the grant rows would deadlock with a writer that locks the person first.
+export async function lockEndingFailedGrants(
+  trx: Transaction<DB>,
+  grantIds: readonly string[],
+  requestedBy: SourcesContext["requestedBy"],
+): Promise<void> {
+  if (grantIds.length === 0) return;
+  const failed = await trx
+    .selectFrom("access_grant")
+    .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
+    .select(["access_grant.person_id", "entitlement.system_id"])
+    .where("access_grant.id", "in", grantIds)
+    .where("access_grant.status", "=", "failed")
+    .orderBy("entitlement.system_id", "asc")
+    .execute();
+  if (failed.length > 0 && requestedBy !== undefined && requestedBy !== null) {
+    await lockReferencedPeople(trx, [String(requestedBy)]);
+  }
+  for (const grant of failed) {
+    await lockPersonSystemAdvisory(trx, grant.person_id, grant.system_id, "shared");
+  }
+}
+
 // Releases the live sources in `scope` and recomputes the grant. Releasing nothing changes nothing,
 // so a repeated call is safe; scope `all` ends an open grant even when it had no source to release.
 export async function releaseSources(
@@ -535,6 +574,9 @@ export async function releaseSources(
   ctx: SourcesContext,
 ): Promise<RecomputeResult> {
   const subject = await loadSubject(trx, input.grantId);
+  if (subject.grant.status === "failed") {
+    await lockEndingFailedGrants(trx, [input.grantId], ctx.requestedBy);
+  }
   const { scope, cause } = input;
   let release = trx
     .updateTable("access_grant_source")

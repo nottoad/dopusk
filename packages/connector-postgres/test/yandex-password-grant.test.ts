@@ -70,7 +70,7 @@ test("a grant turns sign-in on with a fresh password after the previous password
   let login = false;
   let grants: string[] = [];
   let passwordWrites = 0;
-  let replayKey: string | null = null;
+  let lostKey: string | null = null;
   let authMethod = "AUTH_METHOD_PASSWORD";
   const dbName = new URL(database.appUrl).pathname.slice(1);
   const fetch: YandexFetch = async (url, init) => {
@@ -96,13 +96,9 @@ test("a grant turns sign-in on with a fresh password after the previous password
     }
     if (init?.method === "PATCH") {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
-      if (replayKey && new Headers(init.headers).get("Idempotency-Key") === replayKey) {
-        events.push("replayed-key");
-        expect(typeof body.password === "string" && /^[A-Za-z0-9]{32}$/.test(body.password)).toBe(
-          true,
-        );
-        return Response.json({ id: "lost-operation", done: true });
-      }
+      // The live service refuses a used key that arrives with a new password.
+      if (lostKey && new Headers(init.headers).get("Idempotency-Key") === lostKey)
+        return Response.json({}, { status: 400 });
       if (typeof body.password === "string") {
         passwordWrites += 1;
         events.push("password-write");
@@ -166,11 +162,11 @@ test("a grant turns sign-in on with a fresh password after the previous password
       .where("external_account_id", "=", account.id)
       .executeTakeFirstOrThrow(),
   ).toEqual({ access_period: "2", write_kind: "enable", write_outcome: "succeeded" });
-  replayKey = crypto.randomUUID();
+  lostKey = crypto.randomUUID();
   await database.appDb
     .updateTable("yandex_mdb_password_state")
     .set({
-      write_key: replayKey,
+      write_key: lostKey,
       operation_id: null,
       write_kind: "end",
       write_login: false,
@@ -183,10 +179,10 @@ test("a grant turns sign-in on with a fresh password after the previous password
   await expect(
     connector.grant({ externalId: "dopusk_jane" }, { object: "app_ro" }),
   ).resolves.toEqual({ result: "changed" });
-  expect(events).toEqual(["replayed-key", "read-user", "password-write"]);
+  expect(events).toEqual(["password-write", "read-user", "password-write"]);
   expect(login).toBe(true);
-  expect(passwordWrites).toBe(2);
-  replayKey = null;
+  expect(passwordWrites).toBe(3);
+  lostKey = null;
   await database.ownerPool.query(
     "ALTER ROLE dopusk_jane LOGIN PASSWORD 'fixture-session-password'",
   );
@@ -202,10 +198,10 @@ test("a grant turns sign-in on with a fresh password after the previous password
       connector.revoke({ externalId: "dopusk_jane" }, { object: "app_ro" }),
     ).rejects.toMatchObject({ kind: "retryable" });
     expect(login).toBe(false);
-    expect(passwordWrites).toBe(3);
+    expect(passwordWrites).toBe(4);
     await database.ownerPool.query(`GRANT pg_signal_backend TO ${DB_APP_ROLE}`);
     await connector.revoke({ externalId: "dopusk_jane" }, { object: "app_ro" });
-    expect(passwordWrites).toBe(3);
+    expect(passwordWrites).toBe(4);
     const remaining = await database.ownerPool.query<{ count: string }>(
       "SELECT count(*)::text AS count FROM pg_stat_activity WHERE usename = $1",
       ["dopusk_jane"],
@@ -229,7 +225,7 @@ test("a grant turns sign-in on with a fresh password after the previous password
     .where("external_account_id", "=", account.id)
     .execute();
   await connector.revoke({ externalId: "dopusk_jane" }, { object: "app_ro" });
-  expect(passwordWrites).toBe(4);
+  expect(passwordWrites).toBe(5);
   expect(login).toBe(false);
   grants = ["app_ro"];
   login = true;
@@ -247,7 +243,7 @@ test("a grant turns sign-in on with a fresh password after the previous password
   await expect(connector.disableAccount({ externalId: "dopusk_jane" })).resolves.toEqual({
     result: "changed",
   });
-  expect(passwordWrites).toBe(5);
+  expect(passwordWrites).toBe(6);
   expect(grants).toEqual([]);
   expect(login).toBe(false);
   login = true;
@@ -987,3 +983,123 @@ test("recoverPasswordEnd classifies lockClient Query read timeout as retryable, 
   expect(endWrites).toBe(1);
   expect(login).toBe(false);
 }, 60_000);
+
+test("a write whose answer was lost is settled under a new key, never by repeating the old one", async () => {
+  await database.ownerPool.query(
+    `CREATE ROLE settle_ro NOLOGIN; CREATE ROLE dopusk_lena NOLOGIN; GRANT pg_signal_backend TO ${DB_APP_ROLE}`,
+  );
+  const db = database.appDb;
+  const person = await db
+    .insertInto("person")
+    .values({ login: "lena", full_name: "Lena" })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const system = await db
+    .insertInto("target_system")
+    .values({ code: "password-settle", name: "Database", connector_type: "postgres", mark: 0 })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const account = await db
+    .insertInto("external_account")
+    .values({ system_id: system.id, person_id: person.id, external_id: "dopusk_lena" })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const role = await database.ownerPool.query<{ oid: string }>(
+    "SELECT oid::bigint AS oid FROM pg_roles WHERE rolname = $1",
+    ["dopusk_lena"],
+  );
+  const lostKey = crypto.randomUUID();
+  await db
+    .insertInto("yandex_mdb_password_state")
+    .values({
+      external_account_id: account.id,
+      cluster_id: "cluster-settle",
+      name: "dopusk_lena",
+      role_oid: role.rows[0]?.oid,
+      write_key: lostKey,
+      write_kind: "enable",
+      write_login: true,
+      write_outcome: "pending",
+    })
+    .execute();
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  const dbName = new URL(database.appUrl).pathname.slice(1);
+  const sent: (string | null)[] = [];
+  const passwordFormats: boolean[] = [];
+  let busy = true;
+  const connector = createPostgresConnector(
+    {
+      connection: {
+        accounts: "jit",
+        roles: ["settle_ro"],
+        auth: { provider: "yandex_mdb", clusterId: "cluster-settle", method: "password" },
+      },
+      secrets: {
+        urlEnv: database.appUrl,
+        yandexSaKeyJsonEnv: JSON.stringify({
+          id: "key",
+          service_account_id: "account",
+          private_key: privateKey,
+        }),
+      },
+    },
+    {
+      yandexMdbLockUrl: database.appUrl,
+      clock: new ManualClock("2026-01-01T00:00:00Z"),
+      fetch: async (url, init) => {
+        if (url.endsWith("/iam/v1/tokens"))
+          return Response.json({ iamToken: "fixture-token", expiresAt: "2027-01-01T00:00:00Z" });
+        if (init?.method === "GET" && url.endsWith("/users/dopusk_lena"))
+          return Response.json({
+            name: "dopusk_lena",
+            login: true,
+            grants: ["settle_ro"],
+            permissions: [{ databaseName: dbName }],
+            authMethod: "AUTH_METHOD_PASSWORD",
+          });
+        if (init?.method === "PATCH") {
+          const key = new Headers(init.headers).get("Idempotency-Key");
+          sent.push(key);
+          const { password } = JSON.parse(String(init.body)) as Record<string, unknown>;
+          passwordFormats.push(typeof password === "string" && /^[A-Za-z0-9]{32}$/.test(password));
+          // The live service refuses a used key that arrives with a new password.
+          if (key === lostKey) return Response.json({}, { status: 400 });
+          if (busy) return Response.json({}, { status: 409 });
+          return Response.json({ id: "settle-operation", done: true });
+        }
+        return Response.json({}, { status: 500 });
+      },
+    },
+  );
+  const grant = () => connector.grant({ externalId: "dopusk_lena" }, { object: "settle_ro" });
+  const state = () =>
+    db
+      .selectFrom("yandex_mdb_password_state")
+      .select(["write_key", "operation_id", "write_outcome"])
+      .where("external_account_id", "=", account.id)
+      .executeTakeFirstOrThrow();
+
+  await expect(grant()).rejects.toMatchObject({
+    kind: "retryable",
+    reason: "system_unavailable",
+  });
+  expect(await state()).toEqual({
+    write_key: sent[0] ?? null,
+    operation_id: null,
+    write_outcome: "pending",
+  });
+  busy = false;
+  await expect(grant()).resolves.toEqual({ result: "already" });
+  expect(await state()).toEqual({
+    write_key: sent[1] ?? null,
+    operation_id: "settle-operation",
+    write_outcome: "succeeded",
+  });
+  expect(sent).toHaveLength(2);
+  expect(new Set([lostKey, ...sent]).size).toBe(3);
+  expect(passwordFormats).toEqual([true, true]);
+});

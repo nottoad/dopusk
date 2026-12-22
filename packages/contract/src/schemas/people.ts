@@ -105,6 +105,7 @@ export const externalAccountSchema = z.object({
   manualLink: z.literal(true).optional(),
   missingInSnapshot: z.literal(true).optional(),
   identitySystem: z.literal(true).optional(),
+  canSelfUnlink: z.literal(true).optional(),
   directRoles: z.array(externalAccountDirectRoleSchema).optional(),
   createdAt: isoDatetimeSchema,
   disabledAt: isoDatetimeSchema.optional(),

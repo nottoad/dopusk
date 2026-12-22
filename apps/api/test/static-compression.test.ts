@@ -650,4 +650,75 @@ describe("API static asset compression", () => {
       expect((await notModified.arrayBuffer()).byteLength).toBe(0);
     }
   });
+
+  it("marks index.html and SPA fallback responses with no-cache", async () => {
+    const fixture = createFixtureDir();
+    const app = makeApp(fixture.dir);
+
+    for (const [method, path] of [
+      ["GET", "/"],
+      ["GET", "/index.html"],
+      ["GET", "/requests/42"],
+      ["HEAD", "/requests/42"],
+    ] as const) {
+      for (const acceptEncoding of [null, "br"]) {
+        const headers: Record<string, string> = {};
+        if (acceptEncoding) {
+          headers["accept-encoding"] = acceptEncoding;
+        }
+        const res = await app.handle(new Request(`http://localhost${path}`, { method, headers }));
+        expect(res.status).toBe(200);
+        expect(res.headers.get("cache-control")).toBe("no-cache");
+      }
+    }
+  });
+
+  it("marks static assets immutable across identity, compressed, and 304 responses", async () => {
+    const fixture = createFixtureDir();
+    const app = makeApp(fixture.dir);
+    const immutable = "public, max-age=31536000, immutable";
+
+    for (const acceptEncoding of [null, "br", "gzip"] as const) {
+      const headers: Record<string, string> = {};
+      if (acceptEncoding) {
+        headers["accept-encoding"] = acceptEncoding;
+      }
+      const res = await app.handle(
+        new Request("http://localhost/assets/app-abc123.js", { headers }),
+      );
+      expect(res.status).toBe(200);
+      expect(res.headers.get("cache-control")).toBe(immutable);
+      const etag = res.headers.get("etag") ?? "";
+      expect(etag).toBeTruthy();
+
+      const notModified = await app.handle(
+        new Request("http://localhost/assets/app-abc123.js", {
+          headers: { ...headers, "if-none-match": etag },
+        }),
+      );
+      expect(notModified.status).toBe(304);
+      expect(notModified.headers.get("cache-control")).toBe(immutable);
+    }
+
+    for (const path of ["/assets/font.woff2", "/assets/photo.webp"]) {
+      const res = await app.handle(new Request(`http://localhost${path}`));
+      expect(res.status).toBe(200);
+      expect(res.headers.get("cache-control")).toBe(immutable);
+    }
+  });
+
+  it("returns 404 without HTML fallback for missing assets", async () => {
+    const fixture = createFixtureDir();
+    const app = makeApp(fixture.dir);
+
+    for (const [method, path] of [
+      ["GET", "/assets/does-not-exist.js"],
+      ["HEAD", "/assets/does-not-exist.js"],
+      ["GET", "/assets/"],
+    ] as const) {
+      const res = await app.handle(new Request(`http://localhost${path}`, { method }));
+      expect(res.status).toBe(404);
+      expect(res.headers.get("content-type") ?? "").not.toContain("text/html");
+    }
+  });
 });

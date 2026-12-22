@@ -290,17 +290,28 @@ function parseCeiling(value: string): PanelSystemCeiling {
   return value as PanelSystemCeiling;
 }
 
-function parseName(value: string): string {
+function parseName(value: string, secretValues: readonly string[]): string {
   const name = value.trim();
   if (name.length === 0 || name.length > PANEL_SYSTEM_NAME_MAX) {
     throw validationError([
       { path: "name", message: `Expected a name of 1 to ${PANEL_SYSTEM_NAME_MAX} characters` },
     ]);
   }
+  try {
+    // The audit log only masks a match under its "name" key, so check under a neutral one.
+    validateAuditDetails({ value: name }, secretValues);
+  } catch (error) {
+    if (error instanceof AppError && error.code === "validation") {
+      throw validationError([
+        { path: "name", message: "Panel system name must not contain secrets" },
+      ]);
+    }
+    throw error;
+  }
   return name;
 }
 
-// The audit log and the panel share one definition of a secret-looking key or value.
+// Stored settings take the strict form of the audit rules: a credential-shaped value is refused.
 function rejectSecrets(
   input: PanelFieldsInput,
   secretValues: readonly string[],
@@ -314,6 +325,7 @@ function rejectSecrets(
         credentialRefs: input.secretRefs,
       },
       secretValues,
+      { strict: true },
     );
   } catch (error) {
     if (error instanceof AppError && error.code === "validation") {
@@ -515,7 +527,7 @@ export async function createPanelSystem(
       { path: "code", message: "Expected 1 to 64 lowercase letters, digits, - or _" },
     ]);
   }
-  const name = parseName(input.name);
+  const name = parseName(input.name, options.secretValues ?? []);
   if (!isPanelSystemType(input.type)) {
     throw validationError([{ path: "type", message: "Unsupported panel system type" }]);
   }
@@ -590,7 +602,8 @@ export async function updatePanelSystemInTransaction(
   expectedTarget?: unknown,
 ): Promise<{ result: PanelSystemRecord | GovernancePending; audit: AuditReceipt }> {
   requirePanelSystems(settings);
-  const name = input.name === undefined ? undefined : parseName(input.name);
+  const name =
+    input.name === undefined ? undefined : parseName(input.name, options.secretValues ?? []);
   const reconcileCeiling =
     input.reconcileCeiling === undefined ? undefined : parseCeiling(input.reconcileCeiling);
   const touchesConnection =
