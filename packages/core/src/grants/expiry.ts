@@ -66,6 +66,63 @@ export function getGrantExpiryMode(
   }).mode;
 }
 
+export interface DeferredPasswordExpiry {
+  personId: string;
+  entitlementId: string;
+}
+
+// Adds each ended entitlement to the password account its holder has in that system. One statement
+// finds, locks and updates the state rows in account order: packages meet their systems in
+// different orders, and a merge may move an account to the holder at any moment.
+export async function recordDeferredPasswordExpiries(
+  trx: Transaction<DB>,
+  entries: readonly DeferredPasswordExpiry[],
+): Promise<void> {
+  if (entries.length === 0) return;
+  const personIds = entries.map((entry) => entry.personId);
+  const entitlementIds = entries.map((entry) => entry.entitlementId);
+  // The update decides from `recorded_ids`, the locked version of the array: a filter on its own
+  // row would be checked against the statement snapshot.
+  await sql`
+    WITH grouped AS (
+      SELECT account.id AS external_account_id,
+             array_agg(DISTINCT input.entitlement_id ORDER BY input.entitlement_id)
+               AS entitlement_ids
+        FROM unnest(${personIds}::bigint[], ${entitlementIds}::bigint[])
+               AS input (person_id, entitlement_id)
+        JOIN entitlement AS target ON target.id = input.entitlement_id
+        JOIN external_account AS account
+          ON account.person_id = input.person_id AND account.system_id = target.system_id
+       GROUP BY account.id
+    ), locked AS MATERIALIZED (
+      SELECT state.external_account_id,
+             state.deferred_entitlement_ids AS recorded_ids,
+             grouped.entitlement_ids
+        FROM grouped
+        JOIN yandex_mdb_password_state AS state
+          ON state.external_account_id = grouped.external_account_id
+       WHERE state.role_oid IS NOT NULL
+         AND (state.access_period > 0
+           OR (state.write_kind = 'enable' AND state.write_outcome = 'pending'))
+         AND NOT COALESCE(
+           state.write_kind = 'end' AND state.write_outcome = 'succeeded' AND state.sessions_ended,
+           false
+         )
+       ORDER BY state.external_account_id ASC
+         FOR UPDATE OF state
+    )
+    UPDATE yandex_mdb_password_state AS state
+       SET deferred_entitlement_ids = state.deferred_entitlement_ids || ARRAY(
+             SELECT added.id
+               FROM unnest(locked.entitlement_ids) AS added (id)
+              WHERE NOT (locked.recorded_ids @> ARRAY[added.id])
+           )
+      FROM locked
+     WHERE state.external_account_id = locked.external_account_id
+       AND NOT (locked.recorded_ids @> locked.entitlement_ids)
+  `.execute(trx);
+}
+
 // Changes all the expiry of a grant changes and leaves its audit records to the returned function,
 // so that the caller takes every lock of the transaction before the first of them.
 export async function prepareExpiry(
@@ -83,6 +140,8 @@ export async function prepareExpiry(
     correlationId?: string;
     secretValues?: readonly string[];
     notify?: ExtensionNotifier & GrantNotifier;
+    // Set by a caller that expires several grants, to record their password expiries at once.
+    deferredPasswordExpiries?: DeferredPasswordExpiry[];
   },
 ): Promise<{ status: "revoked" | "revoking"; record: () => Promise<void> }> {
   const { grant, entitlement, person, requestItem } = target;
@@ -106,19 +165,12 @@ export async function prepareExpiry(
     .execute();
   if (status === "revoked") {
     await revokeGrantDevices(trx, grant.id, options.now);
-    await sql`
-      UPDATE yandex_mdb_password_state AS state
-         SET deferred_entitlement_ids = array_append(state.deferred_entitlement_ids, ${entitlement.id}::bigint)
-        FROM external_account AS account, entitlement AS target
-       WHERE account.id = state.external_account_id
-         AND account.person_id = ${grant.person_id}::bigint
-         AND target.id = ${entitlement.id}::bigint
-         AND target.system_id = account.system_id
-         AND state.role_oid IS NOT NULL
-         AND (state.access_period > 0 OR (state.write_kind = 'enable' AND state.write_outcome = 'pending'))
-         AND NOT COALESCE(state.write_kind = 'end' AND state.write_outcome = 'succeeded' AND state.sessions_ended, false)
-         AND NOT (state.deferred_entitlement_ids @> ARRAY[${entitlement.id}::bigint])
-    `.execute(trx);
+    const passwordExpiry = { personId: grant.person_id, entitlementId: entitlement.id };
+    if (options.deferredPasswordExpiries) {
+      options.deferredPasswordExpiries.push(passwordExpiry);
+    } else {
+      await recordDeferredPasswordExpiries(trx, [passwordExpiry]);
+    }
   }
 
   if (status === "revoked" && options.notify) {

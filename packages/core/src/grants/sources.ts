@@ -22,7 +22,13 @@ import {
 } from "../external-accounts/snapshot-presence";
 import type { OutboxService, OutboxTaskRecord } from "../outbox";
 import { revokeGrantDevices } from "./devices";
-import { type ExpiryReconcileConfig, getGrantExpiryMode, prepareExpiry } from "./expiry";
+import {
+  type DeferredPasswordExpiry,
+  type ExpiryReconcileConfig,
+  getGrantExpiryMode,
+  prepareExpiry,
+  recordDeferredPasswordExpiries,
+} from "./expiry";
 import { isEffectiveGrant } from "./mine";
 import type { GrantNotifier } from "./notifications";
 import { cancelUndeliveredItems, type UndeliveredCancelReason } from "./undelivered";
@@ -72,6 +78,9 @@ export interface ReleaseInput {
   scope: SourceScope;
   cause: ReleaseCause;
 }
+
+// A release of a batch leaves its password expiry to be recorded with those of the others.
+type ReleaseContext = SourcesContext & { deferredPasswordExpiries?: DeferredPasswordExpiry[] };
 
 // A release that has changed its grant and written no audit record yet.
 interface PreparedRelease {
@@ -373,11 +382,9 @@ async function lockUndeliveredItems(
     .execute();
 }
 
-// Expiry writes the password state row that the grants of a holder in one system share, and
-// packages meet their systems in different orders, so the rows are locked at once, in account
-// order. Open orders go first, as on the password path. Call with the grant rows held and before
-// the first audit record of the transaction.
-async function lockPasswordStates(
+// Expiry closes open password orders one grant at a time, so they are locked at once, in ID order,
+// as on the password path. Call with the grant rows held.
+async function lockPasswordOrders(
   trx: Transaction<DB>,
   grantIds: readonly string[],
 ): Promise<void> {
@@ -390,21 +397,6 @@ async function lockPasswordStates(
     .where("delivered_at", "is", null)
     .orderBy("id", "asc")
     .forUpdate()
-    .execute();
-  await trx
-    .selectFrom("yandex_mdb_password_state as state")
-    .innerJoin("external_account as account", "account.id", "state.external_account_id")
-    .innerJoin("entitlement", "entitlement.system_id", "account.system_id")
-    .innerJoin("access_grant as grant", (join) =>
-      join
-        .onRef("grant.entitlement_id", "=", "entitlement.id")
-        .onRef("grant.person_id", "=", "account.person_id"),
-    )
-    .select("state.external_account_id")
-    .where("grant.id", "in", grantIds)
-    .orderBy("state.external_account_id", "asc")
-    // The state rows only: the password path takes an account before its grant.
-    .forUpdate("state")
     .execute();
 }
 
@@ -472,7 +464,7 @@ async function prepareRevocation(
 async function endGrant(
   trx: Transaction<DB>,
   subject: Subject,
-  ctx: SourcesContext,
+  ctx: ReleaseContext,
   cause: ReleaseCause,
 ): Promise<PreparedRelease> {
   const { grant } = subject;
@@ -484,6 +476,7 @@ async function endGrant(
       correlationId: ctx.correlationId,
       secretValues: ctx.secretValues,
       notify: ctx.expiry?.notify,
+      deferredPasswordExpiries: ctx.deferredPasswordExpiries,
     });
     const task =
       expired.status === "revoking"
@@ -530,7 +523,7 @@ async function applyRecompute(
   trx: Transaction<DB>,
   subject: Subject,
   live: readonly SourceRow[],
-  ctx: SourcesContext,
+  ctx: ReleaseContext,
   cause: ReleaseCause | undefined,
 ): Promise<PreparedRelease> {
   const { grant } = subject;
@@ -813,7 +806,7 @@ export async function lockEndingFailedGrants(
 async function prepareRelease(
   trx: Transaction<DB>,
   input: ReleaseInput,
-  ctx: SourcesContext,
+  ctx: ReleaseContext,
 ): Promise<PreparedRelease> {
   const subject = await loadSubject(trx, input.grantId);
   if (subject.grant.status === "failed") {
@@ -885,19 +878,23 @@ export async function releaseSources(
   return completeRelease(trx, await prepareRelease(trx, input, ctx));
 }
 
-// `releaseSources` for several releases of one transaction: every grant moves, every request is
-// locked and everything waiting is cancelled before the returned function writes the records.
+// `releaseSources` for several releases of one transaction: every grant moves, the password states
+// are written at once, every request is locked and everything waiting is cancelled before the
+// returned function writes the records.
 export async function prepareReleases(
   trx: Transaction<DB>,
   inputs: readonly ReleaseInput[],
   ctx: SourcesContext,
 ): Promise<() => Promise<(RecomputeResult & { grantId: string })[]>> {
   const expiring = inputs.filter((input) => input.cause.reason === "expired");
-  await lockPasswordStates(trx, expiring.map((input) => input.grantId));
+  await lockPasswordOrders(trx, expiring.map((input) => input.grantId));
+  const deferredPasswordExpiries: DeferredPasswordExpiry[] = [];
+  const batch = { ...ctx, deferredPasswordExpiries };
   const releases: (PreparedRelease & { grantId: string })[] = [];
   for (const input of inputs) {
-    releases.push({ grantId: input.grantId, ...(await prepareRelease(trx, input, ctx)) });
+    releases.push({ grantId: input.grantId, ...(await prepareRelease(trx, input, batch)) });
   }
+  await recordDeferredPasswordExpiries(trx, deferredPasswordExpiries);
   await lockUndeliveredItems(
     trx,
     releases.flatMap((release) => release.itemIds),
