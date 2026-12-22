@@ -43,6 +43,16 @@ function invitation(member: SentryMember): MutationResult {
     : { result: "changed" };
 }
 
+function reached(
+  account: ConnectorAccount,
+  member: SentryMember,
+  result: MutationResult,
+): MutationResult {
+  return member.id === account.externalId
+    ? result
+    : { ...result, resolvedAccount: accountOf(member) };
+}
+
 export function createSentryConnector(
   context: ConnectorContext,
   options: SentryConnectorOptions = {},
@@ -68,7 +78,7 @@ export function createSentryConnector(
   }
 
   function assertUnprotected(account: ConnectorAccount, member: SentryMember | undefined): void {
-    const identifiers = [account.externalId, account.login, member?.email];
+    const identifiers = [account.externalId, account.login, member?.id, member?.email];
     if (identifiers.some((value) => value && protectedAccounts.has(normalizeEmail(value)))) {
       throw new ConnectorError("permanent", "protected_account", "Sentry account is protected");
     }
@@ -105,13 +115,17 @@ export function createSentryConnector(
     }
   }
 
+  // Sentry gives a member who was removed and added again a new ID; the address stays.
+  async function existingMemberFor(account: ConnectorAccount): Promise<SentryMember | undefined> {
+    return (await client.member(account.externalId)) ?? client.memberByEmail(account.login);
+  }
+
   // A grant to someone outside the organization first needs the membership a team requires.
   async function memberFor(
     account: ConnectorAccount,
     orgRole: string,
   ): Promise<{ member: SentryMember; created: boolean }> {
-    const existing =
-      (await client.member(account.externalId)) ?? (await client.memberByEmail(account.login));
+    const existing = await existingMemberFor(account);
     if (existing) return { member: existing, created: false };
     const email = normalizeEmail(account.login ?? "");
     if (!createAccounts || !isEmail(email)) {
@@ -249,9 +263,12 @@ export function createSentryConnector(
         }
         const { member } = await memberFor(account, BASE_ROLE);
         assertManagedRole(member);
-        return (await client.addTeam(member.id, object.slug)) === "already"
-          ? { result: "already" }
-          : invitation(member);
+        const added = await client.addTeam(member.id, object.slug);
+        return reached(
+          account,
+          member,
+          added === "already" ? { result: "already" } : invitation(member),
+        );
       }
       const roleOf = (requested: string) => SENTRY_ORG_ROLES.find((role) => role === requested);
       const level = roleOf(options?.level ?? parsed.data.level ?? BASE_ROLE);
@@ -263,7 +280,9 @@ export function createSentryConnector(
       const { member, created } = await memberFor(account, level);
       assertUnprotected(account, member);
       assertManagedRole(member);
-      if (member.orgRole === level) return created ? invitation(member) : { result: "already" };
+      if (member.orgRole === level) {
+        return reached(account, member, created ? invitation(member) : { result: "already" });
+      }
       await assertKeepsOwner(member);
       const applied = await client.setOrgRole(member.id, level);
       if (applied.orgRole !== level) {
@@ -273,7 +292,7 @@ export function createSentryConnector(
           "Sentry did not apply the requested organization role",
         );
       }
-      return invitation(applied);
+      return reached(account, applied, invitation(applied));
     },
 
     async revoke(account, ref): Promise<MutationResult> {
@@ -282,7 +301,7 @@ export function createSentryConnector(
         throw new ConnectorError("permanent", "role_missing", "Invalid Sentry access level");
       }
       const object = target(parsed.data.object);
-      const member = await client.member(account.externalId);
+      const member = await existingMemberFor(account);
       if (!member) return { result: "already" };
       assertManagedRole(member);
       if (object.kind === "team") {
@@ -322,7 +341,7 @@ export function createSentryConnector(
       : {}),
 
     async disableAccount(account): Promise<MutationResult> {
-      const member = await client.member(account.externalId);
+      const member = await existingMemberFor(account);
       if (!member) return { result: "already" };
       assertUnprotected(account, member);
       assertManagedRole(member);

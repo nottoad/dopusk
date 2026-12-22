@@ -16,6 +16,7 @@ import {
   previewGroupImport,
   requestSystemCheck,
   requestSystemRefresh,
+  revokeGrant,
   updateEntitlement,
 } from "@dopusk/core";
 import {
@@ -33,6 +34,8 @@ const ROLE = "orgRole";
 const BACKEND = "team:backend-core";
 const FRONTEND = "team:frontend";
 
+type SentryStub = ReturnType<typeof createSentryStub>;
+
 async function waitFor<T>(read: () => Promise<T | undefined>): Promise<T> {
   const deadline = Date.now() + 15_000;
   do {
@@ -43,26 +46,9 @@ async function waitFor<T>(read: () => Promise<T | undefined>): Promise<T> {
   throw new Error("Timed out waiting for the Sentry worker");
 }
 
-it("runs the Sentry organization role and team lifecycle through the worker", async () => {
+async function startSentry(stub: SentryStub, connection: Record<string, unknown>) {
   const clock = new ManualClock("2026-12-09T10:00:00.000Z");
   const registry = createDefaultConnectorRegistry(clock);
-  const stub = createSentryStub();
-  stub.members.splice(
-    stub.members.findIndex((entry) => entry.id === "14"),
-    1,
-  );
-  const outside = [
-    "olivia@example.com",
-    "ollie@example.com",
-    "erin@example.com",
-    "frank@example.com",
-  ];
-  const connection = {
-    baseUrl: stub.connection.baseUrl,
-    organizationSlug: stub.connection.organizationSlug,
-    createAccounts: true,
-    import: { excludeAccounts: outside },
-  };
   const connector = createSentryConnector(
     { connection, secrets: stub.secrets },
     { fetch: stub.fetch, now: () => clock.now().getTime() },
@@ -74,6 +60,11 @@ it("runs the Sentry organization role and team lifecycle through the worker", as
   const apiBoss = createApiBoss(testDb.appUrl);
   const db = testDb.appDb;
   let worker: WorkerRuntime | undefined;
+  const stop = async () => {
+    await worker?.stop();
+    await apiBoss.stop();
+    await testDb.stop();
+  };
 
   try {
     await migratePgBoss(testDb.url);
@@ -152,10 +143,6 @@ it("runs the Sentry organization role and team lifecycle through the worker", as
           .executeTakeFirstOrThrow()
       ).id;
     const administrator = await person("operator");
-    const alice = await person("alice", "alice@example.com");
-    const bob = await person("bob", "bob@example.com");
-    const dave = await person("dave", "dave@example.com");
-    const gina = await person("gina", "gina@example.com");
     await db
       .insertInto("system_owner")
       .values({ system_id: system.id, person_id: administrator })
@@ -169,10 +156,6 @@ it("runs the Sentry organization role and team lifecycle through the worker", as
       locale: "en",
     };
 
-    expect(Object.hasOwn(registry, SENTRY_CONNECTOR_TYPE)).toBe(true);
-    expect(createConnector(registry, SENTRY_CONNECTOR_TYPE, stub).describe().capabilities).toEqual([
-      "disableAccount",
-    ]);
     worker = createWorker({
       db,
       config,
@@ -202,6 +185,77 @@ it("runs the Sentry organization role and team lifecycle through the worker", as
       const task = await requestSystemRefresh(db, apiBoss, admin, SYSTEM);
       expect(await waitTask(task.taskId)).toMatchObject({ status: "done" });
     };
+    return {
+      clock,
+      registry,
+      db,
+      apiBoss,
+      config,
+      system,
+      person,
+      administrator,
+      admin,
+      outbox,
+      schemas,
+      options,
+      waitTask,
+      refresh,
+      stop,
+    };
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+}
+
+type Sentry = Awaited<ReturnType<typeof startSentry>>;
+
+it("runs the Sentry organization role and team lifecycle through the worker", async () => {
+  const stub = createSentryStub();
+  stub.members.splice(
+    stub.members.findIndex((entry) => entry.id === "14"),
+    1,
+  );
+  const outside = [
+    "olivia@example.com",
+    "ollie@example.com",
+    "erin@example.com",
+    "frank@example.com",
+  ];
+  const connection = {
+    baseUrl: stub.connection.baseUrl,
+    organizationSlug: stub.connection.organizationSlug,
+    createAccounts: true,
+    import: { excludeAccounts: outside },
+  };
+  const sentry = await startSentry(stub, connection);
+  const {
+    clock,
+    registry,
+    db,
+    apiBoss,
+    config,
+    system,
+    person,
+    admin,
+    outbox,
+    schemas,
+    options,
+    waitTask,
+    refresh,
+  } = sentry;
+
+  try {
+    const alice = await person("alice", "alice@example.com");
+    const bob = await person("bob", "bob@example.com");
+    const dave = await person("dave", "dave@example.com");
+    const gina = await person("gina", "gina@example.com");
+
+    expect(Object.hasOwn(registry, SENTRY_CONNECTOR_TYPE)).toBe(true);
+    expect(createConnector(registry, SENTRY_CONNECTOR_TYPE, stub).describe().capabilities).toEqual([
+      "disableAccount",
+    ]);
+
     const sentryMember = (id: string) => stub.members.find((entry) => entry.id === id);
     const accountOf = async (personId: string) =>
       db
@@ -490,8 +544,153 @@ it("runs the Sentry organization role and team lifecycle through the worker", as
     expect(sentryMember("13")).toBeUndefined();
     expect(await grantsOf(bob, backend.id)).toMatchObject({ status: "revoked" });
   } finally {
-    await worker?.stop();
-    await apiBoss.stop();
-    await testDb.stop();
+    await sentry.stop();
+  }
+}, 120_000);
+
+// Sentry gives a member who was removed and added again a new ID; the address stays.
+function addAgain(stub: SentryStub): void {
+  const index = stub.members.findIndex((entry) => entry.id === "12");
+  stub.members.splice(index, 1, {
+    id: "41",
+    email: "alice@example.com",
+    name: "Alice",
+    orgRole: "member",
+    teams: [],
+  });
+}
+
+async function linkAlice({ db, system, person }: Sentry) {
+  const personId = await person("alice", "alice@example.com");
+  const { id: accountId } = await db
+    .insertInto("external_account")
+    .values({
+      system_id: system.id,
+      external_id: "12",
+      login: "alice@example.com",
+      person_id: personId,
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  return { personId, accountId };
+}
+
+async function regrantAndRevoke(snapshotted: boolean): Promise<void> {
+  const stub = createSentryStub();
+  const sentry = await startSentry(stub, stub.connection);
+  const { clock, db, system, administrator, admin, outbox, options } = sentry;
+
+  try {
+    const { personId, accountId } = await linkAlice(sentry);
+    const { id: entitlementId } = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: system.id,
+        code: "orgrole",
+        name: "Organization role",
+        external_ref: JSON.stringify({ object: ROLE, level: "member", maxLevel: "owner" }),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const { id: grantId } = await db
+      .insertInto("access_grant")
+      .values({
+        person_id: personId,
+        entitlement_id: entitlementId,
+        origin: "import",
+        status: "active",
+        level: "admin",
+        valid_from: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("access_grant_source")
+      .values({ grant_id: grantId, level: "admin", created_at: clock.now() })
+      .execute();
+
+    addAgain(stub);
+    if (snapshotted) await sentry.refresh();
+
+    const regrant = await db.transaction().execute((trx) =>
+      outbox.enqueue(trx, {
+        operation: "sync_grant",
+        grantId,
+        grantStatus: "active",
+        requestedBy: administrator,
+      }),
+    );
+    expect(await sentry.waitTask(Number(regrant.id))).toMatchObject({ status: "done" });
+    expect(stub.members.find((entry) => entry.id === "41")?.orgRole).toBe("admin");
+    const linked = await db
+      .selectFrom("external_account")
+      .select(["id", "external_id"])
+      .where("system_id", "=", system.id)
+      .where("person_id", "=", personId)
+      .execute();
+    expect(linked).toEqual([{ id: expect.any(String), external_id: "41" }]);
+    // A row the snapshot stored takes over the link; otherwise the linked row takes the new ID.
+    expect(linked[0]?.id === accountId).toBe(!snapshotted);
+    const events = await db
+      .selectFrom("audit_event")
+      .select("action")
+      .where("action", "like", "external_account.%")
+      .orderBy("id")
+      .execute();
+    expect(events.map(({ action }) => action)).toEqual(
+      snapshotted
+        ? ["external_account.unlinked", "external_account.linked"]
+        : ["external_account.linked"],
+    );
+
+    await revokeGrant(db, admin, Number(grantId), { comment: "No longer needed" }, options);
+    await waitFor(async () => {
+      const grant = await db
+        .selectFrom("access_grant")
+        .select("status")
+        .where("id", "=", grantId)
+        .executeTakeFirstOrThrow();
+      return grant.status === "revoked" ? grant : undefined;
+    });
+    expect(stub.members.some((entry) => entry.id === "41")).toBe(false);
+  } finally {
+    await sentry.stop();
+  }
+}
+
+it("rebinds a member added again under a new ID and revokes their role", async () => {
+  await regrantAndRevoke(false);
+}, 120_000);
+
+it("moves the link to the row a snapshot stored for the new ID and revokes the role", async () => {
+  await regrantAndRevoke(true);
+}, 120_000);
+
+it("offboards a member added again while the account still holds the old ID", async () => {
+  const stub = createSentryStub();
+  const sentry = await startSentry(stub, stub.connection);
+  const { clock, db, admin, outbox, schemas } = sentry;
+
+  try {
+    const { personId } = await linkAlice(sentry);
+    addAgain(stub);
+    const offboarding = await offboardPerson(
+      db,
+      admin,
+      Number(personId),
+      { justification: "Alice left the team" },
+      { clock, outbox, connectorSchemas: schemas },
+    );
+    await waitFor(async () => {
+      const row = await db
+        .selectFrom("request")
+        .select("status")
+        .where("id", "=", String(offboarding.id))
+        .executeTakeFirstOrThrow();
+      return row.status === "completed" ? row : undefined;
+    });
+    expect(stub.members.some((entry) => entry.id === "41")).toBe(false);
+  } finally {
+    await sentry.stop();
   }
 }, 120_000);

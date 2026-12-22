@@ -254,3 +254,16 @@ it("refuses an address shared by several accepted members", async () => {
     ensure({ login: "alice", email: "alice@example.com", fullName: "Alice" }),
   ).rejects.toMatchObject({ kind: "permanent", reason: "email_mismatch" });
 });
+
+it("removes the member found by email when the account ID is gone", async () => {
+  const { stub, connector } = fixture();
+  // Sentry gives a member who was removed and added again a new ID.
+  const alice = stub.members.find((entry) => entry.id === "12");
+  if (!alice) throw new Error("The stub has no admin");
+  alice.id = "41";
+  const linked = { externalId: "12", login: "alice@example.com" };
+
+  expect(await connector.disableAccount?.(linked)).toEqual({ result: "changed" });
+  expect(stub.members.some((entry) => entry.id === "41")).toBe(false);
+  expect(await connector.disableAccount?.(linked)).toEqual({ result: "already" });
+});

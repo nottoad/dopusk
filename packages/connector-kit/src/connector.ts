@@ -187,9 +187,17 @@ export interface GrantOptions {
   )[];
 }
 
+// `resolvedAccount` names the account a `grant` reached when the requested ID no longer exists.
 export type MutationResult =
-  | { readonly result: "changed"; readonly details?: Readonly<Record<string, unknown>> }
-  | { readonly result: "already" };
+  | {
+      readonly result: "changed";
+      readonly details?: Readonly<Record<string, unknown>>;
+      readonly resolvedAccount?: ConnectorAccount;
+    }
+  | {
+      readonly result: "already";
+      readonly resolvedAccount?: ConnectorAccount;
+    };
 
 export interface DirectRoleRemovalRemaining {
   readonly role: string;

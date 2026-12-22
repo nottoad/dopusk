@@ -56,6 +56,7 @@ it("creates the base organization membership before the first team when account 
   expect(await creation.connector.grant(missing, { object: "team:backend-core" })).toEqual({
     result: "changed",
     details: { invitation: true },
+    resolvedAccount: { externalId: "100", login: "gina@example.com" },
   });
   expect(creation.stub.members.at(-1)).toMatchObject({
     email: "gina@example.com",
@@ -98,7 +99,11 @@ it("invites a member with the granted role in one request", async () => {
       { externalId: "997", login: "second-owner@example.com" },
       { object: "orgRole", level: "owner" },
     ),
-  ).toEqual({ result: "changed", details: { invitation: true } });
+  ).toEqual({
+    result: "changed",
+    details: { invitation: true },
+    resolvedAccount: { externalId: "100", login: "second-owner@example.com" },
+  });
   expect(stub.requests.filter((request) => !request.startsWith("GET "))).toEqual([
     "POST /api/0/organizations/example-org/members/",
   ]);
@@ -299,4 +304,59 @@ it("releases an owner who is suspended or still invited without another owner", 
     await connector.revoke({ externalId: "19", login: "ollie@example.com" }, ORG_ROLE),
   ).toEqual({ result: "changed" });
   expect(stub.members.some((entry) => entry.orgRole === "owner")).toBe(false);
+});
+
+// Sentry gives a member who was removed and added again a new ID.
+function addedAgain(stub: ReturnType<typeof createSentryStub>) {
+  const alice = member(stub, "12");
+  if (!alice) throw new Error("The stub has no admin");
+  alice.id = "41";
+  return alice;
+}
+
+it("names the member it reached when the requested ID is gone", async () => {
+  const { stub, connector } = fixture();
+  addedAgain(stub);
+  const resolvedAccount = { externalId: "41", login: "alice@example.com" };
+
+  for (const ref of [{ object: "orgRole", level: "owner" }, { object: "team:frontend" }] as const) {
+    expect(await connector.grant(ALICE, ref)).toEqual({ result: "changed", resolvedAccount });
+    expect(await connector.grant(ALICE, ref)).toEqual({ result: "already", resolvedAccount });
+  }
+});
+
+it("revokes from the member found by email when the requested ID is gone", async () => {
+  const { stub, connector } = fixture();
+  addedAgain(stub);
+  const team: SentryExternalRef = { object: "team:backend-core" };
+
+  expect(await connector.revoke(ALICE, ORG_ROLE)).toEqual({ result: "changed" });
+  expect(member(stub, "41")).toMatchObject({ orgRole: "member", teams: ["backend-core"] });
+  expect(await connector.revoke(ALICE, team)).toEqual({ result: "changed" });
+  expect(member(stub, "41")?.teams).toEqual([]);
+  expect(await connector.revoke(ALICE, ORG_ROLE)).toEqual({ result: "changed" });
+  expect(member(stub, "41")).toBeUndefined();
+  expect(await connector.revoke(ALICE, ORG_ROLE)).toEqual({ result: "already" });
+  expect(await connector.revoke(ALICE, team)).toEqual({ result: "already" });
+});
+
+it("protects the member found by email under a protected ID", async () => {
+  const { stub, connector } = fixture({ protectedAccounts: ["41"] });
+  addedAgain(stub);
+  const protection = { kind: "permanent", reason: "protected_account" };
+
+  await expect(connector.revoke(ALICE, ORG_ROLE)).rejects.toMatchObject(protection);
+  await expect(connector.disableAccount?.(ALICE)).rejects.toMatchObject(protection);
+  expect(member(stub, "41")?.orgRole).toBe("admin");
+});
+
+it("fails instead of reporting an absent member when the address is ambiguous", async () => {
+  const { stub, connector } = fixture();
+  const alice = addedAgain(stub);
+  stub.members.push({ ...alice, id: "42" });
+  const ambiguity = { kind: "permanent", reason: "email_mismatch" };
+
+  await expect(connector.revoke(ALICE, ORG_ROLE)).rejects.toMatchObject(ambiguity);
+  await expect(connector.disableAccount?.(ALICE)).rejects.toMatchObject(ambiguity);
+  expect(stub.requests.filter((request) => /^(PUT|DELETE) /.test(request))).toEqual([]);
 });
