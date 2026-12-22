@@ -245,7 +245,7 @@ export const ja = {
         icon: "database",
         title: "PostgreSQL",
         badge: "対応済み",
-        text: "設定済みグループロールのSQLメンバーシップ。パスワードレスの個人アカウントまたはJITアカウントに対応。JITアカウントは、管理対象の最後の付与が取り上げられたあとにサインインを無効化し、セッションを終了します。KeycloakのSAMLフェデレーションと組み合わせることで、dopuskは一時的なManaged PostgreSQLアクセス向けのYandex Cloudアカウントも管理できます。My accessには各保持者向けに、ホスト、TLS、データベース、ycコマンドを示すダイアログを開くHow to connectボタンが表示されます。Yandex Managed PostgreSQLでは、パスワード方式により、dopuskが生成したパスワードでクラスターユーザーを作成し、依頼に応じてブラウザで一度だけパスワードを届けます。アクセスが終了すると、そのパスワードを置き換えてサインインを無効化します。Yandex CloudアカウントもIAMバインディングも必要ありません。",
+        text: "設定済みグループロールのSQLメンバーシップ。個人またはJITアカウントに対応。Yandex Managed PostgreSQLはIAM/SAMLまたはワンタイムのクラスターパスワードに対応し、接続ダイアログを表示。",
         link: { label: "ガイド", docs: "INSTALL#connecting-a-postgresql-target" },
       },
       {
