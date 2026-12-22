@@ -56,6 +56,53 @@ export function storedAccount(account: ConnectorAccount) {
   };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+// The accounts the calls of a grant task may have reached, as its intent keeps them. Undefined for
+// anything but the intent of a grant.
+export function readPendingAccounts(
+  intent: Readonly<Record<string, unknown>>,
+): ConnectorAccount[] | undefined {
+  if (!Array.isArray(intent.pendingAccounts)) return undefined;
+  const accounts: ConnectorAccount[] = [];
+  for (const stored of intent.pendingAccounts) {
+    const account = isRecord(stored) ? readStoredAccount(stored) : undefined;
+    if (!account) return undefined;
+    accounts.push(account);
+  }
+  return accounts;
+}
+
+// Without an exact ID the address leads to the account, so another address is another target.
+function isSameTarget(a: ConnectorAccount, b: ConnectorAccount): boolean {
+  return (
+    a.externalId === b.externalId &&
+    a.exactIdOnly === b.exactIdOnly &&
+    (a.exactIdOnly === true || a.login === b.login)
+  );
+}
+
+// Puts the account of the next call last. It takes the place of its own record and of `requested`,
+// the account it was looked up or invited for; every other one stays, as its call may have worked.
+export function withPendingAccount(
+  pending: readonly ConnectorAccount[],
+  account: ConnectorAccount,
+  requested: ConnectorAccount = account,
+): ConnectorAccount[] {
+  const others: ConnectorAccount[] = [];
+  const previousIds: string[] = [];
+  for (const known of pending) {
+    if (isSameTarget(known, account) || isSameTarget(known, requested)) {
+      previousIds.push(...(known.previousExternalIds ?? []));
+    } else {
+      others.push(known);
+    }
+  }
+  return [...others, withPreviousExternalIds(account, previousIds)];
+}
+
 export interface TargetClaim {
   readonly taskId: string;
   readonly attempt: number;
@@ -63,11 +110,13 @@ export interface TargetClaim {
   readonly personId: string;
   // The account the call is made for, held to its exact ID unless the system has none yet.
   readonly account: ConnectorAccount;
+  // The account it was looked up or invited for.
+  readonly requested: ConnectorAccount;
 }
 
 // Records on the task whose account its connector call is about to reach, and commits before the
 // call: no transaction stays open during it, and until the claim is released or expires the account
-// cannot be linked, unlinked or disabled for someone else. The intent of a grant takes the same
+// cannot be linked, unlinked or disabled for someone else. The intent of a grant lists the same
 // account, so a revocation after a lost worker follows the call and not the address. Returns when
 // the claim stops guarding the account.
 export async function claimExternalAccountTarget(
@@ -76,12 +125,12 @@ export async function claimExternalAccountTarget(
   clock: Clock,
   signal: AbortSignal,
 ): Promise<Date> {
-  const { taskId, systemId, personId, account } = claim;
+  const { taskId, systemId, personId, account, requested } = claim;
   const { externalId } = account;
   return db.transaction().execute(async (trx) => {
     const task = await trx
       .selectFrom("outbox_task")
-      .select(["status", "attempts"])
+      .select(["status", "attempts", "payload"])
       .where("id", "=", taskId)
       .forUpdate()
       .executeTakeFirst();
@@ -125,18 +174,21 @@ export async function claimExternalAccountTarget(
       );
     }
     const expiresAt = new Date(now.getTime() + CLAIM_TTL_MS);
-    const targetClaim = JSON.stringify({
+    // A plain revocation has no intent to keep.
+    const intent =
+      isRecord(task.payload) && isRecord(task.payload.syncGrantIntent)
+        ? task.payload.syncGrantIntent
+        : undefined;
+    const pending = intent && readPendingAccounts(intent);
+    const pendingAccounts =
+      pending && withPendingAccount(pending, account, requested).map(storedAccount);
+    const claimed = JSON.stringify({
       targetClaim: { systemId, externalId, personId, expiresAt: expiresAt.toISOString() },
+      ...(pendingAccounts ? { syncGrantIntent: { ...intent, pendingAccounts } } : {}),
     });
-    const held = JSON.stringify(storedAccount(account));
-    // Without an intent, as in a plain revocation, jsonb_set leaves the payload as it is.
     await trx
       .updateTable("outbox_task")
-      .set({
-        payload: sql<Json>`
-          jsonb_set(payload, '{syncGrantIntent,account}', ${held}::jsonb) || ${targetClaim}::jsonb
-        `,
-      })
+      .set({ payload: sql<Json>`payload || ${claimed}::jsonb` })
       .where("id", "=", taskId)
       .execute();
     return expiresAt;

@@ -10,6 +10,7 @@ import {
   type ConnectorPerson,
   type ExternalMember,
   type ExternalObject,
+  type ExternalRef,
   type MutationResult,
 } from "@dopusk/connector-kit";
 import { SentryClient, type SentryMember } from "./client";
@@ -361,12 +362,28 @@ export function createSentryConnector(
       ? {
           async ensureAccount(
             person: ConnectorPerson,
-            options?: { readonly signal?: AbortSignal },
+            options?: {
+              readonly signal?: AbortSignal;
+              readonly ref?: ExternalRef;
+              readonly account?: ConnectorAccount;
+            },
           ): Promise<AccountResult> {
             const signal = options?.signal;
             const email = normalizeEmail(person.email ?? "");
             if (!isEmail(email)) {
               throw new ConnectorError("permanent", "email_missing", "Person has no email address");
+            }
+            // A protected account is refused the role, so it is not invited for one either.
+            const ref = options?.ref && schema.externalRef.safeParse(options.ref);
+            if (ref?.success && target(ref.data.object).kind !== "team") {
+              assertUnprotected(
+                {
+                  externalId: options?.account?.externalId ?? "",
+                  login: email,
+                  previousExternalIds: options?.account?.previousExternalIds,
+                },
+                undefined,
+              );
             }
             const existing = await client.memberByEmail(email, signal);
             if (existing) {

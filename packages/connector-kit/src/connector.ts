@@ -172,6 +172,12 @@ interface ConnectorCallOptions {
   readonly signal?: AbortSignal;
 }
 
+// What an account is ensured for: a connector that would refuse the access to it creates nothing.
+interface EnsureAccountOptions extends ConnectorCallOptions {
+  readonly ref?: ExternalRef;
+  readonly account?: ConnectorAccount;
+}
+
 export interface GrantOptions extends ConnectorCallOptions {
   readonly expiresAt?: Date;
   readonly level?: string;
@@ -283,7 +289,7 @@ export interface Connector<TRef extends ExternalRef = ExternalRef> {
     account: ConnectorAccount,
     options?: ConnectorCallOptions,
   ): Promise<ConnectorAccount | null>;
-  ensureAccount?(person: ConnectorPerson, options?: ConnectorCallOptions): Promise<AccountResult>;
+  ensureAccount?(person: ConnectorPerson, options?: EnsureAccountOptions): Promise<AccountResult>;
   disableAccount?(
     account: ConnectorAccount,
     options?: ConnectorCallOptions,

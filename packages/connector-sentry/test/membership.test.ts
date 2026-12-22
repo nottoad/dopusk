@@ -285,6 +285,36 @@ it("refuses a protected address before inviting an unknown member", async () => 
   expect(stub.members.some((entry) => entry.email === "absent@example.com")).toBe(false);
 });
 
+it("ensures no protected account for an organization role", async () => {
+  const { stub, connector } = fixture({
+    createAccounts: true,
+    protectedAccounts: ["Absent@Example.com", "997", "998"],
+  });
+  const ensure = (email: string, account?: ConnectorAccount, ref?: SentryExternalRef) =>
+    connector.ensureAccount?.({ login: "absent", email, fullName: "Absent" }, { ref, account });
+  const refused: [string, ConnectorAccount][] = [
+    ["absent@example.com", { externalId: "999" }],
+    ["new@example.com", { externalId: "998" }],
+    ["new@example.com", { externalId: "999", previousExternalIds: ["997"] }],
+  ];
+
+  for (const [email, account] of refused) {
+    await expect(ensure(email, account, ORG_ROLE)).rejects.toMatchObject({
+      kind: "permanent",
+      reason: "protected_account",
+    });
+  }
+  expect(stub.requests).toEqual([]);
+
+  // Protection covers organization changes: a team and a plain account are still given.
+  const gone: ConnectorAccount = { externalId: "998" };
+  expect(await ensure("absent@example.com", gone, { object: "team:frontend" })).toMatchObject({
+    result: "changed",
+  });
+  expect(await ensure("absent@example.com")).toMatchObject({ result: "already" });
+  expect(stub.members.at(-1)).toMatchObject({ email: "absent@example.com", orgRole: "member" });
+});
+
 it("releases an owner who is suspended or still invited without another owner", async () => {
   const { stub, connector } = fixture();
   // Ollie is the only owner left: suspended first, then invited again.
