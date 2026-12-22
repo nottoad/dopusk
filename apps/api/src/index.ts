@@ -45,6 +45,7 @@ import {
   buildBetterAuthSessionCookie,
   createAuthSessionResolver,
   createBossReadyGuard,
+  INTERNAL_CLIENT_IP_HEADER,
   lazyBossStart,
   startSignInMethodConnect,
 } from "./auth";
@@ -172,6 +173,16 @@ function isApiPath(requestUrl: string): boolean {
 function isAuthPath(requestUrl: string): boolean {
   const pathname = new URL(requestUrl, "http://localhost").pathname;
   return pathname === "/api/auth" || pathname.startsWith("/api/auth/");
+}
+
+function isStaticAssetPath(requestUrl: string): boolean {
+  const pathname = new URL(requestUrl, "http://localhost").pathname;
+  return pathname === "/assets" || pathname.startsWith("/assets/");
+}
+
+function isIndexHtmlPath(requestUrl: string): boolean {
+  const pathname = new URL(requestUrl, "http://localhost").pathname;
+  return pathname === "/" || pathname === "/index.html";
 }
 
 interface ElysiaServerLike {
@@ -575,7 +586,13 @@ export function createApp(deps: ApiDeps): ApiApp {
         return res;
       }
     },
-    "auth.handler": ({ request }) => deps.auth.handler(request),
+    "auth.handler": ({ request }) => {
+      const headers = new Headers(request.headers);
+      headers.delete(INTERNAL_CLIENT_IP_HEADER);
+      const clientIp = extractClientIp(request, requestRemoteAddresses.get(request));
+      if (clientIp) headers.set(INTERNAL_CLIENT_IP_HEADER, clientIp);
+      return deps.auth.handler(new Request(request, { headers }));
+    },
     "me.get": async ({ request }) => {
       const actor = assertUserActor(await resolveRequestActor(request));
       const me = await getMe(deps.db, actor);
@@ -862,7 +879,11 @@ export function createApp(deps: ApiDeps): ApiApp {
     })
     .onError({ as: "global" }, ({ code, error, request, set }) => {
       if (code === "NOT_FOUND") {
-        if (!isApiPath(request.url) && (request.method === "GET" || request.method === "HEAD")) {
+        if (
+          !isApiPath(request.url) &&
+          !isStaticAssetPath(request.url) &&
+          (request.method === "GET" || request.method === "HEAD")
+        ) {
           if (existsSync(indexHtmlPath)) {
             set.status = 200;
             return staticCompressor.createFallbackResponse(
@@ -870,6 +891,7 @@ export function createApp(deps: ApiDeps): ApiApp {
               Bun.file(indexHtmlPath),
               new Headers({
                 "content-type": "text/html; charset=utf-8",
+                "cache-control": "no-cache",
                 ...SECURITY_HEADERS,
               }),
             );
@@ -903,6 +925,11 @@ export function createApp(deps: ApiDeps): ApiApp {
         .mapResponse({ as: "global" }, async ({ request, responseValue, set }) => {
           if (isApiPath(request.url) || !(responseValue instanceof Blob)) {
             return undefined;
+          }
+          if (isIndexHtmlPath(request.url)) {
+            set.headers["cache-control"] = "no-cache";
+          } else if (isStaticAssetPath(request.url)) {
+            set.headers["cache-control"] = "public, max-age=31536000, immutable";
           }
           return staticCompressor.compressStaticBlob(request, responseValue, set);
         })

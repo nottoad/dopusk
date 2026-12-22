@@ -173,6 +173,18 @@ function readGrant(trx: Transaction<DB>, grantId: string) {
     .executeTakeFirst();
 }
 
+// A transaction that writes its own task locks that row before the grant, as the queue's failure
+// handler does. A key share lock is enough: the handler skips a row it cannot lock, while drift
+// enforcement and a people merge, which hold the grant first, can still update the row.
+function shareLockTask(trx: Transaction<DB>, taskId: string) {
+  return trx
+    .selectFrom("outbox_task")
+    .select("id")
+    .where("id", "=", taskId)
+    .forKeyShare()
+    .executeTakeFirst();
+}
+
 async function loadApprovedLevelChange(trx: Transaction<DB>, grantId: string, itemId: string) {
   const item = await trx
     .selectFrom("request_item")
@@ -293,6 +305,9 @@ type SyncPhaseOutcome =
       };
       status: "revoking" | "revoked" | "failed";
     };
+
+// Rolls Phase 2 back when the queue gave the attempt up while the level was being written.
+class Phase2AbortedError extends Error {}
 
 // The items of every live source follow the grant they wait for.
 async function settleSourceItems(
@@ -505,8 +520,13 @@ async function enqueueDescendantSyncs(
   ancestors: (object: string) => readonly string[],
   now: Date,
   outbox: OutboxService,
+  repeatedBy?: { taskId: string; attempt: number },
 ): Promise<void> {
   const { grant, entitlement } = target;
+  // A repeated revocation may follow a cascade that already called the system while its row is
+  // still queued, so every execution needs a task of its own.
+  const cause =
+    repeatedBy === undefined ? grant.id : `${grant.id}:${repeatedBy.taskId}:${repeatedBy.attempt}`;
   const descendants = await trx
     .selectFrom("access_grant")
     .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
@@ -525,7 +545,7 @@ async function enqueueDescendantSyncs(
       await outbox.enqueue(trx, {
         operation: "sync_grant",
         grantId: descendant.id,
-        idempotencyKey: `sync_grant:${descendant.id}:cascade:${grant.id}`,
+        idempotencyKey: `sync_grant:${descendant.id}:cascade:${cause}`,
         requestedBy: null,
       });
     }
@@ -533,7 +553,183 @@ async function enqueueDescendantSyncs(
 }
 
 export function isCascadeGrantSyncKey(key: string, grantId: string): boolean {
-  return /^sync_grant:([0-9]+):cascade:[0-9]+$/.exec(key)?.[1] === grantId;
+  return /^sync_grant:([0-9]+):cascade:[0-9]+(?::[0-9]+:[0-9]+)?$/.exec(key)?.[1] === grantId;
+}
+
+// A repair of what Dopusk's own racing calls left behind, not an enforcement of external drift.
+export function isSyncRaceReconcileKey(key: string, grantId: string): boolean {
+  return /^sync_grant:([0-9]+):reconcile-sync:[0-9]+:[0-9]+$/.exec(key)?.[1] === grantId;
+}
+
+// Attempt 0 stands for the failure handler; executions count from 1. It is a system task, so its
+// insert takes no lock on a person, who may be in the middle of an offboarding or a merge.
+async function enqueueSyncRaceReconcile(
+  trx: Transaction<DB>,
+  outbox: OutboxService,
+  grantId: string,
+  taskId: string,
+  attempt: number,
+): Promise<void> {
+  await outbox.enqueue(trx, {
+    operation: "sync_grant",
+    grantId,
+    idempotencyKey: `sync_grant:${grantId}:reconcile-sync:${taskId}:${attempt}`,
+    requestedBy: null,
+  });
+}
+
+// What a grant call carries, in the form its intent stores.
+function grantTerms(options: GrantOptions | undefined) {
+  return {
+    level: options?.level ?? null,
+    expiresAt: options?.expiresAt?.toISOString() ?? null,
+    devices: options?.devices === undefined ? null : JSON.stringify(options.devices),
+  };
+}
+
+// A grant call without a confirmed result may still have reached the system, after a repair queued
+// for newer terms. It is repaired only when the grant no longer holds what it sent, so a repair
+// that fails in turn queues nothing.
+async function reconcileOutdatedCall(
+  trx: Transaction<DB>,
+  grant: { id: string; level: string | null; expires_at: Date | null },
+  task: { id: string; attempt: number; last: boolean },
+  sent: Record<string, unknown>,
+  outbox: OutboxService,
+): Promise<void> {
+  const held = grantTerms({
+    level: grant.level ?? undefined,
+    expiresAt: grant.expires_at ?? undefined,
+    devices: sent.devices === null ? undefined : await readActiveGrantDevices(trx, grant.id),
+  });
+  if (
+    held.level === sent.level &&
+    held.expiresAt === sent.expiresAt &&
+    held.devices === sent.devices
+  ) {
+    return;
+  }
+  await enqueueSyncRaceReconcile(trx, outbox, grant.id, task.id, task.attempt);
+  // A retry still needs the intent to undo the call if the grant is revoked first. After the last
+  // attempt the intent would only make every later level change queue a repair of its own.
+  if (!task.last) return;
+  let release = trx
+    .updateTable("outbox_task")
+    .set({ payload: sql<Json>`payload - 'syncGrantIntent'` })
+    .where("id", "=", task.id);
+  // A newer delivery claims the row with a higher attempt number, and the intent is then its own.
+  // The failure handler, attempt 0, runs on a failed row that no delivery can claim.
+  if (task.attempt > 0) release = release.where("attempts", "<=", task.attempt);
+  await release.execute();
+}
+
+// For a sync the queue has given up on. It must run before failSyncGrant writes its audit record,
+// which holds the audit chain head until the transaction commits.
+export async function reconcileFailedSync(
+  trx: Transaction<DB>,
+  task: Pick<OutboxTaskFor<"sync_grant">, "id" | "grantId">,
+  outbox: OutboxService,
+): Promise<void> {
+  // The task row first, then the grant; the queue's handler already holds the row.
+  const row = await trx
+    .selectFrom("outbox_task")
+    .select("payload")
+    .where("id", "=", task.id)
+    .forUpdate()
+    .executeTakeFirst();
+  const grant = await readGrant(trx, task.grantId);
+  if (grant?.status !== "active") return;
+  const payload = row?.payload;
+  if (!isPlainObject(payload) || !isPlainObject(payload.syncGrantIntent)) return;
+  const { terms } = payload.syncGrantIntent;
+  if (!isPlainObject(terms)) return;
+  const abandoned = { id: task.id, attempt: 0, last: true };
+  await reconcileOutdatedCall(trx, grant, abandoned, terms, outbox);
+}
+
+// A level change stores its level only after the call succeeds. While a retry of it is ahead, the
+// grant lags behind what was sent on purpose, and a repair would put the old level back meanwhile.
+async function awaitsLevelRetry(
+  trx: Transaction<DB>,
+  task: { id: string; grantId: string; idempotencyKey: string },
+): Promise<boolean> {
+  const itemId = levelChangeJobItemId(task.idempotencyKey);
+  if (itemId === undefined) return false;
+  const row = await trx
+    .selectFrom("outbox_task")
+    .select("status")
+    .where("id", "=", task.id)
+    .executeTakeFirst();
+  if (row?.status !== "queued") return false;
+  return (await loadApprovedLevelChange(trx, task.grantId, itemId)) !== undefined;
+}
+
+// A level change stores the new level only after its connector call, so another sync cannot tell
+// which of the two calls the system applied last. It records the overlap for the level task instead
+// of queuing its own repair, which would resend the old level until the change is stored. It writes
+// only its own task: a lock on the level task's row could cycle with a bulk update of both rows.
+async function noteLevelChangeOverlap(
+  trx: Transaction<DB>,
+  grantId: string,
+  taskId: string,
+  sentLevel: string | null,
+): Promise<void> {
+  const change = await trx
+    .selectFrom("request_item")
+    .select(["id", "level"])
+    .where("grant_id", "=", grantId)
+    .where("kind", "=", "level")
+    .where("status", "=", "approved")
+    .executeTakeFirst();
+  if (!change || change.level === sentLevel) return;
+  // A level task without an intent has not called the system yet, so its call comes later. The
+  // queue may have failed one that did call before its failure handler closed the change.
+  const called = await trx
+    .selectFrom("outbox_task")
+    .select("id")
+    .where("operation", "=", "sync_grant")
+    .where("grant_id", "=", grantId)
+    .where("idempotency_key", "=", `sync_grant:${grantId}:level:${change.id}`)
+    .where("status", "in", ["queued", "failed"])
+    .where(sql<boolean>`payload ? 'syncGrantIntent'`)
+    .limit(1)
+    .executeTakeFirst();
+  if (!called) return;
+  await trx
+    .updateTable("outbox_task")
+    .set({
+      payload: sql<Json>`payload || jsonb_build_object('syncGrantOverlap', ${change.id}::text)`,
+    })
+    .where("id", "=", taskId)
+    .execute();
+}
+
+// Another sync may have reached the system around the level change: it either recorded the overlap,
+// or its call is still unconfirmed and its intent is on record.
+async function isLevelChangeOverlapped(
+  trx: Transaction<DB>,
+  grantId: string,
+  taskId: string,
+  itemId: string,
+): Promise<boolean> {
+  const other = await trx
+    .selectFrom("outbox_task")
+    .select("id")
+    .where("operation", "=", "sync_grant")
+    .where("grant_id", "=", grantId)
+    .where("id", "!=", taskId)
+    .where((eb) =>
+      eb.or([
+        sql<boolean>`payload ->> 'syncGrantOverlap' = ${itemId}`,
+        eb.and([
+          eb("status", "in", ["queued", "failed"]),
+          sql<boolean>`payload ? 'syncGrantIntent'`,
+        ]),
+      ]),
+    )
+    .limit(1)
+    .executeTakeFirst();
+  return other !== undefined;
 }
 
 async function closeCompensationTask(
@@ -745,26 +941,31 @@ export async function executeSyncGrant(
     };
   }
 
-  const phase = (
-    finished?: ConnectorFinished,
-    db: DopuskDatabase = ctx.db,
-    serviceLocked = false,
+  const runPhase = (
+    finished: ConnectorFinished | undefined,
+    db: DopuskDatabase,
+    serviceLocked: boolean,
   ) =>
     runTransaction(db, async (trx): Promise<SyncPhaseOutcome> => {
       const levelItemId = levelChangeJobItemId(task.idempotencyKey ?? "");
       // Serialize the short state checks and writes for the same grant.
       await lockSyncGrant(trx, task.grantId);
+      await shareLockTask(trx, task.id);
       const ancestors = await lockGrantHierarchy(trx, task.grantId);
       const loaded = await loadSyncTarget(trx, task.grantId);
       if (!loaded) {
         throw new TaskError("permanent", `Grant ${task.grantId} not found`, { code: "unknown" });
       }
+      // The task lock is raised only now that the grant is held, so the status and the attempt
+      // number cannot change before the commit.
       const storedTask = await trx
         .selectFrom("outbox_task")
-        .select("payload")
+        .select(["payload", "status", "attempts"])
         .where("id", "=", task.id)
         .forUpdate()
         .executeTakeFirst();
+      // A redelivery claims the row with a higher attempt number and takes over its intent.
+      const superseded = storedTask !== undefined && storedTask.attempts > ctx.attempt;
       // Read after the grant lock: waiting for it can outlast the expiry.
       const now = ctx.clock.now();
 
@@ -777,6 +978,20 @@ export async function executeSyncGrant(
         isPlainObject(storedPayload) && isPlainObject(storedPayload.syncGrantIntent)
           ? storedPayload.syncGrantIntent
           : undefined;
+      // Any revocation that reached the system may have taken descendant memberships with it.
+      if (finished?.plan.kind === "revoke" && ancestors && person.status !== "disabled") {
+        // Only one revocation settles the grant; a level task never does.
+        const settles = grant.status === "revoking" && levelItemId === undefined;
+        await enqueueDescendantSyncs(
+          trx,
+          loaded,
+          finished.plan.externalRef.object,
+          ancestors,
+          now,
+          deps.outbox,
+          settles ? undefined : { taskId: task.id, attempt: ctx.attempt },
+        );
+      }
       if (finished?.plan.kind === "revoke" && grant.status === "revoked") {
         await reconcileReplacement(trx, loaded);
         if (intent) {
@@ -790,11 +1005,13 @@ export async function executeSyncGrant(
       }
       if (finished && intent) {
         if (finished.plan.kind === "revoke") await reconcileReplacement(trx, loaded);
-        await trx
-          .updateTable("outbox_task")
-          .set({ payload: sql<Json>`payload - 'syncGrantIntent'` })
-          .where("id", "=", task.id)
-          .execute();
+        if (!superseded) {
+          await trx
+            .updateTable("outbox_task")
+            .set({ payload: sql<Json>`payload - 'syncGrantIntent'` })
+            .where("id", "=", task.id)
+            .execute();
+        }
       }
       if (
         !finished &&
@@ -878,6 +1095,7 @@ export async function executeSyncGrant(
                     externalId: plan.account.externalId,
                     ...(plan.account.login !== undefined ? { login: plan.account.login } : {}),
                   },
+                  terms: grantTerms(plan.options),
                 }
               : {
                   kind: plan.kind,
@@ -954,18 +1172,18 @@ export async function executeSyncGrant(
         levelItemId === undefined
           ? undefined
           : await loadApprovedLevelChange(trx, grant.id, levelItemId);
-      if (levelItemId !== undefined && (grant.status !== "active" || !levelItem)) {
+      // The queue may give an attempt up while its call is in flight: it times out, fails or is
+      // delivered again. The runner then discards the result, so it must not be stored.
+      const givenUp =
+        finished !== undefined &&
+        (ctx.signal.aborted || superseded || storedTask?.status !== "queued");
+      if (levelItemId !== undefined && (grant.status !== "active" || !levelItem || givenUp)) {
         if (
           ((finished && finished.plan.kind !== "revoke") || intent !== undefined) &&
           grant.status === "active"
         ) {
-          await deps.outbox.enqueue(trx, {
-            operation: "sync_grant",
-            grantId: grant.id,
-            idempotencyKey: `sync_grant:${grant.id}:reconcile:${task.id}`,
-            requestedBy: task.requestedBy,
-          });
-          if (intent !== undefined) {
+          await enqueueSyncRaceReconcile(trx, deps.outbox, grant.id, task.id, ctx.attempt);
+          if (intent !== undefined && !superseded) {
             await trx
               .updateTable("outbox_task")
               .set({ payload: sql<Json>`payload - 'syncGrantIntent'` })
@@ -978,9 +1196,11 @@ export async function executeSyncGrant(
       if (grant.status === "revoked" || grant.status === "failed") {
         return { status: grant.status, result: "noop" };
       }
+      // These run outside enforce, so they must not grant again what has expired.
       if (
         grant.status === "active" &&
-        isCascadeGrantSyncKey(task.idempotencyKey, grant.id) &&
+        (isCascadeGrantSyncKey(task.idempotencyKey, grant.id) ||
+          isSyncRaceReconcileKey(task.idempotencyKey, grant.id)) &&
         grant.expires_at !== null &&
         grant.expires_at <= now
       ) {
@@ -1125,16 +1345,6 @@ export async function executeSyncGrant(
         }
         await revokeGrantDevices(trx, grant.id, now);
         await revokeGrantServiceCredentials(trx, grant.id, now);
-        if (connectorAccount && ancestors && person.status !== "disabled") {
-          await enqueueDescendantSyncs(
-            trx,
-            loaded,
-            externalRef.object,
-            ancestors,
-            ctx.clock.now(),
-            deps.outbox,
-          );
-        }
 
         const revokeReason = asAuditReasonCode(grant.revoke_reason);
         await audit(
@@ -1300,12 +1510,11 @@ export async function executeSyncGrant(
             JSON.stringify(finished.plan.options?.devices ?? null) !==
               JSON.stringify(devices ?? null))
         ) {
-          await deps.outbox.enqueue(trx, {
-            operation: "sync_grant",
-            grantId: grant.id,
-            idempotencyKey: `sync_grant:${grant.id}:reconcile:${task.id}`,
-            requestedBy: task.requestedBy,
-          });
+          await enqueueSyncRaceReconcile(trx, deps.outbox, grant.id, task.id, ctx.attempt);
+        }
+        if (finished.plan.kind === "grant" && !levelItem) {
+          const sentLevel = finished.plan.options?.level ?? null;
+          await noteLevelChangeOverlap(trx, grant.id, task.id, sentLevel);
         }
         mutation = finished.mutation;
       }
@@ -1336,6 +1545,10 @@ export async function executeSyncGrant(
           .where("id", "=", levelItem.id)
           .execute();
         await recalculateRequestStatuses(trx, [levelItem.request_id], changedAt);
+        // Queued before the audit record: nothing may wait for a lock while the chain head is held.
+        if (await isLevelChangeOverlapped(trx, grant.id, task.id, levelItem.id)) {
+          await enqueueSyncRaceReconcile(trx, deps.outbox, grant.id, task.id, ctx.attempt);
+        }
         await audit(
           trx,
           SYSTEM_ACTOR,
@@ -1360,6 +1573,9 @@ export async function executeSyncGrant(
           },
           { clock: ctx.clock, secretValues },
         );
+        // The attempt can time out during the writes above. Nothing else is awaited before the
+        // commit is sent, so the signal cannot change in between.
+        if (ctx.signal.aborted) throw new Phase2AbortedError();
         return { status: "active", result: mutation.result };
       }
 
@@ -1472,6 +1688,20 @@ export async function executeSyncGrant(
       return { status: "active", result: mutation.result };
     });
 
+  async function phase(
+    finished?: ConnectorFinished,
+    db: DopuskDatabase = ctx.db,
+    serviceLocked = false,
+  ): Promise<SyncPhaseOutcome> {
+    try {
+      return await runPhase(finished, db, serviceLocked);
+    } catch (error) {
+      if (!(error instanceof Phase2AbortedError)) throw error;
+      // The signal stays aborted, so this run takes the given-up branch and queues the repair.
+      return runPhase(finished, db, serviceLocked);
+    }
+  }
+
   async function runPlan(
     plan: ConnectorPlan,
     db: DopuskDatabase,
@@ -1502,8 +1732,24 @@ export async function executeSyncGrant(
         if (plan.kind === "grant") {
           const recovery = await runTransaction(db, async (trx) => {
             await lockSyncGrant(trx, task.grantId);
+            await shareLockTask(trx, task.id);
             await lockGrantHierarchy(trx, task.grantId);
             const target = await loadSyncTarget(trx, task.grantId);
+            if (target?.grant.status === "active") {
+              const attempted = {
+                id: task.id,
+                attempt: ctx.attempt,
+                last:
+                  ctx.retryCount >= ctx.retryLimit ||
+                  (error instanceof ConnectorError && error.kind === "permanent"),
+              };
+              const retryAhead = !attempted.last && !ctx.signal.aborted;
+              // The intent stays, so the failure handler still repairs if the retry never comes.
+              if (retryAhead && (await awaitsLevelRetry(trx, task))) return undefined;
+              const sent = grantTerms(plan.options);
+              await reconcileOutdatedCall(trx, target.grant, attempted, sent, deps.outbox);
+              return undefined;
+            }
             if (
               !target ||
               (target.grant.status !== "revoking" &&
@@ -1522,6 +1768,7 @@ export async function executeSyncGrant(
                 .updateTable("outbox_task")
                 .set({ payload: sql<Json>`payload - 'syncGrantIntent'` })
                 .where("id", "=", task.id)
+                .where("attempts", "<=", ctx.attempt)
                 .execute();
             }
             return outcome;
@@ -1551,9 +1798,20 @@ export async function executeSyncGrant(
     }
     await runTransaction(db, async (trx) => {
       await lockSyncGrant(trx, task.grantId);
-      await lockGrantHierarchy(trx, task.grantId);
+      const ancestors = await lockGrantHierarchy(trx, task.grantId);
       const target = await loadSyncTarget(trx, task.grantId);
       if (!target) return;
+      if (ancestors && target.person.status !== "disabled") {
+        await enqueueDescendantSyncs(
+          trx,
+          target,
+          externalRef.object,
+          ancestors,
+          ctx.clock.now(),
+          deps.outbox,
+          { taskId: task.id, attempt: ctx.attempt },
+        );
+      }
       await reconcileReplacement(trx, target);
       if (target.grant.status === "revoked" || target.grant.status === "failed") {
         await closeCompensationTask(trx, target.grant.id, task.id, ctx.clock.now());
@@ -1767,6 +2025,8 @@ export async function failSyncGrant(
       .where("grant_id", "=", loaded.grant.id)
       .where("operation", "=", "sync_grant")
       .where("idempotency_key", "not like", "sync_grant:%:compensate:%")
+      // A sync skipped by the reconcile ceiling called no system, so it stands in for nothing.
+      .where(sql<boolean>`(status <> 'done' OR result ->> 'status' IS DISTINCT FROM 'skipped')`)
       .where("id", ">", task.id)
       .limit(1)
       .executeTakeFirst();

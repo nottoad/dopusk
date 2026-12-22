@@ -11,9 +11,11 @@ import {
   flushTransactionAuditLogs,
   getConnectorSchema,
   isCascadeGrantSyncKey,
+  isSyncRaceReconcileKey,
   type OutboxHandlerContext,
   type OutboxRegistry,
   type OutboxTaskFor,
+  reconcileFailedSync,
   resolveEffectiveReconcileMode,
   snapshotGroupEnforceBlock,
   type WorkerLogger,
@@ -67,7 +69,11 @@ async function skipAutomaticMissingSyncIfNotEnforced(
   deps: Pick<GrantHandlerDeps, "config" | "logger">,
   secretValues: readonly string[],
 ): Promise<{ status: "skipped"; result: "noop"; reason: string } | null> {
-  if (task.requestedBy !== null || isCascadeGrantSyncKey(task.idempotencyKey, task.grantId)) {
+  if (
+    task.requestedBy !== null ||
+    isCascadeGrantSyncKey(task.idempotencyKey, task.grantId) ||
+    isSyncRaceReconcileKey(task.idempotencyKey, task.grantId)
+  ) {
     return null;
   }
 
@@ -324,6 +330,7 @@ export function registerGrantHandlers(
       return { status: outcome.status, result: outcome.result };
     },
     onFailure: async (trx, task, error, ctx) => {
+      await reconcileFailedSync(trx, task, outbox);
       await failSyncGrant(
         trx,
         task,

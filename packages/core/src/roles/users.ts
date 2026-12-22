@@ -655,6 +655,8 @@ export async function banUser(
         .where("id", "=", target.id)
         .execute();
 
+      await trx.deleteFrom("auth_session").where("user_id", "=", target.id).execute();
+
       const receipt = await record({
         action: AUDIT_ACTION.USER_BLOCKED,
         objectType: AUDIT_OBJECT_TYPE.AUTH_USER,
