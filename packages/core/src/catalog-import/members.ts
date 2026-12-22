@@ -27,6 +27,7 @@ import { toTerm } from "../catalog/service";
 import type { Clock } from "../clock";
 import { getConnectorSchema } from "../connector-schemas";
 import { AppError } from "../errors";
+import { lockPersonSystemAccess } from "../external-accounts/snapshot-presence";
 import { createGovernanceRequest } from "../governance/request";
 import { derivesAccountFromLogin } from "../grants/derived-account";
 import {
@@ -1366,6 +1367,9 @@ export async function applyMemberImportInTransaction(
         }
         continue;
       }
+      await lockPersonSystemAccess(trx, person.id, accesses.systemId, {
+        entitlementIds: [access.row.id],
+      });
       const grant = await trx
         .insertInto("access_grant")
         .values({

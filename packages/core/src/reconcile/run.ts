@@ -1402,7 +1402,8 @@ async function restoreDeletedAccounts(
     return;
   }
 
-  // Follow the global lock order: target_system -> person (by id) -> external_account (by id).
+  // Follow the global lock order: target_system -> person (by id) -> drift_event (by id) ->
+  // external_account (by id).
   const personIds = [
     ...new Set(qualifying.map((row) => row.person_id).filter((id): id is string => id !== null)),
   ].sort((a, b) => Number(a) - Number(b));
@@ -1414,6 +1415,20 @@ async function restoreDeletedAccounts(
     .forShare()
     .execute();
   const lockedPersonById = new Map(lockedPeople.map((row) => [row.id, row]));
+
+  // Open drift rows before their accounts, the order manual unlink and drift actions take.
+  await trx
+    .selectFrom("drift_event")
+    .select("id")
+    .where(
+      "external_account_id",
+      "in",
+      qualifying.map((row) => row.id),
+    )
+    .where("resolved_at", "is", null)
+    .orderBy("id", "asc")
+    .forUpdate()
+    .execute();
 
   const lockedAccounts = await trx
     .selectFrom("external_account")

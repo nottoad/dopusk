@@ -12,7 +12,10 @@ import { setExternalAccountPerson, unlinkExternalAccount } from "./set-person";
 import {
   accountInSnapshot,
   hasAccountDirectory,
+  hasSelfUnlinkBlockerInSystem,
+  hasVerifiedExternalAccountDirectory,
   isAccountMissingInSnapshot,
+  lockPersonSystemAdvisory,
   snapshotHasMembership,
   systemHasAccountSnapshot,
 } from "./snapshot-presence";
@@ -76,8 +79,8 @@ export async function lookupExternalAccounts(
   };
 }
 
-async function currentAccount(trx: Transaction<DB>, id: number) {
-  const account = await trx
+async function currentAccount(trx: Transaction<DB>, id: number, ownerPersonId?: string) {
+  let query = trx
     .selectFrom("external_account")
     .innerJoin("target_system", "target_system.id", "external_account.system_id")
     .select([
@@ -96,11 +99,17 @@ async function currentAccount(trx: Transaction<DB>, id: number) {
       systemHasAccountSnapshot(eb).as("system_has_account_snapshot"),
       snapshotHasMembership(eb).as("snapshot_has_membership"),
     ])
-    .where("external_account.id", "=", String(id))
-    .forUpdate("external_account")
-    .executeTakeFirst();
-  if (!account) throw new AppError("not_found", "External account not found");
-  return account;
+    .where("external_account.id", "=", String(id));
+  if (ownerPersonId !== undefined) {
+    query = query.where("external_account.person_id", "=", ownerPersonId);
+  }
+  return query.forUpdate("external_account").executeTakeFirst();
+}
+
+function ownAccountError(): AppError {
+  return new AppError("forbidden", "Cannot change your own account link", {
+    reason: "own_account",
+  });
 }
 
 export async function changeManualAccountLink(
@@ -112,23 +121,47 @@ export async function changeManualAccountLink(
   options: ManualAccountLinkOptions,
 ): Promise<{ id: number }> {
   const admin = requireAdmin(actor);
-  if (admin.personId === personId) {
-    throw new AppError("forbidden", "Cannot change your own account link", {
-      reason: "own_account",
-    });
+  const isSelf = admin.personId === personId;
+  if (isSelf && change === "link") {
+    throw ownAccountError();
   }
   return auditedTransaction(
     db,
     { ...options, actor: admin, clock: options.clock ?? systemClock },
     async ({ trx, audit, clock }) => {
-      // Lock person before external_account to match snapshot, member import, and offboarding.
+      // Lock order: person (FOR SHARE) -> drift_event (FOR UPDATE) -> external_account
+      // (FOR UPDATE) -> advisory(person, system), exclusive. person FOR SHARE conflicts with person
+      // updates and merges but not with foreign key checks. Whatever creates a blocking grant or
+      // task takes the advisory lock shared, so self-unlink and that writer wait for each other.
       const person = await trx
         .selectFrom("person")
-        .select(["id", "login", "full_name", "status"])
+        .select(["id", "login", "full_name", "status", "merged_into"])
         .where("id", "=", String(personId))
         .forShare()
         .executeTakeFirst();
-      const account = await currentAccount(trx, accountId);
+      if (isSelf && (person?.status !== "active" || person.merged_into !== null)) {
+        throw ownAccountError();
+      }
+      if (change === "unlink") {
+        // Lock open drift rows before external_account to match enforceDrift, enforceAccountDrift,
+        // and removeDisabledUnlinkedAccountAccess.
+        let driftLock = trx
+          .selectFrom("drift_event")
+          .innerJoin("external_account", "external_account.id", "drift_event.external_account_id")
+          .select("drift_event.id")
+          .where("drift_event.external_account_id", "=", String(accountId))
+          .where("drift_event.resolved_at", "is", null)
+          .orderBy("drift_event.id", "asc")
+          .forUpdate("drift_event");
+        if (isSelf) {
+          driftLock = driftLock.where("external_account.person_id", "=", String(personId));
+        }
+        await driftLock.execute();
+      }
+      const account = await currentAccount(trx, accountId, isSelf ? String(personId) : undefined);
+      if (!account) {
+        throw isSelf ? ownAccountError() : new AppError("not_found", "External account not found");
+      }
       let auditMethod: "manual" | "manual_missing" = "manual";
       let missingInSnapshot = false;
       if (change === "link") {
@@ -141,6 +174,29 @@ export async function changeManualAccountLink(
         if (!account.in_snapshot || account.login === null || account.disabled_at !== null) {
           throw new AppError("not_found", "External account not found in the snapshot");
         }
+      } else if (isSelf) {
+        if (!person || account.person_id !== String(personId)) {
+          throw ownAccountError();
+        }
+        requireLinkableSystem(account.system_code, options.identitySystem);
+        missingInSnapshot = isAccountMissingInSnapshot({
+          hasAccountDirectory: hasVerifiedExternalAccountDirectory(
+            account.connector_type,
+            account.system_code,
+            options.systems,
+          ),
+          systemHasAccountSnapshot: account.system_has_account_snapshot,
+          inAccountSnapshot: Boolean(account.in_snapshot),
+          snapshotHasMembership: account.snapshot_has_membership,
+        });
+        if (!missingInSnapshot) {
+          throw ownAccountError();
+        }
+        await lockPersonSystemAdvisory(trx, person.id, account.system_id, "exclusive");
+        if (await hasSelfUnlinkBlockerInSystem(trx, person.id, account.system_id)) {
+          throw ownAccountError();
+        }
+        auditMethod = "manual_missing";
       } else {
         requireLinkableSystem(account.system_code, options.identitySystem);
         const { manual } = await trx

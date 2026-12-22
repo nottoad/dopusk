@@ -973,7 +973,7 @@ systems:
 
 `dopusk` 通过 REST API 接入自托管 Sentry（24.10 或更高版本）中的一个组织。在 SAML 或 OIDC 登录下，Sentry 会在首次登录时将用户添加为 `member`；此后由 `dopusk` 管理这些成员的组织角色与团队成员关系。
 
-请创建该组织的 **Custom Internal Integration**（**Settings → Developer Settings → Custom Integrations**）并复制其令牌（见 [Sentry 文档](https://docs.sentry.io/integrations/integration-platform/internal-integration/)）。授予以下权限：
+**仅管理团队成员关系：** 请创建该组织的 **Custom Internal Integration**（**Settings → Developer Settings → Custom Integrations**）并复制其令牌（见 [Sentry 文档](https://docs.sentry.io/integrations/integration-platform/internal-integration/)）。授予以下权限：
 
 | 权限 | Scope | 用途 |
 | --- | --- | --- |
@@ -984,7 +984,9 @@ systems:
 | **Member: Write** | `member:write` | 邀请成员与修改组织角色 |
 | **Member: Admin** | `member:admin` | 将成员移出组织 |
 
-- **Organization Auth Token** 带有用于 CI 的 `org:ci`，无法管理成员。当 Sentry 以 `system_denied`（“You do not have permission to set that org-level role”）拒绝某个角色时，说明该令牌无权授予它：请改用持有 `owner` 角色的专用服务账号的用户令牌，并将该账号同时列入 `connection.protectedAccounts` 与 `connection.import.excludeAccounts`，因为其角色不由 `dopusk` 管理。
+**管理组织角色（`orgRole`）与移除组织成员（回收独立的 `orgRole` 授权或离职回收）：** 在 Sentry 24.10 及更高版本中，Internal Integration 的服务用户不是 `OrganizationMember`，因此 `PUT /members/:id/` 与 `DELETE /members/:id/` 可能以 `system_denied`（“You do not have permission to set that org-level role”）被拒绝。此场景请改用持有 `owner` 角色的专用服务账号的 **User Auth Token**，并将该账号同时列入 `connection.protectedAccounts` 与 `connection.import.excludeAccounts`，因为其角色不由 `dopusk` 管理。
+
+- **Organization Auth Token** 带有用于 CI 的 `org:ci`，无法管理成员。Custom Internal Integration 令牌仅适用于团队成员关系。当 Sentry 以 `system_denied`（“You do not have permission to set that org-level role”）拒绝某个角色时，说明该令牌无权授予它：管理组织角色及从组织中移除成员时，请改用持有 `owner` 角色的专用服务账号的 **User Auth Token**，并将该账号同时列入 `connection.protectedAccounts` 与 `connection.import.excludeAccounts`，因为其角色不由 `dopusk` 管理。
 - `connection.baseUrl` 为实例的 HTTPS 根地址；本地检查允许使用 HTTP 回环地址。连接器不跟随重定向。使用 Sentry SaaS 时，请设置区域主机（`https://us.sentry.io` 或 `https://de.sentry.io`）。`connection.caCert` 存放私有证书颁发机构的 PEM 证书包。
 - 权限项指定组织角色（`object: "orgRole"`）或某个团队（`object: "team:<slug>"`）。`orgRole` 带有默认 `level` 与可选的 `maxLevel`，取值从 `member` 起，依次经 `admin`、`manager` 到 `owner`；未指定角色时授予 `member`。与 GitLab 群组一样，每个对象只保留一个权限项。
 - 团队成员关系需要基础组织角色。向组织外人员授予团队时，会先将其添加为 `member`：在 `connection.createAccounts: true` 时通过邀请完成（`connection.sendInvite: false` 仅创建邀请而不发送邮件），否则授予以 `account_missing` 失败。`dopusk` 按小写邮箱关联人员与成员。仍处于待处理状态的邀请同样按其邮箱关联，不会被重复邀请。
@@ -1516,4 +1518,4 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-lo
 - **备份：** 必须保持每日数据库备份并完成恢复演练；详见[运维手册要求](../runbooks/index.md#requirements)。
 - **从备份恢复：** 按照 [database-restore.md](../runbooks/database-restore.md) 执行恢复流程。
 
-[//]: # (dopusk-en-source: 1b802189dd0e7442325bbd35b26ad1a8ecf3d7a49a82df7d37bad5a659882948)
+[//]: # (dopusk-en-source: 402e6f7c455bb3eec1ccc09080557f859bdaf6c212a88cc6f4b7e4965e92a54f)

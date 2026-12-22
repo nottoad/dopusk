@@ -1005,7 +1005,7 @@ HTTPS-подключения к `api.tailscale.com` и к настроенном
 
 dopusk подключается к одной организации self-hosted Sentry (24.10 или новее) через REST API. При входе по SAML или OIDC Sentry добавляет участника с ролью `member` при первом входе; организационную роль и членства в командах таких участников с этого момента ведёт dopusk.
 
-Создайте **Custom Internal Integration** организации (**Settings → Developer Settings → Custom Integrations**) и скопируйте её токен ([документация Sentry](https://docs.sentry.io/integrations/integration-platform/internal-integration/)). Выдайте интеграции права:
+**Только членства в командах:** создайте **Custom Internal Integration** организации (**Settings → Developer Settings → Custom Integrations**) и скопируйте её токен ([документация Sentry](https://docs.sentry.io/integrations/integration-platform/internal-integration/)). Выдайте интеграции права:
 
 | Право | Scope | Для чего |
 | --- | --- | --- |
@@ -1016,7 +1016,9 @@ dopusk подключается к одной организации self-hosted
 | **Member: Write** | `member:write` | Приглашение участников и смена роли в организации |
 | **Member: Admin** | `member:admin` | Удаление участников из организации |
 
-- **Organization Auth Token** несёт `org:ci` для CI и не управляет участниками. Если Sentry отклоняет роль с `system_denied` («You do not have permission to set that org-level role»), токен не может её выдать: используйте пользовательский токен выделенной сервисной учётной записи с ролью `owner`; укажите эту учётную запись в `connection.protectedAccounts` и в `connection.import.excludeAccounts`, так как её роль остаётся вне dopusk.
+**Роли в организации (`orgRole`) и удаление участников из организации (отзыв отдельной выдачи `orgRole` или офбординг):** на Sentry 24.10 или новее служебный пользователь Internal Integration не является `OrganizationMember`, поэтому запросы `PUT /members/:id/` и `DELETE /members/:id/` могут быть отклонены с ошибкой `system_denied` («You do not have permission to set that org-level role»). Для этого сценария используйте **User Auth Token** выделенной сервисной учётной записи с ролью `owner` и укажите эту учётную запись в `connection.protectedAccounts` и в `connection.import.excludeAccounts`, так как её роль остаётся вне dopusk.
+
+- **Organization Auth Token** несёт `org:ci` для CI и не управляет участниками. Токен Custom Internal Integration подходит только для членства в командах. Если Sentry отклоняет роль с `system_denied` («You do not have permission to set that org-level role»), токен не может её выдать: для ролей в организации и удаления участников из организации используйте **User Auth Token** выделенной сервисной учётной записи с ролью `owner`; укажите эту учётную запись в `connection.protectedAccounts` и в `connection.import.excludeAccounts`, так как её роль остаётся вне dopusk.
 - `connection.baseUrl` — корень инстанса по HTTPS; HTTP-адрес loopback допускается для локальной проверки. Коннектор не следует за перенаправлениями. Для Sentry SaaS укажите хост региона (`https://us.sentry.io` или `https://de.sentry.io`). `connection.caCert` содержит PEM-пачку частного центра сертификации.
 - Позиция каталога называет роль в организации (`object: "orgRole"`) или одну команду (`object: "team:<slug>"`). Для `orgRole` задаются `level` по умолчанию и необязательный `maxLevel` — от `member` через `admin` и `manager` до `owner`; без роли выдаётся `member`. Держите одну позицию каталога на объект, как для группы GitLab.
 - Членство в команде требует базовой роли в организации. Выдача команды человеку вне организации сначала добавляет его как `member`: при `connection.createAccounts: true` — приглашением (`connection.sendInvite: false` создаёт приглашение без письма), иначе выдача завершается ошибкой `account_missing`. dopusk сопоставляет людей и участников по email в нижнем регистре. Ожидающее приглашение связывается так же, и dopusk не приглашает повторно участника, чьё приглашение уже ожидает.
@@ -1567,4 +1569,4 @@ kubectl -n dopusk exec deploy/dopusk-api -- dopusk admin login-link <email-or-lo
 - **Резервные копии**: обязательны ежедневные копии базы и проверенное восстановление; см. [runbooks](../runbooks/index.md#requirements).
 - **Восстановление из копии**: следуйте [database-restore.md](../runbooks/database-restore.md).
 
-[//]: # (dopusk-en-source: 1b802189dd0e7442325bbd35b26ad1a8ecf3d7a49a82df7d37bad5a659882948)
+[//]: # (dopusk-en-source: 402e6f7c455bb3eec1ccc09080557f859bdaf6c212a88cc6f4b7e4965e92a54f)
