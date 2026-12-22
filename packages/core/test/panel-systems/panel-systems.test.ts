@@ -29,6 +29,7 @@ interface AuditRow {
 
 const SETTINGS = { enabled: true, allowedHosts: ["gitlab.example.com", "*.example.com"] };
 const TOKEN_VALUE = "glpat-panel-secret-value-0123456789abcdef"; // gitleaks:allow
+const JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.c2lnbmF0dXJlMTIz"; // gitleaks:allow
 
 async function refusal(promise: Promise<unknown>): Promise<AppError> {
   const error = await promise.catch((e: unknown) => e);
@@ -818,6 +819,46 @@ describe("panel systems", () => {
       }
     },
   );
+
+  it("saves a name that starts with Basic and refuses a credential as a name", async () => {
+    const created = await create({ ...gitlab, code: "named-gitlab", name: "Basic Auth" });
+    expect(created.name).toBe("Basic Auth");
+    const renamed = await updatePanelSystem(
+      db,
+      admin,
+      SETTINGS,
+      created.id,
+      { revision: created.revision, name: "Basic Auth Service" },
+      { clock },
+    );
+    if ("requestId" in renamed) throw new Error("Unexpected pending request");
+    expect(renamed.name).toBe("Basic Auth Service");
+
+    const systems = await listPanelSystems(db);
+    const auditIds = () => db.selectFrom("audit_event").select("id").orderBy("id").execute();
+    const audited = await auditIds();
+    // the second one is base64 of "user:pass"
+    for (const name of [`Ops ${JWT}`, "Basic dXNlcjpwYXNz"]) {
+      for (const run of [
+        () => create({ ...gitlab, code: "leaky-gitlab", name }),
+        () =>
+          updatePanelSystem(
+            db,
+            admin,
+            SETTINGS,
+            created.id,
+            { revision: renamed.revision, name },
+            { clock },
+          ),
+      ]) {
+        const error = await refusal(run());
+        expect(error.code).toBe("validation");
+        expect(error.details?.issues?.[0]?.path).toBe("name");
+      }
+    }
+    expect(await listPanelSystems(db)).toEqual(systems);
+    expect(await auditIds()).toEqual(audited);
+  });
 
   it("keeps the credential file name allowlist strict", () => {
     expect(PANEL_SECRET_FILE_NAME_RE.test("gitlab-main.token")).toBe(true);

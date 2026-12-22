@@ -203,6 +203,16 @@ describe("core audit log", () => {
     expect(JSON.stringify(masked)).not.toContain("eyJ");
   });
 
+  it("masks the whole of overlapping JWT matches", () => {
+    // The fragment, the header and the payload already look like a JWT; the real one starts later.
+    const overlapping = `eyJmcmFnbWVudCJ9.${JWT}`;
+
+    expect(validateAuditDetails({ personName: `Ops ${overlapping}.` })).toEqual({
+      personName: "Ops [redacted].",
+    });
+    expect(refusalCode(() => validateAuditDetails({ note: overlapping }))).toBe("validation");
+  });
+
   it("rejects secret values and Dopusk tokens even in display names", () => {
     for (const payload of [
       { personName: "Marko runtime-secret-xyz" },
@@ -321,7 +331,7 @@ describe("core audit log", () => {
       });
     });
 
-    it("imports a group whose name starts with Basic", async () => {
+    it("imports Basic and token-like group names, masking only the token", async () => {
       const system = await db.appDb
         .insertInto("target_system")
         .values({ code: "audit-idp", name: "Audit IdP", connector_type: "keycloak", mark: 1 })
@@ -329,12 +339,20 @@ describe("core audit log", () => {
         .executeTakeFirstOrThrow();
       await db.appDb
         .insertInto("external_object")
-        .values({
-          system_id: system.id,
-          kind: "group",
-          external_id: "/basic-auth",
-          name: "Basic Auth Service",
-        })
+        .values([
+          {
+            system_id: system.id,
+            kind: "group",
+            external_id: "/basic-auth",
+            name: "Basic Auth Service",
+          },
+          {
+            system_id: system.id,
+            kind: "group",
+            external_id: "/ops",
+            name: `Ops ${JWT}`,
+          },
+        ])
         .execute();
       const schema = getConnectorSchema("keycloak");
       if (!schema) {
@@ -344,7 +362,7 @@ describe("core audit log", () => {
       const report = await applyGroupImport(
         db.appDb,
         adminActor,
-        { system: "audit-idp", paths: ["/basic-auth"] },
+        { system: "audit-idp", paths: ["/basic-auth", "/ops"] },
         {
           config: loadConfig(TEST_ENV, { profile: "api", yaml: CONFIG_YAML }),
           clock,
@@ -352,25 +370,38 @@ describe("core audit log", () => {
         },
       );
 
-      expect(report).toEqual({ created: 1, skipped: 0, disappeared: [] });
-      const event = await db.appDb
+      expect(report).toEqual({ created: 2, skipped: 0, disappeared: [] });
+      const events = await db.appDb
         .selectFrom("audit_event")
         .select("details")
         .where("object_type", "=", AUDIT_OBJECT_TYPE.ENTITLEMENT)
         .where("action", "=", AUDIT_ACTION.IMPORT_APPLIED)
-        .executeTakeFirstOrThrow();
-      expect(event.details).toMatchObject({ name: "Basic Auth Service" });
+        .orderBy("id")
+        .execute();
+      expect(events.map((event) => event.details)).toMatchObject([
+        { path: "/basic-auth", name: "Basic Auth Service" },
+        { path: "/ops", name: "Ops [redacted]" },
+      ]);
+      expect(JSON.stringify(events)).not.toContain(JWT);
     });
 
-    it("offboards a person with a token-like name and stores it masked", async () => {
+    it("offboards and renames a person with a token-like name and stores it masked", async () => {
       const personId = await insertPerson("token.marko", "Marko glpat-abcdef1234567890");
 
       await offboard(personId);
+      await updatePerson(db.appDb, adminActor, personId, { fullName: `Marko ${JWT}` }, { clock });
 
       expect(await personStatus(personId)).toBe("disabled");
       expect(await auditDetails(personId, AUDIT_ACTION.PERSON_OFFBOARDED)).toMatchObject({
         personName: "Marko [redacted]",
       });
+      const renamed = await auditDetails(personId, AUDIT_ACTION.PERSON_UPDATED);
+      expect(renamed).toMatchObject({
+        before: { fullName: "Marko [redacted]" },
+        after: { fullName: "Marko [redacted]" },
+      });
+      expect(JSON.stringify(renamed)).not.toContain(JWT);
+      expect(JSON.stringify(renamed)).not.toContain("glpat-");
     });
   });
 

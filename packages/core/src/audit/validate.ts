@@ -17,15 +17,18 @@ const BEARER_RE = /(?=[A-Za-z0-9._~+/=-])(?<=\bbearer\s+)[A-Za-z0-9._~+/=-]+/gi;
 const BASIC_RE = /(?=[A-Za-z0-9._~+/=-])(?<=\bbasic\s+)[A-Za-z0-9._~+/=-]+/gi;
 // Strict mode refuses any authorization header, however short or oddly formed.
 const AUTH_HEADER_RE = /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{4,}/i;
-// URL_CREDENTIALS_RE and JWT_RE start at "://" or "." and look back: starting at the scheme or
-// the header would rescan a long run from every word boundary inside it (quadratic time).
+// URL_CREDENTIALS_RE starts at "://" and looks back: starting at the scheme would rescan a long
+// run from every word boundary inside it (quadratic time).
 const URL_CREDENTIALS_RE = /:\/\/(?<=\b[a-z][a-z0-9+.-]*:\/\/)[^:\s/@]+:[^@\s/]+@/gi;
 const PRIVATE_KEY_PEM_RE =
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g;
 const GITLAB_PAT_RE = /\bglpat-[A-Za-z0-9_-]{12,}/g;
 const ADMIN_LOGIN_TOKEN_RE = /dpsk_ll_[A-Za-z0-9_-]{43}/;
 const AGENT_TOKEN_RE = /dpsk_ag_[A-Za-z0-9_-]{43}/;
-const JWT_RE = /\.(?<=\b(eyJ[A-Za-z0-9_-]{10,})\.)[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g;
+// A JWT is three base64url runs joined by single periods, the first one read from an "eyJ".
+const BASE64URL_RUN_RE = /[A-Za-z0-9_-]+/g;
+const JWT_HEADER_START_RE = /\beyJ/;
+const JWT_PART_MIN_LENGTH = 10;
 
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
 
@@ -72,16 +75,45 @@ function maskBasicCredentials(run: string, mask: string): string {
   return isBasicCredentials(value) ? `${mask}${run.slice(value.length)}` : run;
 }
 
-// A replacement cannot reach the header that JWT_RE only looks back at.
+interface Base64UrlRun {
+  readonly end: number;
+  readonly length: number;
+  // Where a JWT header begins, if this run holds one.
+  readonly jwtStart: number | undefined;
+}
+
+// Each run is read once and every three joined runs are tried, so a JWT is found even when an
+// earlier match shares its runs. Matches that overlap get one mask.
 function maskJwts(value: string, mask: string): string {
   let result = "";
-  let end = 0;
-  for (const match of value.matchAll(JWT_RE)) {
-    const header = match[1] ?? "";
-    result += `${value.slice(end, match.index - header.length)}${mask}`;
-    end = match.index + match[0].length;
+  let maskedTo = 0;
+  // The two runs before the current one, kept only while single periods join all three.
+  let header: Base64UrlRun | undefined;
+  let payload: Base64UrlRun | undefined;
+  for (const match of value.matchAll(BASE64URL_RUN_RE)) {
+    const run = match[0];
+    const end = match.index + run.length;
+    if (payload && (match.index !== payload.end + 1 || value[payload.end] !== ".")) {
+      header = undefined;
+      payload = undefined;
+    }
+    if (
+      header?.jwtStart !== undefined &&
+      payload &&
+      payload.length >= JWT_PART_MIN_LENGTH &&
+      run.length >= JWT_PART_MIN_LENGTH
+    ) {
+      if (header.jwtStart >= maskedTo) {
+        result += `${value.slice(maskedTo, header.jwtStart)}${mask}`;
+      }
+      maskedTo = end;
+    }
+    const at = run.search(JWT_HEADER_START_RE);
+    const isHeader = at >= 0 && run.length - at >= "eyJ".length + JWT_PART_MIN_LENGTH;
+    header = payload;
+    payload = { end, length: run.length, jwtStart: isHeader ? match.index + at : undefined };
   }
-  return result + value.slice(end);
+  return result + value.slice(maskedTo);
 }
 
 // The order matters: a mask must not cut into a longer match of a later pattern.
