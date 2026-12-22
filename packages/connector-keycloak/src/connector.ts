@@ -106,6 +106,7 @@ interface KeycloakGroupRep {
   readonly id: string;
   readonly name: string;
   readonly path: string;
+  readonly parentId?: string;
   readonly subGroupCount?: number;
   readonly subGroups?: readonly KeycloakGroupRep[];
   readonly realmRoles?: readonly string[];
@@ -231,6 +232,16 @@ function encodeGroupPath(groupPath: string): string {
 function withPagination(path: string, first: number, max: number): string {
   const separator = path.includes("?") ? "&" : "?";
   return `${path}${separator}first=${first}&max=${max}`;
+}
+
+function paginationItemKey(item: unknown): string {
+  if (typeof item === "object" && item !== null && "id" in item) {
+    const id = (item as { id?: unknown }).id;
+    if (typeof id === "string" && id.length > 0) {
+      return `id:${id}`;
+    }
+  }
+  return `json:${JSON.stringify(item)}`;
 }
 
 function normalizeGroupRealmRoles(realmRoles: readonly string[] | undefined): string[] {
@@ -818,19 +829,31 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
     group: KeycloakGroupRep,
     groupPath: string,
   ): Promise<void> {
-    const segments = groupPath.slice(1).split("/");
     const targets: KeycloakRoleTarget[] = [];
-    for (let index = 0; index < segments.length; index++) {
-      const current =
-        index === segments.length - 1
-          ? group
-          : await this.resolveGroupByPath(`/${segments.slice(0, index + 1).join("/")}`);
+    const visited = new Set<string>();
+    let current: KeycloakGroupRep | undefined = group;
+    while (current) {
+      if (visited.has(current.id)) {
+        throw new ConnectorError(
+          "retryable",
+          "unknown",
+          this.scrub(`Keycloak group "${groupPath}" has a cyclic parent chain`),
+        );
+      }
+      visited.add(current.id);
       for (const name of normalizeGroupRealmRoles(current.realmRoles)) {
         targets.push({ kind: "realm", name });
       }
       for (const { client, role } of normalizeGroupClientRoles(current.clientRoles)) {
         targets.push({ kind: "client", client, name: role });
       }
+      const parentId: string | undefined = current.parentId;
+      current = parentId
+        ? await this.realmRequestJson<KeycloakGroupRep>(
+            `/groups/${encodeURIComponent(parentId)}?briefRepresentation=false`,
+            { method: "GET", notFoundReason: "unknown" },
+          )
+        : undefined;
     }
     if (targets.length === 0) return;
     const deny = () => {
@@ -1035,20 +1058,27 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
     await this.assertNotTokenAccount(account);
     let groupId: string | undefined;
     let isMember = false;
+    let group: KeycloakGroupRep | undefined;
     try {
-      const group = await this.resolveGroupByPath(ref.object);
-      await this.assertMembershipGroupAllowed(group, ref.object);
-      isMember = await this.isUserMemberOfGroup(account.externalId, group.id);
-      groupId = group.id;
+      group = await this.resolveGroupByPath(ref.object);
     } catch (error) {
-      // A missing account holds neither memberships nor direct roles; a missing group holds no
-      // membership, but direct item roles may still remain on the account.
-      if (error instanceof ConnectorError && error.reason === "account_missing") {
-        return { result: "already" };
-      }
+      // A missing group holds no membership, but direct item roles may still remain on the account.
       if (!(error instanceof ConnectorError && error.reason === "group_missing")) {
         throw error;
       }
+    }
+    if (group) {
+      await this.assertMembershipGroupAllowed(group, ref.object);
+      try {
+        isMember = await this.isUserMemberOfGroup(account.externalId, group.id);
+      } catch (error) {
+        // A missing account holds neither memberships nor direct roles.
+        if (error instanceof ConnectorError && error.reason === "account_missing") {
+          return { result: "already" };
+        }
+        throw error;
+      }
+      groupId = group.id;
     }
 
     // Read direct role mappings before mutating membership so a transient read failure leaves
@@ -1596,21 +1626,20 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
     );
     this.assertNotProtected([user.id, user.username, user.email], user.username);
     await this.assertNotPrivileged(user);
-    if (user.enabled === false) {
-      return { result: "already" };
-    }
-
+    const wasEnabled = user.enabled !== false;
     const encodedId = encodeURIComponent(user.id);
-    await this.realmRequestVoid(`/users/${encodedId}`, {
-      method: "PUT",
-      body: { enabled: false },
-      notFoundReason: "account_missing",
-    });
+    if (wasEnabled) {
+      await this.realmRequestVoid(`/users/${encodedId}`, {
+        method: "PUT",
+        body: { enabled: false },
+        notFoundReason: "account_missing",
+      });
+    }
     await this.realmRequestVoid(`/users/${encodedId}/logout`, {
       method: "POST",
       notFoundReason: "account_missing",
     });
-    return { result: "changed" };
+    return { result: wasEnabled ? "changed" : "already" };
   }
 
   // Offboarding calls it once the account is disabled. Every direct role goes except the realm
@@ -2230,6 +2259,7 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
   private async isUserMemberOfGroup(userId: string, groupId: string): Promise<boolean> {
     let first = 0;
     const encodedUserId = encodeURIComponent(userId);
+    const seen = new Set<string>();
     while (true) {
       const page = await this.realmRequestJson<KeycloakGroupRep[]>(
         `/users/${encodedUserId}/groups?briefRepresentation=true&first=${first}&max=${this.pageSize}`,
@@ -2248,15 +2278,27 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
       if (page.some((group) => group.id === groupId)) {
         return true;
       }
-      if (page.length < this.pageSize) {
+      if (page.length === 0) {
         return false;
       }
-      first += page.length;
+      let added = 0;
+      for (const group of page) {
+        const key = paginationItemKey(group);
+        if (!seen.has(key)) {
+          seen.add(key);
+          added += 1;
+        }
+      }
+      if (added === 0) {
+        return false;
+      }
+      first += this.pageSize;
     }
   }
 
   private async paginate<T>(path: string): Promise<T[]> {
     const all: T[] = [];
+    const seen = new Set<string>();
     let first = 0;
     while (true) {
       const page = await this.realmRequestJson<T[]>(withPagination(path, first, this.pageSize), {
@@ -2269,11 +2311,22 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
           this.scrub(`Unexpected non-array response from Keycloak for ${path}`),
         );
       }
-      all.push(...page);
-      if (page.length < this.pageSize) {
+      if (page.length === 0) {
         return all;
       }
-      first += page.length;
+      let added = 0;
+      for (const item of page) {
+        const key = paginationItemKey(item);
+        if (!seen.has(key)) {
+          seen.add(key);
+          all.push(item);
+          added += 1;
+        }
+      }
+      if (added === 0) {
+        return all;
+      }
+      first += this.pageSize;
     }
   }
 

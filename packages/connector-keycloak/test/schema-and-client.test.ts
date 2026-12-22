@@ -2774,3 +2774,387 @@ describe("Keycloak connector client behavior", () => {
     });
   });
 });
+
+describe("Keycloak connector issue #667 regressions", () => {
+  interface MockGroup {
+    readonly id: string;
+    readonly name: string;
+    readonly path: string;
+    readonly parentId?: string;
+    readonly realmRoles?: readonly string[];
+  }
+
+  function createGroupMembershipConnector(groups: readonly MockGroup[]) {
+    const groupsByPath = new Map(groups.map((group) => [group.path, group]));
+    const groupsById = new Map(groups.map((group) => [group.id, group]));
+    const memberships = new Map<string, Set<string>>();
+    const requests: Array<{ method: string; path: string }> = [];
+    const groupPayload = (group: MockGroup) => ({
+      id: group.id,
+      name: group.name,
+      path: group.path,
+      ...(group.parentId ? { parentId: group.parentId } : {}),
+      realmRoles: group.realmRoles ?? [],
+      clientRoles: {},
+    });
+
+    const connector = createKeycloakConnector(
+      {
+        connection: {
+          baseUrl: "https://idp.example.com",
+          realm: "main",
+          clientId: "dopusk-service",
+          forbiddenRoles: { realm: ["realm-admin-custom"] },
+        },
+        secrets: { clientSecretEnv: "kc-667-group-secret" },
+      },
+      {
+        fetch: async (input, init) => {
+          const url = new URL(String(input));
+          const method = init?.method ?? "GET";
+          requests.push({ method, path: url.pathname + url.search });
+          if (url.pathname.endsWith("/protocol/openid-connect/token")) {
+            return Response.json({ access_token: "tok-667", expires_in: 300 });
+          }
+          if (
+            url.pathname === "/admin/realms/main/clients" &&
+            method === "GET" &&
+            url.searchParams.get("clientId") === "dopusk-service"
+          ) {
+            return Response.json([{ id: "c-svc", clientId: "dopusk-service" }]);
+          }
+          if (url.pathname === "/admin/realms/main/clients/c-svc/service-account-user") {
+            return Response.json({ id: "u-svc", username: "service-account-dopusk-service" });
+          }
+          const byPathPrefix = "/admin/realms/main/group-by-path/";
+          if (url.pathname.startsWith(byPathPrefix) && method === "GET") {
+            const path =
+              "/" +
+              url.pathname.slice(byPathPrefix.length).split("/").map(decodeURIComponent).join("/");
+            const group = groupsByPath.get(path);
+            return group
+              ? Response.json(groupPayload(group))
+              : new Response("Group not found", { status: 404 });
+          }
+          const groupByIdMatch = /^\/admin\/realms\/main\/groups\/([^/]+)$/.exec(url.pathname);
+          if (groupByIdMatch?.[1] && method === "GET") {
+            const group = groupsById.get(decodeURIComponent(groupByIdMatch[1]));
+            return group
+              ? Response.json(groupPayload(group))
+              : new Response("Group not found", { status: 404 });
+          }
+          const userGroupsMatch = /^\/admin\/realms\/main\/users\/([^/]+)\/groups$/.exec(
+            url.pathname,
+          );
+          if (userGroupsMatch?.[1] && method === "GET") {
+            const userId = decodeURIComponent(userGroupsMatch[1]);
+            const ids = memberships.get(userId) ?? new Set<string>();
+            return Response.json(
+              [...ids].map((groupId) => {
+                const group = groupsById.get(groupId);
+                return { id: groupId, name: group?.name, path: group?.path };
+              }),
+            );
+          }
+          const membershipMatch = /^\/admin\/realms\/main\/users\/([^/]+)\/groups\/([^/]+)$/.exec(
+            url.pathname,
+          );
+          if (membershipMatch?.[1] && membershipMatch[2]) {
+            const userId = decodeURIComponent(membershipMatch[1]);
+            const groupId = decodeURIComponent(membershipMatch[2]);
+            if (method === "PUT") {
+              const ids = memberships.get(userId) ?? new Set<string>();
+              ids.add(groupId);
+              memberships.set(userId, ids);
+              return new Response(null, { status: 204 });
+            }
+            if (method === "DELETE") {
+              memberships.get(userId)?.delete(groupId);
+              return new Response(null, { status: 204 });
+            }
+          }
+          return new Response("Not found", { status: 404 });
+        },
+      },
+    );
+    return { connector, requests, memberships };
+  }
+
+  it("grants and revokes a top-level group whose name contains a slash", async () => {
+    const { connector, requests, memberships } = createGroupMembershipConnector([
+      { id: "g-cicd", name: "CI/CD", path: "/CI/CD" },
+    ]);
+    const account = { externalId: "u-1", login: "alice" };
+    const ref = { object: "/CI/CD" };
+
+    await expect(connector.grant(account, ref)).resolves.toEqual({ result: "changed" });
+    expect([...(memberships.get("u-1") ?? [])]).toEqual(["g-cicd"]);
+    await expect(connector.grant(account, ref)).resolves.toEqual({ result: "already" });
+    await expect(connector.revoke(account, ref)).resolves.toEqual({ result: "changed" });
+    expect([...(memberships.get("u-1") ?? [])]).toEqual([]);
+    await expect(connector.revoke(account, ref)).resolves.toEqual({ result: "already" });
+    expect(requests.some((request) => request.path.endsWith("/group-by-path/CI"))).toBe(false);
+  });
+
+  it("refuses membership changes when a privileged parent is found by parentId across a slash name", async () => {
+    const { connector, memberships } = createGroupMembershipConnector([
+      {
+        id: "g-priv",
+        name: "Priv/Parent",
+        path: "/Priv/Parent",
+        realmRoles: ["realm-admin-custom"],
+      },
+      { id: "g-child", name: "child", path: "/Priv/Parent/child", parentId: "g-priv" },
+    ]);
+    const account = { externalId: "u-1", login: "alice" };
+    const ref = { object: "/Priv/Parent/child" };
+
+    await expect(connector.grant(account, ref)).rejects.toMatchObject({
+      kind: "permanent",
+      reason: "system_denied",
+    });
+    await expect(connector.revoke(account, ref)).rejects.toMatchObject({
+      kind: "permanent",
+      reason: "system_denied",
+    });
+    expect(memberships.get("u-1") ?? new Set()).toEqual(new Set());
+  });
+
+  it("does not treat a failed parent lookup of a found group as an already revoked membership", async () => {
+    const { connector, requests } = createGroupMembershipConnector([
+      { id: "g-orphan", name: "orphan", path: "/orphan-child", parentId: "g-missing" },
+    ]);
+
+    await expect(
+      connector.revoke({ externalId: "u-1", login: "alice" }, { object: "/orphan-child" }),
+    ).rejects.toBeInstanceOf(ConnectorError);
+    expect(requests.filter((request) => request.method === "DELETE")).toEqual([]);
+  });
+
+  it("calls logout again when retrying disableAccount on an already disabled account", async () => {
+    const user = { id: "u-1", username: "alice", email: "alice@example.com", enabled: true };
+    let logoutCalls = 0;
+    let putCalls = 0;
+    let failNextLogout = true;
+    const connector = createKeycloakConnector(
+      {
+        connection: {
+          baseUrl: "https://idp.example.com",
+          realm: "main",
+          clientId: "dopusk-service",
+        },
+        secrets: { clientSecretEnv: "kc-667-disable-secret" },
+      },
+      {
+        fetch: async (input, init) => {
+          const url = new URL(String(input));
+          const method = init?.method ?? "GET";
+          if (url.pathname.endsWith("/protocol/openid-connect/token")) {
+            return Response.json({ access_token: "tok-667", expires_in: 300 });
+          }
+          if (
+            url.pathname === "/admin/realms/main/clients" &&
+            method === "GET" &&
+            url.searchParams.get("clientId") === "realm-management"
+          ) {
+            return Response.json([{ id: "c-rm", clientId: "realm-management" }]);
+          }
+          if (
+            url.pathname === "/admin/realms/main/users/u-1/role-mappings/clients/c-rm/composite" &&
+            method === "GET"
+          ) {
+            return Response.json([]);
+          }
+          if (url.pathname === "/admin/realms/main/users/u-1") {
+            if (method === "GET") return Response.json(user);
+            if (method === "PUT") {
+              putCalls += 1;
+              const payload = JSON.parse(String(init?.body)) as { enabled: boolean };
+              user.enabled = payload.enabled;
+              return new Response(null, { status: 204 });
+            }
+          }
+          if (url.pathname === "/admin/realms/main/users/u-1/logout" && method === "POST") {
+            logoutCalls += 1;
+            if (failNextLogout) {
+              failNextLogout = false;
+              return new Response("Unavailable", { status: 503 });
+            }
+            return new Response(null, { status: 204 });
+          }
+          return new Response("Not found", { status: 404 });
+        },
+      },
+    );
+    const account = { externalId: "u-1", login: "alice" };
+
+    await expect(connector.disableAccount(account)).rejects.toMatchObject({
+      kind: "retryable",
+      reason: "system_unavailable",
+    });
+    expect(user.enabled).toBe(false);
+    expect(putCalls).toBe(1);
+    expect(logoutCalls).toBe(1);
+
+    await expect(connector.disableAccount(account)).resolves.toEqual({ result: "already" });
+    expect(putCalls).toBe(1);
+    expect(logoutCalls).toBe(2);
+  });
+
+  it("keeps paginating past a short page until an empty page", async () => {
+    const memberPages = new Map<number, readonly object[]>([
+      [
+        0,
+        [
+          { id: "m-1", username: "member-1" },
+          { id: "m-2", username: "member-2" },
+        ],
+      ],
+      [
+        3,
+        [
+          { id: "m-3", username: "member-3" },
+          { id: "m-4", username: "member-4" },
+          { id: "m-5", username: "member-5" },
+        ],
+      ],
+      [6, []],
+    ]);
+    const memberFirsts: number[] = [];
+    const membersConnector = createKeycloakConnector(
+      {
+        connection: {
+          baseUrl: "https://idp.example.com",
+          realm: "main",
+          clientId: "dopusk-service",
+        },
+        secrets: { clientSecretEnv: "kc-667-pagination-secret" },
+      },
+      {
+        pageSize: 3,
+        fetch: async (input, init) => {
+          const url = new URL(String(input));
+          const method = init?.method ?? "GET";
+          if (url.pathname.endsWith("/protocol/openid-connect/token")) {
+            return Response.json({ access_token: "tok-667", expires_in: 300 });
+          }
+          if (url.pathname === "/admin/realms/main/group-by-path/team" && method === "GET") {
+            return Response.json({ id: "g-team", name: "team", path: "/team" });
+          }
+          if (url.pathname === "/admin/realms/main/groups/g-team/members" && method === "GET") {
+            const first = Number(url.searchParams.get("first"));
+            memberFirsts.push(first);
+            return Response.json(memberPages.get(first) ?? []);
+          }
+          return new Response("Not found", { status: 404 });
+        },
+      },
+    );
+
+    const members = await membersConnector.listMembers("/team");
+    expect(members.map((member) => member.account.externalId)).toEqual([
+      "m-1",
+      "m-2",
+      "m-3",
+      "m-4",
+      "m-5",
+    ]);
+    expect(memberFirsts).toEqual([0, 3, 6]);
+
+    const repeatedFirsts: number[] = [];
+    const repeatedConnector = createKeycloakConnector(
+      {
+        connection: {
+          baseUrl: "https://idp.example.com",
+          realm: "main",
+          clientId: "dopusk-service",
+        },
+        secrets: { clientSecretEnv: "kc-667-pagination-secret" },
+      },
+      {
+        pageSize: 3,
+        fetch: async (input, init) => {
+          const url = new URL(String(input));
+          const method = init?.method ?? "GET";
+          if (url.pathname.endsWith("/protocol/openid-connect/token")) {
+            return Response.json({ access_token: "tok-667", expires_in: 300 });
+          }
+          if (url.pathname === "/admin/realms/main/group-by-path/team" && method === "GET") {
+            return Response.json({ id: "g-team", name: "team", path: "/team" });
+          }
+          if (url.pathname === "/admin/realms/main/groups/g-team/members" && method === "GET") {
+            repeatedFirsts.push(Number(url.searchParams.get("first")));
+            return Response.json([
+              { id: "m-1", username: "member-1" },
+              { id: "m-2", username: "member-2" },
+            ]);
+          }
+          return new Response("Not found", { status: 404 });
+        },
+      },
+    );
+    const repeated = await repeatedConnector.listMembers("/team");
+    expect(repeated.map((member) => member.account.externalId)).toEqual(["m-1", "m-2"]);
+    expect(repeatedFirsts).toEqual([0, 3]);
+
+    const groupPages = new Map<number, readonly object[]>([
+      [0, [{ id: "g-a" }, { id: "g-b" }]],
+      [3, [{ id: "g-c" }, { id: "g-team" }, { id: "g-d" }]],
+      [6, []],
+    ]);
+    const groupFirsts: number[] = [];
+    const writes: string[] = [];
+    const membershipConnector = createKeycloakConnector(
+      {
+        connection: {
+          baseUrl: "https://idp.example.com",
+          realm: "main",
+          clientId: "dopusk-service",
+        },
+        secrets: { clientSecretEnv: "kc-667-pagination-secret" },
+      },
+      {
+        pageSize: 3,
+        fetch: async (input, init) => {
+          const url = new URL(String(input));
+          const method = init?.method ?? "GET";
+          if (url.pathname.endsWith("/protocol/openid-connect/token")) {
+            return Response.json({ access_token: "tok-667", expires_in: 300 });
+          }
+          if (
+            url.pathname === "/admin/realms/main/clients" &&
+            method === "GET" &&
+            url.searchParams.get("clientId") === "dopusk-service"
+          ) {
+            return Response.json([{ id: "c-svc", clientId: "dopusk-service" }]);
+          }
+          if (url.pathname === "/admin/realms/main/clients/c-svc/service-account-user") {
+            return Response.json({ id: "u-svc", username: "service-account-dopusk-service" });
+          }
+          if (url.pathname === "/admin/realms/main/group-by-path/team" && method === "GET") {
+            return Response.json({ id: "g-team", name: "team", path: "/team" });
+          }
+          if (url.pathname === "/admin/realms/main/users/u-1/groups" && method === "GET") {
+            const first = Number(url.searchParams.get("first"));
+            groupFirsts.push(first);
+            return Response.json(groupPages.get(first) ?? []);
+          }
+          const writeMatch = /^\/admin\/realms\/main\/users\/u-1\/groups\/([^/]+)$/.exec(
+            url.pathname,
+          );
+          if (writeMatch?.[1]) {
+            writes.push(`${method} ${writeMatch[1]}`);
+            return new Response(null, { status: 204 });
+          }
+          return new Response("Not found", { status: 404 });
+        },
+      },
+    );
+
+    await expect(
+      membershipConnector.grant({ externalId: "u-1", login: "alice" }, { object: "/team" }),
+    ).resolves.toEqual({ result: "already" });
+    expect(groupFirsts).toEqual([0, 3]);
+    expect(writes).toEqual([]);
+  });
+});

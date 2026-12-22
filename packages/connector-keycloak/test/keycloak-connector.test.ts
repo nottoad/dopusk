@@ -2368,4 +2368,73 @@ describe("Keycloak 26.8.2 connector integration", () => {
       ).toBeUndefined();
     });
   });
+  it("grants and revokes membership in a top-level group whose name contains a slash", async () => {
+    const user = await createTestUser(fixture, nextId("slash-group-user"));
+    const group = await createTestGroup(fixture, "CI/CD");
+    expect(group.path).toBe("/CI/CD");
+    const connector = createKeycloakConnector({
+      connection: {
+        baseUrl: fixture.baseUrl,
+        realm: fixture.realm,
+        clientId: fixture.serviceClient.clientId,
+      },
+      secrets: { clientSecretEnv: fixture.serviceClient.clientSecret },
+    });
+    const account = { externalId: user.id, login: user.username };
+    const ref: KeycloakExternalRef = { object: "/CI/CD" };
+
+    await expect(connector.grant(account, ref)).resolves.toEqual({ result: "changed" });
+    const afterGrant = await fixture.adminApi.expectOk<GroupRep[]>(`/users/${user.id}/groups`);
+    expect(afterGrant.some((membership) => membership.id === group.id)).toBe(true);
+    await expect(connector.grant(account, ref)).resolves.toEqual({ result: "already" });
+    await expect(connector.revoke(account, ref)).resolves.toEqual({ result: "changed" });
+    const afterRevoke = await fixture.adminApi.expectOk<GroupRep[]>(`/users/${user.id}/groups`);
+    expect(afterRevoke.some((membership) => membership.id === group.id)).toBe(false);
+    await expect(connector.revoke(account, ref)).resolves.toEqual({ result: "already" });
+  });
+
+  it("denies membership changes under a privileged parent found by parentId despite a slash name", async () => {
+    const user = await createTestUser(fixture, nextId("slash-parent-user"));
+    const parent = await createTestGroup(fixture, "Ops/Priv");
+    const forbiddenRole = await getRealmRole("realm-admin-custom");
+    await fixture.adminApi.expectOk(`/groups/${parent.id}/role-mappings/realm`, {
+      method: "POST",
+      body: JSON.stringify([forbiddenRole]),
+    });
+    await fixture.adminApi.expectOk(`/groups/${parent.id}/children`, {
+      method: "POST",
+      body: JSON.stringify({ name: "child" }),
+    });
+    const childPath = `${parent.path}/child`;
+    const child = await fixture.adminApi.expectOk<GroupRep>(
+      `/group-by-path/${childPath.slice(1).split("/").map(encodeURIComponent).join("/")}`,
+    );
+    expect(child.path).toBe(childPath);
+    const connector = createKeycloakConnector({
+      connection: {
+        baseUrl: fixture.baseUrl,
+        realm: fixture.realm,
+        clientId: fixture.serviceClient.clientId,
+        forbiddenRoles: { realm: ["realm-admin-custom"] },
+      },
+      secrets: { clientSecretEnv: fixture.serviceClient.clientSecret },
+    });
+    const account = { externalId: user.id, login: user.username };
+    const ref: KeycloakExternalRef = { object: child.path };
+
+    await expect(connector.grant(account, ref)).rejects.toMatchObject({
+      kind: "permanent",
+      reason: "system_denied",
+    });
+    const afterGrant = await fixture.adminApi.expectOk<GroupRep[]>(`/users/${user.id}/groups`);
+    expect(afterGrant.some((membership) => membership.id === child.id)).toBe(false);
+
+    await fixture.adminApi.expectOk(`/users/${user.id}/groups/${child.id}`, { method: "PUT" });
+    await expect(connector.revoke(account, ref)).rejects.toMatchObject({
+      kind: "permanent",
+      reason: "system_denied",
+    });
+    const afterRevoke = await fixture.adminApi.expectOk<GroupRep[]>(`/users/${user.id}/groups`);
+    expect(afterRevoke.some((membership) => membership.id === child.id)).toBe(true);
+  });
 });
