@@ -224,6 +224,7 @@ function wrapGrantConnector(
         return async (
           account: Parameters<Connector["revoke"]>[0],
           ref: Parameters<Connector["revoke"]>[1],
+          options?: Parameters<Connector["revoke"]>[2],
         ) => {
           try {
             const revokeFn =
@@ -232,9 +233,12 @@ function wrapGrantConnector(
               (await endAlreadyDecided())
                 ? target.revokePasswordAfterDecision.bind(target)
                 : target.revoke.bind(target);
-            return await traceConnectorCall(systemCode, "revoke", () => revokeFn(account, ref), {
-              secretValues,
-            });
+            return await traceConnectorCall(
+              systemCode,
+              "revoke",
+              () => revokeFn(account, ref, options),
+              { secretValues },
+            );
           } catch (error) {
             recordConnectorError(systemCode, classifyConnectorFailureKind(error));
             throw error;
