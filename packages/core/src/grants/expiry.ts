@@ -21,7 +21,7 @@ import type { OutboxService, WorkerLogger } from "../outbox";
 import { resolveEffectiveReconcileMode } from "../reconcile/mode";
 import { revokeGrantDevices } from "./devices";
 import { type GrantNotifier, notifyGrantRevoked } from "./notifications";
-import { prepareReleases, type ReleaseInput, releaseLiveSources } from "./sources";
+import { deferRecords, prepareReleases, type ReleaseInput, releaseLiveSources } from "./sources";
 
 const SYSTEM_ACTOR: Actor = { kind: "system", login: "system" };
 
@@ -66,7 +66,9 @@ export function getGrantExpiryMode(
   }).mode;
 }
 
-export async function transitionExpiredGrant(
+// Changes all the expiry of a grant changes and leaves its audit records to the returned function,
+// so that the caller takes every lock of the transaction before the first of them.
+export async function prepareExpiry(
   trx: Transaction<DB>,
   target: {
     grant: Pick<Selectable<DB["access_grant"]>, "id" | "person_id">;
@@ -82,15 +84,16 @@ export async function transitionExpiredGrant(
     secretValues?: readonly string[];
     notify?: ExtensionNotifier & GrantNotifier;
   },
-): Promise<"revoked" | "revoking"> {
+): Promise<{ status: "revoked" | "revoking"; record: () => Promise<void> }> {
   const { grant, entitlement, person, requestItem } = target;
   const status = effectiveMode === "enforce" ? "revoking" : "revoked";
+  const cancelled = deferRecords((input) => audit(trx, SYSTEM_ACTOR, input, options));
   await closePasswordOrdersForGrants(trx, [grant.id], options.now);
   await releaseLiveSources(trx, [grant.id], "expired", options.now);
   await cancelPendingGrantChanges(trx, grant.id, {
     now: options.now,
     notify: options.notify,
-    record: (input) => audit(trx, SYSTEM_ACTOR, input, options),
+    record: cancelled.record,
   });
   await trx
     .updateTable("access_grant")
@@ -118,32 +121,6 @@ export async function transitionExpiredGrant(
     `.execute(trx);
   }
 
-  await audit(
-    trx,
-    SYSTEM_ACTOR,
-    {
-      action: AUDIT_ACTION.GRANT_REVOKED,
-      objectType: AUDIT_OBJECT_TYPE.ACCESS_GRANT,
-      objectId: Number(grant.id),
-      correlationId: options.correlationId,
-      details: {
-        systemCode: entitlement.system_code,
-        systemName: entitlement.system_name,
-        entitlementId: Number(entitlement.id),
-        entitlementCode: entitlement.code,
-        entitlementName: entitlement.name,
-        personId: Number(person.id),
-        personLogin: person.login,
-        personName: person.full_name,
-        status,
-        reason: "expired",
-        ...(status === "revoked" ? { effectiveMode } : {}),
-        ...(requestItem ? { requestId: Number(requestItem.request_id) } : {}),
-      },
-    },
-    options,
-  );
-
   if (status === "revoked" && options.notify) {
     await notifyGrantRevoked(trx, options.notify, {
       grantId: grant.id,
@@ -155,7 +132,43 @@ export async function transitionExpiredGrant(
     });
   }
 
-  return status;
+  const record = async () => {
+    await cancelled.flush();
+    await audit(
+      trx,
+      SYSTEM_ACTOR,
+      {
+        action: AUDIT_ACTION.GRANT_REVOKED,
+        objectType: AUDIT_OBJECT_TYPE.ACCESS_GRANT,
+        objectId: Number(grant.id),
+        correlationId: options.correlationId,
+        details: {
+          systemCode: entitlement.system_code,
+          systemName: entitlement.system_name,
+          entitlementId: Number(entitlement.id),
+          entitlementCode: entitlement.code,
+          entitlementName: entitlement.name,
+          personId: Number(person.id),
+          personLogin: person.login,
+          personName: person.full_name,
+          status,
+          reason: "expired",
+          ...(status === "revoked" ? { effectiveMode } : {}),
+          ...(requestItem ? { requestId: Number(requestItem.request_id) } : {}),
+        },
+      },
+      options,
+    );
+  };
+  return { status, record };
+}
+
+export async function transitionExpiredGrant(
+  ...args: Parameters<typeof prepareExpiry>
+): Promise<"revoked" | "revoking"> {
+  const expired = await prepareExpiry(...args);
+  await expired.record();
+  return expired.status;
 }
 
 async function releaseDueSources(
@@ -310,27 +323,23 @@ async function expireSingleGrant(
     ]);
 
     const effectiveMode = getGrantExpiryMode(entitlement, options.reconcileConfig);
-    const status = await transitionExpiredGrant(
-      trx,
-      { grant, entitlement, person },
-      effectiveMode,
-      {
-        now,
-        clock,
-        correlationId,
-        secretValues: options.secretValues,
-        notify: options.notify,
-      },
-    );
-    if (status === "revoking") {
+    const expired = await prepareExpiry(trx, { grant, entitlement, person }, effectiveMode, {
+      now,
+      clock,
+      correlationId,
+      secretValues: options.secretValues,
+      notify: options.notify,
+    });
+    if (expired.status === "revoking") {
       await options.outbox.enqueue(trx, {
         operation: "sync_grant",
         grantId: grant.id,
-        grantStatus: status,
+        grantStatus: expired.status,
         expiresAt: grant.expires_at,
         requestedBy: null,
       });
     }
+    await expired.record();
 
     return true;
   });

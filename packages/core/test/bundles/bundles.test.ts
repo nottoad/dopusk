@@ -1377,7 +1377,7 @@ describe("access packages", () => {
     return { personId, requestId: request.requestId, bundleGrantId: granted.bundleGrantId };
   }
 
-  it("closes a failed package while its request is being archived, without a deadlock", async () => {
+  it("closes a failed package while its request is being archived, with no deadlock", async () => {
     const failed = await failedPackage([{ entitlementId: Number(shared) }]);
     const redundant = (await grantOf(failed.personId, shared)).id;
     await directGrant(failed.personId, shared);
@@ -1426,11 +1426,12 @@ describe("access packages", () => {
         }),
       ).toBe("waited");
       updates.release();
+      await updates.done;
       expect(await archiving.outcome).toMatchObject({ status: "fulfilled" });
       expect(await closing.outcome).toMatchObject({ status: "fulfilled" });
     } finally {
       updates.release();
-      await updates.done;
+      await updates.done.catch(() => {});
       await Promise.all([holderDb.destroy(), archiverDb.destroy(), closerDb.destroy()]);
     }
     const archived = await tdb.appDb
@@ -1540,6 +1541,92 @@ describe("access packages", () => {
     expect(await grantOf(failed.personId, shared)).toMatchObject({ status: "pending" });
     expect(await revokingTasks(contested)).toEqual([]);
     expect(await revokingTasks(single)).toHaveLength(1);
+    await assertInvariants();
+  }, 60_000);
+
+  it("expires a package while a password path records, with no deadlock", async () => {
+    const start = clock.now().getTime();
+    const bundle = await newBundle([{ entitlementId: Number(shared) }]);
+    const personId = String((await createPerson("expiring")).personId);
+    const granted = await grantBundle(personId, bundle, new Date(start + DAY));
+    await tdb.ownerDb
+      .updateTable("access_grant")
+      .set({ status: "active" })
+      .where("person_id", "=", personId)
+      .execute();
+    const account = await tdb.appDb
+      .insertInto("external_account")
+      .values({ system_id: systemId, person_id: personId, external_id: `password-${personId}` })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await tdb.appDb
+      .insertInto("yandex_mdb_password_state")
+      .values({
+        external_account_id: account.id,
+        cluster_id: "pkg-expiry-cluster",
+        name: `password-${personId}`,
+        role_oid: 12345,
+        access_period: 1,
+      })
+      .execute();
+    // Outside enforce the expiry also writes the password state of the account.
+    const observedConfig = { systems: [{ code: "pkg-gl", reconcileCeiling: "observe" }] } as const;
+    const holderDb = openNamedDb(tdb.appUrl, "pkg-password-path");
+    const expirerDb = openNamedDb(tdb.appUrl, "pkg-expirer");
+    let holding: Transaction<DB> | undefined;
+    // A password path that holds the password state and has yet to record.
+    const pickup = holdTransaction(holderDb, async (trx) => {
+      holding = trx;
+      await trx
+        .selectFrom("yandex_mdb_password_state")
+        .select("external_account_id")
+        .where("external_account_id", "=", account.id)
+        .forUpdate()
+        .execute();
+    });
+    try {
+      await pickup.held;
+      clock.set(new Date(start + 2 * DAY).toISOString());
+      const expiring = track(
+        expireGrants(expirerDb, { clock, outbox, reconcileConfig: observedConfig }),
+      );
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "pkg-expirer",
+          blocker: "pkg-password-path",
+          settled: expiring.settled,
+        }),
+      ).toBe("waited");
+      if (!holding) {
+        throw new Error("The password path did not start");
+      }
+      await audit(
+        holding,
+        { kind: "system", login: "system" },
+        { action: "grant.source_added", objectType: "access_grant" },
+        { clock },
+      );
+      pickup.release();
+      await pickup.done;
+      expect(await expiring.outcome).toMatchObject({ status: "fulfilled" });
+    } finally {
+      pickup.release();
+      await pickup.done.catch(() => {});
+      await Promise.all([holderDb.destroy(), expirerDb.destroy()]);
+      clock.set(new Date(start).toISOString());
+    }
+    expect(await bundleGrantRow(granted.bundleGrantId)).toMatchObject({
+      status: "revoked",
+      revoke_reason: "expired",
+    });
+    expect(await grantOf(personId, shared)).toMatchObject({ status: "revoked" });
+    const state = await tdb.appDb
+      .selectFrom("yandex_mdb_password_state")
+      .select("deferred_entitlement_ids")
+      .where("external_account_id", "=", account.id)
+      .executeTakeFirstOrThrow();
+    expect(state.deferred_entitlement_ids).toHaveLength(1);
     await assertInvariants();
   }, 60_000);
 });

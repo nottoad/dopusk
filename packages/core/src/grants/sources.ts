@@ -22,7 +22,7 @@ import {
 } from "../external-accounts/snapshot-presence";
 import type { OutboxService, OutboxTaskRecord } from "../outbox";
 import { revokeGrantDevices } from "./devices";
-import { type ExpiryReconcileConfig, getGrantExpiryMode, transitionExpiredGrant } from "./expiry";
+import { type ExpiryReconcileConfig, getGrantExpiryMode, prepareExpiry } from "./expiry";
 import { isEffectiveGrant } from "./mine";
 import type { GrantNotifier } from "./notifications";
 import { cancelUndeliveredItems, type UndeliveredCancelReason } from "./undelivered";
@@ -73,12 +73,33 @@ export interface ReleaseInput {
   cause: ReleaseCause;
 }
 
-// A release that has written no audit record yet. A move that can collide with another open grant
-// is already made.
+// A release that has changed its grant and written no audit record yet.
 interface PreparedRelease {
-  // The request items `record` cancels: lock them before the first audit record of the transaction.
+  // The request items `settle` cancels: lock them before it.
   itemIds: readonly string[];
-  record: () => Promise<RecomputeResult>;
+  // Cancels what waited on the release; the returned function writes the records of the release.
+  settle: () => Promise<() => Promise<RecomputeResult>>;
+}
+
+// The receipt of a record not written yet; whoever defers its records never reads one.
+const DEFERRED_RECEIPT = {} as AuditReceipt;
+
+// An audit record holds the chain head until commit, so a lock awaited after it can deadlock with
+// the lock's holder. Collects the records a step asks for while it changes rows; `flush` writes
+// them in the order asked.
+export function deferRecords(record: SourcesContext["record"]) {
+  const inputs: RecordAuditInput[] = [];
+  return {
+    record: (input: RecordAuditInput): Promise<AuditReceipt> => {
+      inputs.push(input);
+      return Promise.resolve(DEFERRED_RECEIPT);
+    },
+    flush: async (): Promise<void> => {
+      for (const input of inputs) {
+        await record(input);
+      }
+    },
+  };
 }
 
 type SourceRow = Pick<
@@ -87,6 +108,8 @@ type SourceRow = Pick<
 >;
 
 const OPEN_STATUSES = ["pending", "active", "failed"];
+
+const MAX_REVOKING_ATTEMPTS = 3;
 
 const RELEASED_ITEM_REASON = {
   expired: "term_passed",
@@ -262,6 +285,8 @@ function isOpenGrantUniqueViolation(error: unknown): boolean {
   return (
     typeof error === "object" &&
     error !== null &&
+    "code" in error &&
+    error.code === "23505" &&
     "constraint" in error &&
     error.constraint === "access_grant_open_uq"
   );
@@ -269,7 +294,7 @@ function isOpenGrantUniqueViolation(error: unknown): boolean {
 
 // Moves a failed grant to revoking unless another open grant holds the same access. One committed
 // between the read and the write breaks the one-open-grant index: the write is undone alone and the
-// read repeated.
+// read repeated. That grant may have failed by then, so the write is tried again.
 async function revokeUnlessHeld(
   trx: Transaction<DB>,
   grant: Subject["grant"],
@@ -278,19 +303,27 @@ async function revokeUnlessHeld(
   if (await hasOtherOpenGrant(trx, grant)) {
     return false;
   }
-  await sql`SAVEPOINT end_failed_grant`.execute(trx);
-  try {
-    await markRevoking(trx, grant.id, reason);
-  } catch (error) {
-    await sql`ROLLBACK TO SAVEPOINT end_failed_grant`.execute(trx);
-    await sql`RELEASE SAVEPOINT end_failed_grant`.execute(trx);
-    if (isOpenGrantUniqueViolation(error) && (await hasOtherOpenGrant(trx, grant))) {
-      return false;
+  for (let attempt = 1; attempt <= MAX_REVOKING_ATTEMPTS; attempt += 1) {
+    await sql`SAVEPOINT end_failed_grant`.execute(trx);
+    try {
+      await markRevoking(trx, grant.id, reason);
+    } catch (error) {
+      await sql`ROLLBACK TO SAVEPOINT end_failed_grant`.execute(trx);
+      await sql`RELEASE SAVEPOINT end_failed_grant`.execute(trx);
+      if (!isOpenGrantUniqueViolation(error)) {
+        throw error;
+      }
+      if (await hasOtherOpenGrant(trx, grant)) {
+        return false;
+      }
+      continue;
     }
-    throw error;
+    await sql`RELEASE SAVEPOINT end_failed_grant`.execute(trx);
+    return true;
   }
-  await sql`RELEASE SAVEPOINT end_failed_grant`.execute(trx);
-  return true;
+  throw new AppError("conflict", "Another open grant exists for this access", {
+    reason: "open_grant_exists",
+  });
 }
 
 // The items `cancelUndeliveredItems` reaches from the grant, those of released sources included.
@@ -340,41 +373,45 @@ async function lockUndeliveredItems(
     .execute();
 }
 
-// Closes what waited on a grant that ends and records its revocation.
+// Closes what waited on a grant that ends; the returned function records that and the revocation.
 async function settleRevocation(
   trx: Transaction<DB>,
   subject: Subject,
   ctx: SourcesContext,
   cause: ReleaseCause,
   status: "revoking" | "revoked",
-): Promise<void> {
+): Promise<() => Promise<void>> {
   const { grant } = subject;
+  const cancelled = deferRecords(ctx.record);
   await cancelPendingGrantChanges(trx, grant.id, {
     now: ctx.now,
     notify: ctx.notify,
-    record: ctx.record,
+    record: cancelled.record,
   });
   await cancelUndeliveredItems(trx, [grant.id], RELEASED_ITEM_REASON[cause.reason], {
     now: ctx.now,
-    record: ctx.record,
+    record: cancelled.record,
     ...(cause.comment !== undefined ? { comment: cause.comment } : {}),
   });
-  await ctx.record({
-    action: AUDIT_ACTION.GRANT_REVOKED,
-    objectType: AUDIT_OBJECT_TYPE.ACCESS_GRANT,
-    objectId: Number(grant.id),
-    details: {
-      ...revokedDetails(subject),
-      status,
-      reason: cause.reason,
-      ...(cause.comment !== undefined ? { comment: cause.comment } : {}),
-      ...cause.details,
-    },
-  });
+  return async () => {
+    await cancelled.flush();
+    await ctx.record({
+      action: AUDIT_ACTION.GRANT_REVOKED,
+      objectType: AUDIT_OBJECT_TYPE.ACCESS_GRANT,
+      objectId: Number(grant.id),
+      details: {
+        ...revokedDetails(subject),
+        status,
+        reason: cause.reason,
+        ...(cause.comment !== undefined ? { comment: cause.comment } : {}),
+        ...cause.details,
+      },
+    });
+  };
 }
 
 function recorded(result: RecomputeResult): PreparedRelease {
-  return { itemIds: [], record: () => Promise.resolve(result) };
+  return { itemIds: [], settle: () => Promise.resolve(() => Promise.resolve(result)) };
 }
 
 async function prepareRevocation(
@@ -386,9 +423,12 @@ async function prepareRevocation(
 ): Promise<PreparedRelease> {
   return {
     itemIds: await grantItemIds(trx, subject.grant),
-    record: async () => {
-      await settleRevocation(trx, subject, ctx, cause, result.status);
-      return result;
+    settle: async () => {
+      const record = await settleRevocation(trx, subject, ctx, cause, result.status);
+      return async () => {
+        await record();
+        return result;
+      };
     },
   };
 }
@@ -403,28 +443,30 @@ async function endGrant(
   const { grant } = subject;
   const failed = grant.status === "failed";
   if (!failed && cause.reason === "expired") {
-    const mode = expiryMode(subject, ctx);
-    // The transition writes its own records, so all of it waits for `record`: a grant that is not
-    // failed already counts as open, and moving it cannot collide with another one.
+    const expired = await prepareExpiry(trx, subject, expiryMode(subject, ctx), {
+      now: ctx.now,
+      clock: ctx.clock,
+      correlationId: ctx.correlationId,
+      secretValues: ctx.secretValues,
+      notify: ctx.expiry?.notify,
+    });
+    const task =
+      expired.status === "revoking"
+        ? await enqueueSync(ctx, trx, grant.id, "revoking", grant.expires_at)
+        : undefined;
     return {
       itemIds: await grantItemIds(trx, grant),
-      record: async () => {
-        const status = await transitionExpiredGrant(trx, subject, mode, {
-          now: ctx.now,
-          clock: ctx.clock,
-          correlationId: ctx.correlationId,
-          secretValues: ctx.secretValues,
-          notify: ctx.expiry?.notify,
-        });
-        const task =
-          status === "revoking"
-            ? await enqueueSync(ctx, trx, grant.id, "revoking", grant.expires_at)
-            : undefined;
+      settle: async () => {
+        const cancelled = deferRecords(ctx.record);
         await cancelUndeliveredItems(trx, [grant.id], "term_passed", {
           now: ctx.now,
-          record: ctx.record,
+          record: cancelled.record,
         });
-        return { status, task };
+        return async () => {
+          await expired.record();
+          await cancelled.flush();
+          return { status: expired.status, task };
+        };
       },
     };
   }
@@ -492,6 +534,16 @@ async function applyRecompute(
   return recorded({ status: grant.status, task });
 }
 
+// Finishes a release that no other release of the transaction follows.
+async function completeRelease(
+  trx: Transaction<DB>,
+  release: PreparedRelease,
+): Promise<RecomputeResult> {
+  await lockUndeliveredItems(trx, release.itemIds);
+  const record = await release.settle();
+  return record();
+}
+
 // Recomputes the effective level and expiry of a grant from its live sources under the grant row
 // lock. A grant left without sources ends with `cause`.
 export async function recomputeGrant(
@@ -502,9 +554,7 @@ export async function recomputeGrant(
 ): Promise<RecomputeResult> {
   const subject = await loadSubject(trx, grantId);
   const live = await loadLiveSources(trx, grantId);
-  const release = await applyRecompute(trx, subject, live, ctx, cause);
-  await lockUndeliveredItems(trx, release.itemIds);
-  return release.record();
+  return completeRelease(trx, await applyRecompute(trx, subject, live, ctx, cause));
 }
 
 // Created together with the grant it holds (I4): request approval, member import, accepted drift.
@@ -635,7 +685,7 @@ export async function attachSource(
   await insertBundleSource(trx, open.id, input, ctx.now);
   const live = await loadLiveSources(trx, open.id);
   const recompute = await applyRecompute(trx, subject, live, ctx, undefined);
-  const result = await recompute.record();
+  const result = await completeRelease(trx, recompute);
   await recordSourceChange(ctx, {
     action: AUDIT_ACTION.GRANT_SOURCE_ADDED,
     grantId: open.id,
@@ -760,27 +810,32 @@ async function prepareRelease(
   const cancelsReleased = live.length > 0 && releasedItemIds.length > 0;
   return {
     itemIds: cancelsReleased ? releasedItemIds : recompute.itemIds,
-    record: async () => {
+    settle: async () => {
+      const cancelled = deferRecords(ctx.record);
       if (cancelsReleased) {
         await cancelUndeliveredItems(trx, [input.grantId], RELEASED_ITEM_REASON[cause.reason], {
           now: ctx.now,
-          record: ctx.record,
+          record: cancelled.record,
           itemIds: releasedItemIds,
           ...(cause.comment !== undefined ? { comment: cause.comment } : {}),
         });
       }
-      for (const source of released) {
-        await recordSourceChange(ctx, {
-          action: AUDIT_ACTION.GRANT_SOURCE_RELEASED,
-          grantId: input.grantId,
-          bundleGrantId: source.bundle_grant_id,
-          reason: cause.reason,
-          before,
-          after,
-          remainingSources: live.length,
-        });
-      }
-      return recompute.record();
+      const recordRecompute = await recompute.settle();
+      return async () => {
+        await cancelled.flush();
+        for (const source of released) {
+          await recordSourceChange(ctx, {
+            action: AUDIT_ACTION.GRANT_SOURCE_RELEASED,
+            grantId: input.grantId,
+            bundleGrantId: source.bundle_grant_id,
+            reason: cause.reason,
+            before,
+            after,
+            remainingSources: live.length,
+          });
+        }
+        return recordRecompute();
+      };
     },
   };
 }
@@ -792,14 +847,11 @@ export async function releaseSources(
   input: ReleaseInput,
   ctx: SourcesContext,
 ): Promise<RecomputeResult> {
-  const release = await prepareRelease(trx, input, ctx);
-  await lockUndeliveredItems(trx, release.itemIds);
-  return release.record();
+  return completeRelease(trx, await prepareRelease(trx, input, ctx));
 }
 
-// `releaseSources` for several releases of one transaction. An audit record holds the chain head
-// until commit, so a lock awaited after it can deadlock with the lock's holder: every failed grant
-// moves and every request is locked first, and the returned function then writes the records.
+// `releaseSources` for several releases of one transaction: every grant moves, every request is
+// locked and everything waiting is cancelled before the returned function writes the records.
 export async function prepareReleases(
   trx: Transaction<DB>,
   inputs: readonly ReleaseInput[],
@@ -813,9 +865,13 @@ export async function prepareReleases(
     trx,
     releases.flatMap((release) => release.itemIds),
   );
+  const records: { grantId: string; record: () => Promise<RecomputeResult> }[] = [];
+  for (const { grantId, settle } of releases) {
+    records.push({ grantId, record: await settle() });
+  }
   return async () => {
     const results: (RecomputeResult & { grantId: string })[] = [];
-    for (const { grantId, record } of releases) {
+    for (const { grantId, record } of records) {
       results.push({ grantId, ...(await record()) });
     }
     return results;

@@ -21,6 +21,7 @@ import { AppError } from "../errors";
 import { ExtensionBusyError, type ExtensionNotifier, waitForExtensionHolders } from "../extension";
 import {
   attachSource,
+  deferRecords,
   lockEndingFailedGrants,
   prepareReleases,
   type ReleaseCause,
@@ -345,19 +346,21 @@ export async function closeBundleGrant(
 ): Promise<BundleGrantRow> {
   const grantIds = (await lockBundleGrants(trx, row.id)) ?? [];
   await lockEndingFailedGrants(trx, grantIds, ctx.requestedBy);
-  // Every release is prepared before the first audit record; cancellations and records follow.
+  // Every lock and change of the closing comes before its first audit record.
+  const extensions = deferRecords(ctx.record);
+  await cancelPendingBundleExtensions(trx, row, { ...ctx, record: extensions.record });
   const recordReleases = await prepareReleases(
     trx,
     grantIds.map((grantId) => ({ grantId, scope: { bundleGrantId: row.id }, cause })),
     { ...ctx, closeRedundantFailedLocally: true },
   );
-  await cancelPendingBundleExtensions(trx, row, ctx);
   const closed = await trx
     .updateTable("bundle_grant")
     .set({ status: "revoked", revoked_at: ctx.now, revoke_reason: cause.reason })
     .where("id", "=", row.id)
     .returningAll()
     .executeTakeFirstOrThrow();
+  await extensions.flush();
   const grants = (await recordReleases()).map(({ grantId, status }) => ({
     grantId: Number(grantId),
     status,
