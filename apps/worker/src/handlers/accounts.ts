@@ -976,6 +976,7 @@ async function cleanupAccountSnapshotMemberships(input: {
   readonly connection: SystemConfig["connection"] | undefined;
   readonly schema: ConnectorSchema | undefined;
   readonly connector: Connector;
+  readonly signal: AbortSignal;
   readonly onSecretRejected: (systemCode: string, error: unknown) => Promise<void>;
 }): Promise<SnapshotMembershipCleanupResult> {
   const memberships = await loadAccountSnapshotMemberships(
@@ -1034,7 +1035,9 @@ async function cleanupAccountSnapshotMemberships(input: {
   if (input.connector.resolveAccount) {
     let resolved: ConnectorAccount | null;
     try {
-      resolved = await input.connector.resolveAccount(input.connectorAccount);
+      resolved = await input.connector.resolveAccount(input.connectorAccount, {
+        signal: input.signal,
+      });
     } catch (error) {
       await input.onSecretRejected(input.systemCode, error);
       return error instanceof ConnectorError
@@ -1704,6 +1707,7 @@ export function registerAccountHandlers(
                 connection,
                 schema,
                 connector,
+                signal: ctx.signal,
                 onSecretRejected: deps.onSecretRejected,
               });
           if (cleanup.tokenAccount) {
@@ -1831,7 +1835,7 @@ export function registerAccountHandlers(
         if (connector.resolveAccount) {
           let resolved: ConnectorAccount | null;
           try {
-            resolved = await connector.resolveAccount(connectorAccount);
+            resolved = await connector.resolveAccount(connectorAccount, { signal: ctx.signal });
           } catch (error) {
             await deps.onSecretRejected(systemCode, error);
             toTaskError(error, secretValues, systemCode);
@@ -1870,7 +1874,7 @@ export function registerAccountHandlers(
             if (claimed) {
               throw new TaskError(
                 "retryable",
-                `The account to disable for "${accountLabel}" is being synchronized for another person`,
+                `The account to disable for "${accountLabel}" is being synced for another person`,
                 { code: "system_unavailable" },
               );
             }
@@ -1905,7 +1909,7 @@ export function registerAccountHandlers(
           accountMissing = true;
         } else {
           try {
-            disabled = await disableAccount(target);
+            disabled = await disableAccount(target, { signal: ctx.signal });
             accountMissing = disabled.result === "already" && disabled.accountMissing === true;
           } catch (error) {
             if (
@@ -1973,6 +1977,7 @@ export function registerAccountHandlers(
             connection,
             schema,
             connector,
+            signal: ctx.signal,
             onSecretRejected: deps.onSecretRejected,
           });
           removedMemberships = cleanup.removedMemberships;
@@ -2657,6 +2662,7 @@ export function registerAccountHandlers(
           connection,
           schema,
           connector,
+          signal: ctx.signal,
           onSecretRejected: deps.onSecretRejected,
         });
         if (cleanup.tokenAccount) {

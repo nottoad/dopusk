@@ -27,6 +27,11 @@ function fixture(
 const member = (stub: ReturnType<typeof createSentryStub>, id: string) =>
   stub.members.find((entry) => entry.id === id);
 
+function leave(stub: ReturnType<typeof createSentryStub>, id: string): void {
+  const index = stub.members.findIndex((entry) => entry.id === id);
+  if (index !== -1) stub.members.splice(index, 1);
+}
+
 it("adds and removes a team membership idempotently", async () => {
   const { stub, connector } = fixture();
   const ref: SentryExternalRef = { object: "team:frontend" };
@@ -407,21 +412,22 @@ it("never looks up an address for a call held to its exact ID", async () => {
   expect([...new Set(stub.requests)]).toEqual(["GET /api/0/organizations/example-org/members/12/"]);
   expect(member(stub, "41")?.orgRole).toBe("admin");
 
+  // Nor does it invite in place of the member it was held to; a call without an ID still does.
   const creation = fixture({ createAccounts: true });
-  expect(
-    await creation.connector.grant(
-      { externalId: "999", login: "gina@example.com", exactIdOnly: true },
-      ORG_ROLE,
-    ),
-  ).toEqual({
+  const gina: ConnectorAccount = { externalId: "999", login: "gina@example.com" };
+  for (const ref of [ORG_ROLE, { object: "team:frontend" }]) {
+    await expect(
+      creation.connector.grant({ ...gina, exactIdOnly: true }, ref),
+    ).rejects.toMatchObject({ kind: "retryable", reason: "account_missing" });
+  }
+  expect([...new Set(creation.stub.requests)]).toEqual([
+    "GET /api/0/organizations/example-org/members/999/",
+  ]);
+  expect(await creation.connector.grant(gina, ORG_ROLE)).toEqual({
     result: "changed",
     details: { invitation: true },
     resolvedAccount: { externalId: "100", login: "gina@example.com" },
   });
-  expect(creation.stub.requests).toEqual([
-    "GET /api/0/organizations/example-org/members/999/",
-    "POST /api/0/organizations/example-org/members/",
-  ]);
 });
 
 it("reports a member who disappears between the read and the removal as gone", async () => {
@@ -441,6 +447,86 @@ it("reports a member who disappears between the read and the removal as gone", a
   stub.members.push(dave);
   expect(await connector.disableAccount?.(DAVE)).toEqual(MEMBER_GONE);
   expect(stub.requests.filter((request) => request.startsWith("DELETE "))).toHaveLength(2);
+});
+
+it("tells a member who left during a team removal from a lost membership or team", async () => {
+  let leaves = true;
+  const { stub, connector } = fixture({}, async (url, init) => {
+    if (init.method === "DELETE" && leaves) leave(stub, "12");
+    return await stub.fetch(url, init);
+  });
+  const team: SentryExternalRef = { object: "team:backend-core" };
+  const alice = member(stub, "12");
+  if (!alice) throw new Error("The stub has no admin");
+
+  expect(await connector.revoke(ALICE, team)).toEqual(MEMBER_GONE);
+
+  leaves = false;
+  stub.members.push({ ...alice, teams: [] });
+  expect(await connector.revoke(ALICE, team)).toEqual({ result: "already" });
+  stub.teams.splice(0);
+  expect(await connector.revoke(ALICE, team)).toEqual({ result: "already" });
+});
+
+it("reports a member who leaves before their role is released as gone", async () => {
+  let leaves = false;
+  const { stub, connector } = fixture({}, async (url, init) => {
+    if (init.method !== "PUT") return await stub.fetch(url, init);
+    if (leaves) leave(stub, "12");
+    return Response.json({ detail: "Not found" }, { status: 404 });
+  });
+
+  await expect(connector.revoke(ALICE, ORG_ROLE)).rejects.toMatchObject({
+    kind: "permanent",
+    reason: "account_missing",
+  });
+  leaves = true;
+  expect(await connector.revoke(ALICE, ORG_ROLE)).toEqual(MEMBER_GONE);
+});
+
+it("sends no write once the signal of the call has aborted", async () => {
+  const missing: ConnectorAccount = { externalId: "999", login: "gina@example.com" };
+  const team: SentryExternalRef = { object: "team:backend-core" };
+  let attempt = new AbortController();
+  const { stub, connector } = fixture({ createAccounts: true }, async (url, init) => {
+    const response = await stub.fetch(url, init);
+    // Every write follows this read; an invitation looks the address up after the ID.
+    if (!url.pathname.endsWith("/members/999/")) attempt.abort();
+    return response;
+  });
+  const calls = [
+    (signal: AbortSignal) => connector.grant(DAVE, team, { signal }),
+    (signal: AbortSignal) => connector.grant(DAVE, ORG_ROLE, { signal }),
+    (signal: AbortSignal) => connector.grant(missing, team, { signal }),
+    (signal: AbortSignal) => connector.revoke(ALICE, team, { signal }),
+    (signal: AbortSignal) => connector.revoke(ALICE, ORG_ROLE, { signal }),
+    (signal: AbortSignal) => connector.revoke(DAVE, ORG_ROLE, { signal }),
+    (signal: AbortSignal) => connector.disableAccount?.(DAVE, { signal }),
+  ];
+
+  for (const call of calls) {
+    attempt = new AbortController();
+    await expect(call(attempt.signal)).rejects.toMatchObject({
+      kind: "retryable",
+      reason: "system_unavailable",
+    });
+  }
+  expect(stub.requests.filter((request) => !request.startsWith("GET "))).toEqual([]);
+});
+
+it("ends a request in flight when the signal of the call aborts", async () => {
+  const attempt = new AbortController();
+  const { stub, connector } = fixture({}, async (url, init) => {
+    attempt.abort();
+    init.signal?.throwIfAborted();
+    return await stub.fetch(url, init);
+  });
+
+  const { signal } = attempt;
+  await expect(connector.resolveAccount?.(DAVE, { signal })).rejects.toMatchObject({
+    kind: "retryable",
+    reason: "system_unavailable",
+  });
 });
 
 it("refuses a member answered under another ID than the requested one", async () => {

@@ -35,8 +35,9 @@ import { setExternalAccountPerson, unlinkExternalAccount } from "../external-acc
 import {
   claimExternalAccountTarget,
   loadPreviousExternalIds,
-  readExternalIds,
+  readStoredAccount,
   releaseExternalAccountTarget,
+  storedAccount,
   withPreviousExternalIds,
 } from "../external-accounts/target-claim";
 import { withDeadlockRetry } from "../offboarding/service";
@@ -75,6 +76,8 @@ const SYSTEM_ACTOR: Actor = { kind: "system", login: "system" };
 const CONNECTOR_ERROR_REASON_SET: ReadonlySet<string> = new Set(connectorErrorReasonSchema.options);
 const EXPIRED_REVOKE_BUCKET_BOUNDARIES_SECONDS = [0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600];
 const MAX_REBIND_ATTEMPTS = 3;
+// A claimed call ends this long before its claim does, so that it sends nothing without one.
+const CLAIM_MARGIN_MS = 30_000;
 
 function recordExpiredToRevokedMetric(durationSeconds: number, systemCode: string): void {
   try {
@@ -306,6 +309,13 @@ interface ConnectorFinished {
 interface AccountOwner {
   systemId: string;
   personId: string;
+}
+
+interface ClaimedAccount {
+  // Null when the system has no such account.
+  account: ConnectorAccount | null;
+  // Absent for a connector that cannot look accounts up: nothing is claimed for it.
+  expiresAt?: Date;
 }
 
 type SyncPhaseOutcome =
@@ -545,6 +555,20 @@ function heldAccount(
     ...(requested.previousExternalIds ?? []),
     requested.externalId,
   ]);
+}
+
+// Until an attempt holds an account of its own, the one an earlier attempt held for the same link
+// stays on record: its call may have reached it.
+function intentAccount(
+  intent: Record<string, unknown> | undefined,
+  account: ConnectorAccount,
+): ConnectorAccount {
+  const stored = intent?.account;
+  const held = isPlainObject(stored) ? readStoredAccount(stored) : undefined;
+  const sameLink =
+    held?.externalId === account.externalId ||
+    held?.previousExternalIds?.includes(account.externalId);
+  return held?.exactIdOnly && sameLink ? held : account;
 }
 
 // Set when a grant reached another account than the one the person is linked to.
@@ -1312,15 +1336,11 @@ export async function executeSyncGrant(
           }
           const connector = resolveConnector(entitlement.system_code);
           const externalRef = parseExternalRef(intent.externalRef as Json, entitlement.id);
-          if (
-            intent.kind === "grant" &&
-            isPlainObject(intent.account) &&
-            typeof intent.account.externalId === "string"
-          ) {
-            const savedAccount: ConnectorAccount = {
-              externalId: intent.account.externalId,
-              ...(typeof intent.account.login === "string" ? { login: intent.account.login } : {}),
-            };
+          const savedAccount =
+            intent.kind === "grant" && isPlainObject(intent.account)
+              ? readStoredAccount(intent.account)
+              : undefined;
+          if (savedAccount) {
             return {
               plan: {
                 kind: "revoke",
@@ -1342,10 +1362,7 @@ export async function executeSyncGrant(
               ? {
                   kind: plan.kind,
                   externalRef: plan.target.entitlement.external_ref,
-                  account: {
-                    externalId: plan.account.externalId,
-                    ...(plan.account.login !== undefined ? { login: plan.account.login } : {}),
-                  },
+                  account: storedAccount(intentAccount(intent, plan.account)),
                   terms: grantTerms(plan.options),
                 }
               : {
@@ -1372,7 +1389,8 @@ export async function executeSyncGrant(
         return compensate(trx, loaded, finished, grant.status);
       }
       if (isPlainObject(task.payload) && task.payload.compensation === true) {
-        if (typeof task.payload.externalId !== "string")
+        const compensationAccount = readStoredAccount(task.payload);
+        if (!compensationAccount)
           throw new TaskError("permanent", "Invalid grant compensation account");
         if (
           grant.revoke_reason === "expired" &&
@@ -1395,7 +1413,7 @@ export async function executeSyncGrant(
         const replacement = await reconcileReplacement(trx, loaded);
         const liveServiceAccount =
           task.payload.service === true &&
-          (await preserveLiveServiceAccount(trx, loaded, task.payload.externalId));
+          (await preserveLiveServiceAccount(trx, loaded, compensationAccount.externalId));
         const settlesRevoking = finished?.plan.kind === "revoke" && grant.status === "revoking";
         if (
           !settlesRevoking &&
@@ -1404,14 +1422,6 @@ export async function executeSyncGrant(
           return { status: grant.status as SyncGrantResult["status"], result: "noop" };
         }
         if (!finished && !liveServiceAccount) {
-          const compensationAccount = withPreviousExternalIds(
-            {
-              externalId: task.payload.externalId,
-              ...(typeof task.payload.login === "string" ? { login: task.payload.login } : {}),
-              exactIdOnly: task.payload.exactIdOnly === true ? true : undefined,
-            },
-            readExternalIds(task.payload.previousExternalIds),
-          );
           return {
             plan: {
               kind: "revoke",
@@ -2010,15 +2020,33 @@ export async function executeSyncGrant(
     connector: Connector,
     account: ConnectorAccount,
     owner: AccountOwner,
-  ): Promise<ConnectorAccount | null> {
-    if (!connector.resolveAccount) return account;
-    const resolved = await connector.resolveAccount(account);
-    const externalId = resolved?.externalId ?? account.externalId;
-    const claim = { taskId: task.id, attempt: ctx.attempt, externalId, ...owner };
-    await claimExternalAccountTarget(db, claim, ctx.clock);
-    if (!resolved) return null;
+  ): Promise<ClaimedAccount> {
+    if (!connector.resolveAccount) return { account };
+    const resolved = await connector.resolveAccount(account, { signal: ctx.signal });
     // Under its own ID the stored login stays part of the connector's protection check.
-    return heldAccount(account, externalId === account.externalId ? account : resolved);
+    const reached = resolved?.externalId === account.externalId ? account : resolved;
+    const held = reached && heldAccount(account, reached);
+    const claim = { taskId: task.id, attempt: ctx.attempt, account: held ?? account, ...owner };
+    const expiresAt = await claimExternalAccountTarget(db, claim, ctx.clock, ctx.signal);
+    return { account: held, expiresAt };
+  }
+
+  // Gives a call that was claimed the signal that ends it with the attempt, or before the claim
+  // stops guarding the account.
+  async function callWithinClaim<T>(
+    expiresAt: Date | undefined,
+    call: (signal: AbortSignal | undefined) => Promise<T>,
+  ): Promise<T> {
+    if (!expiresAt) return call(undefined);
+    const claimEnd = new AbortController();
+    const remainingMs = expiresAt.getTime() - CLAIM_MARGIN_MS - ctx.clock.now().getTime();
+    if (remainingMs <= 0) claimEnd.abort();
+    const timer = setTimeout(() => claimEnd.abort(), Math.max(remainingMs, 0));
+    try {
+      return await call(AbortSignal.any([ctx.signal, claimEnd.signal]));
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async function releaseClaim(db: DopuskDatabase): Promise<void> {
@@ -2049,9 +2077,9 @@ export async function executeSyncGrant(
       });
       mutation = { result: provisioned.result };
     } else {
-      let account: ConnectorAccount | null;
+      let claimed: ClaimedAccount;
       try {
-        account = await claimOwnedAccount(db, plan.connector, plan.account, {
+        claimed = await claimOwnedAccount(db, plan.connector, plan.account, {
           systemId: plan.target.entitlement.system_id,
           personId: plan.target.grant.person_id,
         });
@@ -2060,15 +2088,24 @@ export async function executeSyncGrant(
         await onSecretRejected?.(plan.target.entitlement.system_code, error);
         convertToTaskError(error, secretValues);
       }
+      const { account, expiresAt } = claimed;
       try {
         if (plan.kind === "revoke") {
           mutation = account
-            ? await plan.connector.revoke(account, plan.externalRef)
+            ? await callWithinClaim(expiresAt, (signal) =>
+                plan.connector.revoke(account, plan.externalRef, signal && { signal }),
+              )
             : { result: "already" };
         } else {
-          // A lookup that found nobody is not repeated by the grant itself.
-          const requested: ConnectorAccount = account ?? { ...plan.account, exactIdOnly: true };
-          mutation = await plan.connector.grant(requested, plan.externalRef, plan.options);
+          // With no ID to hold the call to, the connector may invite, and names whom it reached.
+          const requested = account ?? plan.account;
+          mutation = await callWithinClaim(expiresAt, (signal) =>
+            plan.connector.grant(
+              requested,
+              plan.externalRef,
+              signal ? { ...plan.options, signal } : plan.options,
+            ),
+          );
           // A call for an exact ID names the account only when it reached another one.
           const resolvedAccount = heldAccount(requested, mutation.resolvedAccount);
           mutation = { ...mutation, resolvedAccount };
@@ -2166,8 +2203,17 @@ export async function executeSyncGrant(
     if (!("compensation" in outcome)) return outcome;
     const { connector, account, externalRef, systemCode, owner } = outcome.compensation;
     try {
-      const reached = await claimOwnedAccount(db, connector, account, owner);
-      if (reached) await connector.revoke(reached, externalRef);
+      const { account: reached, expiresAt } = await claimOwnedAccount(
+        db,
+        connector,
+        account,
+        owner,
+      );
+      if (reached) {
+        await callWithinClaim(expiresAt, (signal) =>
+          connector.revoke(reached, externalRef, signal && { signal }),
+        );
+      }
     } catch (error) {
       await onSecretRejected?.(systemCode, error);
       convertToTaskError(error, secretValues);

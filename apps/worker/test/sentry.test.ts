@@ -1250,29 +1250,35 @@ it("reports the access of a removed account that is gone as disappeared", async 
   }
 }, 120_000);
 
-// Member 12 leaves after the first read of it, before the call that read was made for.
-function leaveAfterLookup(stub: SentryStub): void {
+// Member 12 leaves after the first read of it: before the call that read was made for reads it
+// again, or only before that call removes it from its team.
+function leaveAfterLookup(stub: SentryStub, before: "read" | "removal" = "read"): void {
   const { fetch } = stub;
   let reads = 0;
   stub.fetch = async (url, init) => {
-    if (url.pathname.endsWith("/members/12/")) {
-      reads += 1;
-      if (reads === 2) {
-        stub.members.splice(
-          stub.members.findIndex((entry) => entry.id === "12"),
-          1,
-        );
-      }
+    if (url.pathname.endsWith("/members/12/")) reads += 1;
+    if (before === "read" ? reads === 2 : init.method === "DELETE") {
+      const index = stub.members.findIndex((entry) => entry.id === "12");
+      if (index !== -1) stub.members.splice(index, 1);
     }
     return fetch(url, init);
   };
 }
 
-it.each(["remove_account_access", "resolve_drift"] as const)(
-  "reports the access of a member who leaves during %s as disappeared",
-  async (operation) => {
+it.each([
+  ["remove_account_access", "read"],
+  ["remove_account_access", "removal"],
+  ["resolve_drift", "read"],
+  ["resolve_drift", "removal"],
+] as const)(
+  "reports the access of a member who leaves during %s as disappeared, before the %s",
+  async (operation, before) => {
     const stub = createSentryStub();
-    leaveAfterLookup(stub);
+    // With the base role the team is the only access the snapshot reports.
+    const alice = memberOf(stub, "12");
+    if (!alice) throw new Error("The stub has no member 12");
+    alice.orgRole = "member";
+    leaveAfterLookup(stub, before);
     const sentry = await startSentry(stub, stub.connection);
     const { db, system, administrator, outbox, waitTask } = sentry;
 
@@ -1301,7 +1307,11 @@ it.each(["remove_account_access", "resolve_drift"] as const)(
           expect.objectContaining({ operation, result: "already", accountMissing: true }),
         ]);
       }
-      expect(writesOf(stub)).toEqual([]);
+      expect(writesOf(stub)).toEqual(
+        before === "removal"
+          ? ["DELETE /api/0/organizations/example-org/members/12/teams/backend-core/"]
+          : [],
+      );
     } finally {
       await sentry.stop();
     }

@@ -61,7 +61,8 @@ export interface ConnectorSchema<TRef extends ExternalRef = ExternalRef> {
 export interface ConnectorAccount {
   readonly externalId: string;
   readonly login?: string;
-  // Caller already resolved the exact ID; the connector must not fall back to another lookup.
+  // Caller already resolved the exact ID; the connector must not fall back to another lookup, nor
+  // create an account in its place.
   readonly exactIdOnly?: true;
   // Every ID the account was stored under before, so protectedAccounts still matches them.
   readonly previousExternalIds?: readonly string[];
@@ -165,7 +166,13 @@ export interface ExternalMember {
   readonly attrs: Readonly<Record<string, unknown> & { level?: string; state?: "pending" }>;
 }
 
-export interface GrantOptions {
+// A connector that heeds the signal sends nothing more once it aborts and fails with a retryable
+// error.
+interface ConnectorCallOptions {
+  readonly signal?: AbortSignal;
+}
+
+export interface GrantOptions extends ConnectorCallOptions {
   readonly expiresAt?: Date;
   readonly level?: string;
   readonly devices?: readonly (
@@ -264,13 +271,23 @@ export interface Connector<TRef extends ExternalRef = ExternalRef> {
   listObjects(): Promise<readonly ExternalObject[]>;
   listMembers(object: string): Promise<readonly ExternalMember[]>;
   grant(account: ConnectorAccount, ref: TRef, options?: GrantOptions): Promise<MutationResult>;
-  revoke(account: ConnectorAccount, ref: TRef): Promise<MutationResult>;
+  revoke(
+    account: ConnectorAccount,
+    ref: TRef,
+    options?: ConnectorCallOptions,
+  ): Promise<MutationResult>;
   // Read only: the account a call for `account` would reach, by its ID or, unless `exactIdOnly` is
   // set, by the connector's own fallback. Null when there is none; an ambiguous fallback throws
   // `email_mismatch`.
-  resolveAccount?(account: ConnectorAccount): Promise<ConnectorAccount | null>;
+  resolveAccount?(
+    account: ConnectorAccount,
+    options?: ConnectorCallOptions,
+  ): Promise<ConnectorAccount | null>;
   ensureAccount?(person: ConnectorPerson): Promise<AccountResult>;
-  disableAccount?(account: ConnectorAccount): Promise<MutationResult>;
+  disableAccount?(
+    account: ConnectorAccount,
+    options?: ConnectorCallOptions,
+  ): Promise<MutationResult>;
   enableAccount?(account: ConnectorAccount): Promise<MutationResult>;
   ensureEntitlement?(ref: TRef): Promise<MutationResult>;
   createServiceAccount?(

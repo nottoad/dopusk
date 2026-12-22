@@ -46,24 +46,39 @@ export async function hasActiveTargetClaim(
   return (await query.limit(1).executeTakeFirst()) !== undefined;
 }
 
+// An account in the form a task payload keeps it.
+export function storedAccount(account: ConnectorAccount) {
+  return {
+    externalId: account.externalId,
+    ...(account.login !== undefined ? { login: account.login } : {}),
+    exactIdOnly: account.exactIdOnly === true,
+    previousExternalIds: [...(account.previousExternalIds ?? [])],
+  };
+}
+
 export interface TargetClaim {
   readonly taskId: string;
   readonly attempt: number;
   readonly systemId: string;
-  readonly externalId: string;
   readonly personId: string;
+  // The account the call is made for, held to its exact ID unless the system has none yet.
+  readonly account: ConnectorAccount;
 }
 
 // Records on the task whose account its connector call is about to reach, and commits before the
-// call: no transaction stays open during it, and until the claim is released the account cannot be
-// linked, unlinked or disabled for someone else.
+// call: no transaction stays open during it, and until the claim is released or expires the account
+// cannot be linked, unlinked or disabled for someone else. The intent of a grant takes the same
+// account, so a revocation after a lost worker follows the call and not the address. Returns when
+// the claim stops guarding the account.
 export async function claimExternalAccountTarget(
   db: DopuskDatabase,
   claim: TargetClaim,
   clock: Clock,
-): Promise<void> {
-  const { taskId, systemId, externalId, personId } = claim;
-  await db.transaction().execute(async (trx) => {
+  signal: AbortSignal,
+): Promise<Date> {
+  const { taskId, systemId, personId, account } = claim;
+  const { externalId } = account;
+  return db.transaction().execute(async (trx) => {
     const task = await trx
       .selectFrom("outbox_task")
       .select(["status", "attempts"])
@@ -101,15 +116,30 @@ export async function claimExternalAccountTarget(
         "The account is being synchronized for another person",
       );
     }
-    const expiresAt = new Date(now.getTime() + CLAIM_TTL_MS).toISOString();
+    // Waiting for the locks above can outlast the attempt.
+    if (signal.aborted) {
+      throw new ConnectorError(
+        "retryable",
+        "system_unavailable",
+        "The attempt was cancelled before its connector call",
+      );
+    }
+    const expiresAt = new Date(now.getTime() + CLAIM_TTL_MS);
     const targetClaim = JSON.stringify({
-      targetClaim: { systemId, externalId, personId, expiresAt },
+      targetClaim: { systemId, externalId, personId, expiresAt: expiresAt.toISOString() },
     });
+    const held = JSON.stringify(storedAccount(account));
+    // Without an intent, as in a plain revocation, jsonb_set leaves the payload as it is.
     await trx
       .updateTable("outbox_task")
-      .set({ payload: sql<Json>`payload || ${targetClaim}::jsonb` })
+      .set({
+        payload: sql<Json>`
+          jsonb_set(payload, '{syncGrantIntent,account}', ${held}::jsonb) || ${targetClaim}::jsonb
+        `,
+      })
       .where("id", "=", taskId)
       .execute();
+    return expiresAt;
   });
 }
 
@@ -129,7 +159,7 @@ export async function releaseExternalAccountTarget(
     .execute();
 }
 
-export function readExternalIds(value: unknown): string[] {
+function readExternalIds(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
 }
 
@@ -166,4 +196,18 @@ export function withPreviousExternalIds(
   const known = new Set([...(account.previousExternalIds ?? []), ...ids]);
   known.delete(account.externalId);
   return known.size > 0 ? { ...account, previousExternalIds: [...known] } : account;
+}
+
+export function readStoredAccount(
+  stored: Readonly<Record<string, unknown>>,
+): ConnectorAccount | undefined {
+  if (typeof stored.externalId !== "string") return undefined;
+  return withPreviousExternalIds(
+    {
+      externalId: stored.externalId,
+      ...(typeof stored.login === "string" ? { login: stored.login } : {}),
+      exactIdOnly: stored.exactIdOnly === true ? true : undefined,
+    },
+    readExternalIds(stored.previousExternalIds),
+  );
 }

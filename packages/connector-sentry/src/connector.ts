@@ -102,11 +102,11 @@ export function createSentryConnector(
   }
 
   // The organization must keep an owner who accepted the invitation under an active user.
-  async function assertKeepsOwner(member: SentryMember): Promise<void> {
+  async function assertKeepsOwner(member: SentryMember, signal?: AbortSignal): Promise<void> {
     if (member.orgRole !== "owner" || member.pending || !member.active) return;
     const another = member.onlyOwner
       ? false
-      : (await client.members()).some(
+      : (await client.members(signal)).some(
           (candidate) =>
             candidate.id !== member.id &&
             candidate.active &&
@@ -123,34 +123,47 @@ export function createSentryConnector(
   }
 
   // Sentry gives a member who was removed and added again a new ID; the address stays.
-  async function existingMemberFor(account: ConnectorAccount): Promise<SentryMember | undefined> {
-    const byId = await client.member(account.externalId);
+  async function existingMemberFor(
+    account: ConnectorAccount,
+    signal?: AbortSignal,
+  ): Promise<SentryMember | undefined> {
+    const byId = await client.member(account.externalId, signal);
     if (byId || account.exactIdOnly) return byId;
     // Anything but an address matches nobody, so it is not worth a listing of every member.
     const email = normalizeEmail(account.login ?? "");
-    return isEmail(email) ? client.memberByEmail(email) : undefined;
+    return isEmail(email) ? client.memberByEmail(email, signal) : undefined;
   }
 
   // A grant to someone outside the organization first needs the membership a team requires.
   async function memberFor(
     account: ConnectorAccount,
     orgRole: string,
+    signal: AbortSignal | undefined,
   ): Promise<{ member: SentryMember; created: boolean }> {
-    const existing = await existingMemberFor(account);
+    const existing = await existingMemberFor(account, signal);
     if (existing) return { member: existing, created: false };
+    if (account.exactIdOnly) {
+      // The caller guards the ID it resolved, and an invitation would reach another one. Only a new
+      // attempt, which resolves the account again, may invite.
+      throw new ConnectorError(
+        createAccounts ? "retryable" : "permanent",
+        "account_missing",
+        "The resolved Sentry member disappeared before the operation",
+      );
+    }
     const email = normalizeEmail(account.login ?? "");
     if (!createAccounts || !isEmail(email)) {
       throw new ConnectorError("permanent", "account_missing", "Sentry member was not found");
     }
-    return { member: await client.invite(email, orgRole), created: true };
+    return { member: await client.invite(email, orgRole, signal), created: true };
   }
 
   // Team memberships keep the base organization role: only a member without a team leaves.
-  async function keepsTeams(member: SentryMember): Promise<boolean> {
+  async function keepsTeams(member: SentryMember, signal?: AbortSignal): Promise<boolean> {
     if (member.teamSlugs !== undefined) return member.teamSlugs.length > 0;
-    for (const team of await client.teams()) {
+    for (const team of await client.teams(signal)) {
       try {
-        const members = await client.teamMembers(team.slug);
+        const members = await client.teamMembers(team.slug, signal);
         if (members.some((candidate) => candidate.id === member.id)) return true;
       } catch (error) {
         if (!(error instanceof ConnectorError) || error.reason !== "group_missing") throw error;
@@ -259,6 +272,7 @@ export function createSentryConnector(
     },
 
     async grant(account, ref, options): Promise<MutationResult> {
+      const signal = options?.signal;
       const parsed = schema.externalRef.safeParse(ref);
       if (!parsed.success) {
         throw new ConnectorError("permanent", "role_missing", "Invalid Sentry access level");
@@ -272,9 +286,9 @@ export function createSentryConnector(
             "A team membership carries no organization role",
           );
         }
-        const { member } = await memberFor(account, BASE_ROLE);
+        const { member } = await memberFor(account, BASE_ROLE, signal);
         assertManagedRole(member);
-        const added = await client.addTeam(member.id, object.slug);
+        const added = await client.addTeam(member.id, object.slug, signal);
         return reached(
           account,
           member,
@@ -288,14 +302,14 @@ export function createSentryConnector(
         throw new ConnectorError("permanent", "role_missing", "Invalid Sentry access level");
       }
       assertUnprotected(account, undefined);
-      const { member, created } = await memberFor(account, level);
+      const { member, created } = await memberFor(account, level, signal);
       assertUnprotected(account, member);
       assertManagedRole(member);
       if (member.orgRole === level) {
         return reached(account, member, created ? invitation(member) : { result: "already" });
       }
-      await assertKeepsOwner(member);
-      const applied = await client.setOrgRole(member.id, level);
+      await assertKeepsOwner(member, signal);
+      const applied = await client.setOrgRole(member.id, level, signal);
       if (applied.orgRole !== level) {
         throw new ConnectorError(
           "permanent",
@@ -307,33 +321,40 @@ export function createSentryConnector(
       return reached(account, member, invitation(applied));
     },
 
-    async resolveAccount(account): Promise<ConnectorAccount | null> {
-      const member = await existingMemberFor(account);
+    async resolveAccount(account, options): Promise<ConnectorAccount | null> {
+      const member = await existingMemberFor(account, options?.signal);
       return member ? accountOf(member) : null;
     },
 
-    async revoke(account, ref): Promise<MutationResult> {
+    async revoke(account, ref, options): Promise<MutationResult> {
+      const signal = options?.signal;
       const parsed = schema.externalRef.safeParse(ref);
       if (!parsed.success) {
         throw new ConnectorError("permanent", "role_missing", "Invalid Sentry access level");
       }
       const object = target(parsed.data.object);
-      const member = await existingMemberFor(account);
+      const member = await existingMemberFor(account, signal);
       if (!member) return MEMBER_GONE;
       assertManagedRole(member);
       if (object.kind === "team") {
-        return {
-          result: (await client.removeTeam(member.id, object.slug)) ? "changed" : "already",
-        };
+        if (await client.removeTeam(member.id, object.slug, signal)) return { result: "changed" };
+        // Sentry answers 404 alike for a lost membership, a deleted team and a member who left.
+        return (await client.member(member.id, signal)) ? { result: "already" } : MEMBER_GONE;
       }
       assertUnprotected(account, member);
-      await assertKeepsOwner(member);
-      if (await keepsTeams(member)) {
+      await assertKeepsOwner(member, signal);
+      if (await keepsTeams(member, signal)) {
         if (member.orgRole === BASE_ROLE) return { result: "already" };
-        await client.setOrgRole(member.id, BASE_ROLE);
+        try {
+          await client.setOrgRole(member.id, BASE_ROLE, signal);
+        } catch (error) {
+          const missing = error instanceof ConnectorError && error.reason === "account_missing";
+          if (missing && !(await client.member(member.id, signal))) return MEMBER_GONE;
+          throw error;
+        }
         return { result: "changed" };
       }
-      return (await client.removeMember(member.id)) ? { result: "changed" } : MEMBER_GONE;
+      return (await client.removeMember(member.id, signal)) ? { result: "changed" } : MEMBER_GONE;
     },
 
     ...(createAccounts
@@ -357,13 +378,14 @@ export function createSentryConnector(
         }
       : {}),
 
-    async disableAccount(account): Promise<MutationResult> {
-      const member = await existingMemberFor(account);
+    async disableAccount(account, options): Promise<MutationResult> {
+      const signal = options?.signal;
+      const member = await existingMemberFor(account, signal);
       if (!member) return MEMBER_GONE;
       assertUnprotected(account, member);
       assertManagedRole(member);
-      await assertKeepsOwner(member);
-      return (await client.removeMember(member.id)) ? { result: "changed" } : MEMBER_GONE;
+      await assertKeepsOwner(member, signal);
+      return (await client.removeMember(member.id, signal)) ? { result: "changed" } : MEMBER_GONE;
     },
   };
 }

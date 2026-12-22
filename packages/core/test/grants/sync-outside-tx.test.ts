@@ -17,6 +17,8 @@ import {
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import { sql } from "kysely";
 import type { PgBoss } from "pg-boss";
+import { linkExternalAccount } from "../../src/drift";
+import { lockExternalAccountTarget } from "../../src/external-accounts/target-claim";
 import {
   executeSyncGrant,
   expireGrants,
@@ -27,6 +29,7 @@ import {
 import { reconcileFailedSync } from "../../src/grants/sync";
 import { recalculateOffboardingStatus } from "../../src/offboarding";
 import { createOutbox, enqueueOutboxTask, type OutboxTaskFor, TaskError } from "../../src/outbox";
+import { applySystemSnapshot } from "../../src/snapshot";
 import { grantLocksHeldBy, holdTransaction, openNamedDb, waitForLockWait } from "../locks";
 
 let tdb: TestDatabase;
@@ -6190,6 +6193,352 @@ it.each([
       release.open();
       await Promise.allSettled([sync]);
     }
+  },
+  20_000,
+);
+
+async function systemIdOf(code: string) {
+  const system = await tdb.appDb
+    .selectFrom("target_system")
+    .select("id")
+    .where("code", "=", code)
+    .executeTakeFirstOrThrow();
+  return system.id;
+}
+
+async function payloadOf(taskId: string) {
+  const task = await tdb.appDb
+    .selectFrom("outbox_task")
+    .select("payload")
+    .where("id", "=", taskId)
+    .executeTakeFirstOrThrow();
+  return task.payload;
+}
+
+it.each(["drift link", "stored row", "new row"] as const)(
+  "links nobody else to an account while a grant calls the system for it, %s",
+  async (path) => {
+    const slug = `sync-owner-${path.replace(" ", "-")}`;
+    const sharedId = `${slug}-shared`;
+    const holder = await seedHolder(slug);
+    const rival = await seedPerson(`${slug}-rival`);
+    const admin = await seedPerson(`${slug}-admin`);
+    const systemId = await systemIdOf(slug);
+    // The address of the account is the rival's, so a link and a snapshot both lead to them.
+    const attrs = { email: `${slug}-rival@example.com` };
+    const stored =
+      path === "new row"
+        ? undefined
+        : await tdb.ownerDb
+            .insertInto("external_account")
+            .values({ system_id: systemId, external_id: sharedId })
+            .returning("id")
+            .executeTakeFirstOrThrow();
+    await tdb.ownerDb
+      .insertInto("external_object")
+      .values({
+        system_id: systemId,
+        kind: "account",
+        external_id: sharedId,
+        parent_external_id: "",
+        name: sharedId,
+        attrs: JSON.stringify(attrs),
+        seen_at: clock.now(),
+      })
+      .execute();
+    const grant = await holder.seedGrant(slug, `group:${slug}`, "pending");
+    const task = await enqueueSyncTask(grant.grantId, `sync_grant:${grant.grantId}:update:moved`);
+    const entered = gate();
+    const release = gate();
+    class SharedConnector extends FakeConnector {
+      async resolveAccount() {
+        return { externalId: sharedId };
+      }
+      override async grant() {
+        entered.open();
+        await release.opened;
+        return { result: "changed" as const };
+      }
+    }
+    const connector = new SharedConnector();
+    const deps: SyncGrantDeps = {
+      resolveConnector: () => connector,
+      outbox: createOutbox({ boss }),
+      notify: async () => {},
+      reconcileConfig: { systems: [] },
+    };
+    const sync = executeSyncGrant(directContext(), task, deps);
+    try {
+      await Promise.race([entered.opened, sync]);
+      if (path === "drift link") {
+        await expect(
+          linkExternalAccount(
+            tdb.appDb,
+            {
+              kind: "user",
+              userId: slug,
+              personId: Number(admin),
+              login: `${slug}-admin`,
+              role: "admin",
+              locale: "en",
+            },
+            Number(stored?.id),
+            { personId: Number(rival) },
+            { clock },
+          ),
+        ).rejects.toMatchObject({ code: "conflict", details: { reason: "account_linked" } });
+      } else {
+        const { counts } = await applySystemSnapshot(tdb.appDb, {
+          systemId,
+          systemCode: slug,
+          identitySystemCode: "sync-identity",
+          objects: [
+            { kind: "account", externalId: slug, name: slug, attrs: {} },
+            { kind: "account", externalId: sharedId, name: sharedId, attrs },
+          ],
+          membersByGroup: new Map(),
+          clock,
+        });
+        expect(counts.accountsLinked).toBe(0);
+      }
+      expect(await accountsInSystem(slug)).toEqual([
+        { external_id: slug, person_id: holder.personId },
+        { external_id: sharedId, person_id: null },
+      ]);
+
+      release.open();
+      expect(await sync).toEqual({ status: "active", result: "changed" });
+      expect(await accountsInSystem(slug)).toEqual([
+        { external_id: slug, person_id: null },
+        { external_id: sharedId, person_id: holder.personId },
+      ]);
+    } finally {
+      release.open();
+      await Promise.allSettled([sync]);
+    }
+  },
+  20_000,
+);
+
+it.each(["reached account", "gone account", "repeated attempt", "lost invitation"] as const)(
+  "revokes after a lost worker only what its call was held to, %s",
+  async (path) => {
+    const slug = `sync-lost-${path.replace(" ", "-")}`;
+    const movedId = `${slug}-moved`;
+    const invites = path === "lost invitation";
+    const holder = await seedHolder(slug);
+    const grant = await holder.seedGrant(slug, `group:${slug}`, "pending");
+    const task = await enqueueSyncTask(grant.grantId, `sync_grant:${grant.grantId}:update:moved`);
+    const entered = gate();
+    const release = gate();
+    const granted: ConnectorAccount[] = [];
+    const revoked: ConnectorAccount[] = [];
+    // The member the address leads to; the system knows no other one.
+    let current = invites ? undefined : movedId;
+    let available = true;
+    class MovedConnector extends FakeConnector {
+      async resolveAccount(account: ConnectorAccount) {
+        if (!available) throw new ConnectorError("retryable", "system_unavailable", "unavailable");
+        if (!current || (account.exactIdOnly && account.externalId !== current)) return null;
+        return { externalId: current };
+      }
+      override async grant(account: ConnectorAccount) {
+        granted.push(account);
+        entered.open();
+        await release.opened;
+        return { result: "changed" as const };
+      }
+      override async revoke(account: ConnectorAccount) {
+        revoked.push(account);
+        return { result: "changed" as const };
+      }
+    }
+    const connector = new MovedConnector();
+    const deps: SyncGrantDeps = {
+      resolveConnector: () => connector,
+      outbox: createOutbox({ boss }),
+      notify: async () => {},
+      reconcileConfig: { systems: [] },
+    };
+    const redeliver = async (attempt: number) => {
+      await tdb.appDb
+        .updateTable("outbox_task")
+        .set({ attempts: attempt })
+        .where("id", "=", task.id)
+        .execute();
+      return executeSyncGrant(directContext({ attempt }), task, deps);
+    };
+    const held: ConnectorAccount = {
+      externalId: movedId,
+      exactIdOnly: true,
+      previousExternalIds: [slug],
+    };
+    const lostDb = openNamedDb(tdb.appUrl, `${slug}-lost`);
+    const lost = executeSyncGrant({ ...directContext(), db: lostDb }, task, deps).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    try {
+      await Promise.race([entered.opened, lost]);
+      // The worker is gone during its call, and nothing of the result reaches the database.
+      await lostDb.destroy();
+      // An invitation has no ID before its answer, so the call and the intent name the stored one.
+      expect(granted).toEqual([invites ? { externalId: slug } : held]);
+      const account = invites
+        ? { externalId: slug, exactIdOnly: false, previousExternalIds: [] }
+        : held;
+      expect(await payloadOf(task.id)).toMatchObject({ syncGrantIntent: { account } });
+
+      if (path === "repeated attempt") {
+        available = false;
+        await expect(redeliver(2)).rejects.toMatchObject({ kind: "retryable" });
+        expect(await payloadOf(task.id)).toMatchObject({ syncGrantIntent: { account } });
+        available = true;
+      }
+      // Another member takes the address over once the reached one is gone.
+      const gone = path === "gone account" || path === "repeated attempt";
+      current = gone ? `${slug}-namesake` : movedId;
+      await tdb.ownerDb
+        .updateTable("access_grant")
+        .set({ status: "revoked", revoked_at: clock.now() })
+        .where("id", "=", grant.grantId)
+        .execute();
+
+      expect(await redeliver(3)).toEqual({ status: "revoked", result: "noop" });
+      expect(revoked).toEqual(gone ? [] : [held]);
+    } finally {
+      release.open();
+      await lost;
+      await lostDb.destroy();
+    }
+  },
+  20_000,
+);
+
+it("claims nothing and calls nobody when the attempt ends while it waits for a lock", async () => {
+  const slug = "sync-claim-cancelled";
+  const movedId = `${slug}-moved`;
+  const holder = await seedHolder(slug);
+  const systemId = await systemIdOf(slug);
+  const grant = await holder.seedGrant(slug, `group:${slug}`, "pending");
+  const task = await enqueueSyncTask(grant.grantId, `sync_grant:${grant.grantId}:update:moved`);
+  let calls = 0;
+  class MovedConnector extends FakeConnector {
+    async resolveAccount() {
+      return { externalId: movedId };
+    }
+    override async grant() {
+      calls += 1;
+      return { result: "changed" as const };
+    }
+  }
+  const connector = new MovedConnector();
+  const deps: SyncGrantDeps = {
+    resolveConnector: () => connector,
+    outbox: createOutbox({ boss }),
+    notify: async () => {},
+    reconcileConfig: { systems: [] },
+  };
+  const attempt = new AbortController();
+  const syncDb = openNamedDb(tdb.appUrl, `${slug}-sync`);
+  const lockDb = openNamedDb(tdb.appUrl, `${slug}-lock`);
+  const targetLock = holdTransaction(lockDb, (trx) =>
+    lockExternalAccountTarget(trx, systemId, movedId),
+  );
+  let sync: Promise<unknown> | undefined;
+  try {
+    await targetLock.held;
+    let settled = false;
+    sync = executeSyncGrant(
+      { ...directContext(), db: syncDb, signal: attempt.signal },
+      task,
+      deps,
+    ).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    void sync.then(() => {
+      settled = true;
+    });
+    expect(
+      await waitForLockWait({
+        observer: tdb.ownerDb,
+        waiter: `${slug}-sync`,
+        blocker: `${slug}-lock`,
+        settled: () => settled,
+      }),
+    ).toBe("waited");
+    attempt.abort();
+    targetLock.release();
+    await targetLock.done;
+
+    expect(await sync).toMatchObject({ kind: "retryable", code: "system_unavailable" });
+    expect(calls).toBe(0);
+    // One write stores the claim and the reached ID: without the ID there was no claim either.
+    expect(await payloadOf(task.id)).toEqual({
+      syncGrantIntent: expect.objectContaining({
+        account: { externalId: slug, exactIdOnly: false, previousExternalIds: [] },
+      }),
+    });
+  } finally {
+    targetLock.release();
+    await Promise.allSettled([targetLock.done, sync]);
+    await Promise.all([syncDb.destroy(), lockDb.destroy()]);
+  }
+}, 20_000);
+
+it.each(["attempt", "claim"] as const)(
+  "ends the connector call of a grant with its %s",
+  async (ending) => {
+    const slug = `sync-call-${ending}`;
+    const holder = await seedHolder(slug);
+    const grant = await holder.seedGrant(slug, `group:${slug}`, "pending");
+    const task = await enqueueSyncTask(grant.grantId, `sync_grant:${grant.grantId}:update:held`);
+    const attempt = new AbortController();
+    let resolved = false;
+    let reads = 0;
+    // The claim takes the first reading after the lookup; the call then starts 100 ms before the
+    // margin of that claim.
+    const callClock = {
+      now: () => {
+        if (resolved) reads += 1;
+        const passed = ending === "claim" && reads > 1 ? 14 * 60_000 + 29_900 : 0;
+        return new Date(clock.now().getTime() + passed);
+      },
+    };
+    class HangingConnector extends FakeConnector {
+      async resolveAccount(account: ConnectorAccount) {
+        resolved = true;
+        return { externalId: account.externalId };
+      }
+      override async grant(_account: ConnectorAccount, _ref: ExternalRef, options?: GrantOptions) {
+        const ended = new Promise<boolean>((resolve) => {
+          options?.signal?.addEventListener("abort", () => resolve(true), { once: true });
+        });
+        if (ending === "attempt") attempt.abort();
+        // A call that nothing ends gets its answer.
+        if (!(await Promise.race([ended, Bun.sleep(5_000).then(() => false)]))) {
+          return { result: "changed" as const };
+        }
+        throw new ConnectorError("retryable", "system_unavailable", "Call cancelled");
+      }
+    }
+    const connector = new HangingConnector();
+    const deps: SyncGrantDeps = {
+      resolveConnector: () => connector,
+      outbox: createOutbox({ boss }),
+      notify: async () => {},
+      reconcileConfig: { systems: [] },
+    };
+
+    await expect(
+      executeSyncGrant(
+        { ...directContext(), clock: callClock, signal: attempt.signal },
+        task,
+        deps,
+      ),
+    ).rejects.toMatchObject({ kind: "retryable", code: "system_unavailable" });
+    expect(await statusOf(grant.grantId)).toBe("pending");
   },
   20_000,
 );
