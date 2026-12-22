@@ -1027,7 +1027,7 @@ check each connection and refresh its snapshot in the panel.
 
 dopusk connects to one organization of a self-hosted Sentry (24.10 or newer) through the REST API. Under SAML or OIDC sign-in, Sentry adds a `member` at first login; dopusk manages the organization role and the team memberships of these members from there.
 
-Create a **Custom Internal Integration** of the organization (**Settings → Developer Settings → Custom Integrations**) and copy its token ([Sentry documentation](https://docs.sentry.io/integrations/integration-platform/internal-integration/)). Give it these permissions:
+**Team memberships only:** create a **Custom Internal Integration** of the organization (**Settings → Developer Settings → Custom Integrations**) and copy its token ([Sentry documentation](https://docs.sentry.io/integrations/integration-platform/internal-integration/)). Give it these permissions:
 
 | Permission | Scope | Used for |
 | --- | --- | --- |
@@ -1038,7 +1038,9 @@ Create a **Custom Internal Integration** of the organization (**Settings → Dev
 | **Member: Write** | `member:write` | Inviting members and changing the organization role |
 | **Member: Admin** | `member:admin` | Removing members from the organization |
 
-- An **Organization Auth Token** carries `org:ci` for CI and cannot manage members. When Sentry refuses a role with `system_denied` ("You do not have permission to set that org-level role"), the token cannot grant it: use the user token of a dedicated service account that holds the `owner` role; list that account in `connection.protectedAccounts` and in `connection.import.excludeAccounts`, because its role stays outside dopusk.
+**Organization roles (`orgRole`) and organization member removal (revoke of a standalone `orgRole` or offboarding):** on Sentry 24.10+, an Internal Integration's service user is not an `OrganizationMember`, so `PUT /members/:id/` and `DELETE /members/:id/` can be rejected with `system_denied` ("You do not have permission to set that org-level role"). Use a **User Auth Token** of a dedicated service account holding the `owner` role instead, and list that account in `connection.protectedAccounts` and in `connection.import.excludeAccounts`, because its role stays outside dopusk.
+
+- An **Organization Auth Token** carries `org:ci` for CI and cannot manage members. A Custom Internal Integration token covers team memberships only. When Sentry refuses a role with `system_denied` ("You do not have permission to set that org-level role"), the token cannot grant it: for organization roles and organization member removal use the **User Auth Token** of a dedicated service account that holds the `owner` role, and list that account in `connection.protectedAccounts` and in `connection.import.excludeAccounts`, because its role stays outside dopusk.
 - `connection.baseUrl` is the root of the instance over HTTPS; an HTTP loopback address is allowed for a local check. The connector does not follow redirects. For Sentry SaaS, set the regional host (`https://us.sentry.io` or `https://de.sentry.io`). `connection.caCert` holds the PEM bundle of a private certificate authority.
 - A catalog item names the organization role (`object: "orgRole"`) or one team (`object: "team:<slug>"`). `orgRole` takes a default `level` and an optional `maxLevel`, from `member` through `admin` and `manager` to `owner`; without a role it grants `member`. Keep one catalog item per object, as for a GitLab group.
 - A team membership needs the base organization role. A grant of a team to a person outside the organization first adds them as `member`: with `connection.createAccounts: true` by invitation (`connection.sendInvite: false` creates the invitation without an email), otherwise the grant fails with `account_missing`. dopusk links people and members by their lowercased email. An invitation that is still pending is linked by its email too and is never invited again.
