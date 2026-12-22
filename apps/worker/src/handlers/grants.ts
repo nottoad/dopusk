@@ -11,6 +11,7 @@ import {
   flushTransactionAuditLogs,
   getConnectorSchema,
   isCascadeGrantSyncKey,
+  isReconcileGrantSyncKey,
   type OutboxHandlerContext,
   type OutboxRegistry,
   type OutboxTaskFor,
@@ -67,7 +68,11 @@ async function skipAutomaticMissingSyncIfNotEnforced(
   deps: Pick<GrantHandlerDeps, "config" | "logger">,
   secretValues: readonly string[],
 ): Promise<{ status: "skipped"; result: "noop"; reason: string } | null> {
-  if (task.requestedBy !== null || isCascadeGrantSyncKey(task.idempotencyKey, task.grantId)) {
+  if (
+    task.requestedBy !== null ||
+    isCascadeGrantSyncKey(task.idempotencyKey, task.grantId) ||
+    isReconcileGrantSyncKey(task.idempotencyKey, task.grantId)
+  ) {
     return null;
   }
 

@@ -200,7 +200,7 @@ export {
   retryGrant,
   revokeGrant,
 } from "./grants";
-export { isCascadeGrantSyncKey } from "./grants/sync";
+export { isCascadeGrantSyncKey, isReconcileGrantSyncKey } from "./grants/sync";
 export type { ListPage } from "./list";
 export {
   ADMIN_LOGIN_LINK_DEFAULT_TTL_MINUTES,
