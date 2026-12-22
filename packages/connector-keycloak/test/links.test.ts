@@ -3,6 +3,12 @@ import { createKeycloakConnector } from "../src/index";
 
 const serviceClientId = "dopusk-service";
 
+function pageOf<T>(items: readonly T[], params: URLSearchParams): T[] {
+  const first = Number(params.get("first") ?? "0");
+  const max = Number(params.get("max") ?? String(items.length));
+  return first >= items.length ? [] : items.slice(first, first + max);
+}
+
 function group(path: string, ...clients: string[]) {
   return {
     id: path,
@@ -35,14 +41,13 @@ async function snapshot(groups: readonly GroupFixture[], clients: readonly Clien
           case "":
             return Response.json({});
           case "/groups":
-            return Response.json(groups);
+            return Response.json(pageOf(groups, searchParams));
           case "/clients": {
             const clientId = searchParams.get("clientId");
-            return Response.json(
-              allClients
-                .filter((client) => clientId === null || client.clientId === clientId)
-                .map((client) => ({ ...client, id: client.clientId })),
-            );
+            const listed = allClients
+              .filter((client) => clientId === null || client.clientId === clientId)
+              .map((client) => ({ ...client, id: client.clientId }));
+            return Response.json(pageOf(listed, searchParams));
           }
           case `/clients/${serviceClientId}/service-account-user`:
             return Response.json({ id: "service-user", username: "service-user" });

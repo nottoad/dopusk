@@ -579,6 +579,7 @@ export interface VpnProfilePickup {
 export interface YandexMdbCreationClaim {
   attempt_key: string;
   name: string;
+  operation_id: string | null;
   person_id: Int8;
   system_id: Int8;
 }

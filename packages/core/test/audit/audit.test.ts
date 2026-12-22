@@ -4,8 +4,10 @@ import {
   AUDIT_ACTIONS as CONTRACT_AUDIT_ACTIONS,
   AUDIT_OBJECT_TYPES as CONTRACT_AUDIT_OBJECT_TYPES,
 } from "@dopusk/contract";
+import { createApiBoss, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
 import { initObservability, type ObservabilityRuntime } from "@dopusk/observability";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
+import type { PgBoss } from "pg-boss";
 import {
   type Actor,
   AppError,
@@ -14,9 +16,15 @@ import {
   AUDIT_OBJECT_TYPE,
   AUDIT_OBJECT_TYPES,
   type AuditReceipt,
+  applyGroupImport,
   audit,
   auditedTransaction,
+  createOutbox,
+  getConnectorSchema,
   listAuditEvents,
+  type OutboxService,
+  offboardPerson,
+  updatePerson,
   validateAuditDetails,
 } from "../../src/index";
 
@@ -28,6 +36,20 @@ const TEST_ENV: Record<string, string> = {
   DOPUSK_AUTH_SECRET: "test-session-secret-value",
   DOPUSK_OIDC_CLIENT_SECRET: "test-oidc-secret-value",
 };
+
+const CONFIG_YAML =
+  "auth: { providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }] }";
+
+const JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.c2lnbmF0dXJlMTIz";
+
+function refusalCode(run: () => unknown): string | undefined {
+  try {
+    run();
+  } catch (error) {
+    return error instanceof AppError ? error.code : undefined;
+  }
+  return undefined;
+}
 
 describe("core audit log", () => {
   let db: TestDatabase;
@@ -80,6 +102,21 @@ describe("core audit log", () => {
       { note: agentTokenHyphen },
       { note: agentTokenUnderscore },
       { note: `tok_${agentTokenUnderscore}99` },
+      // base64 of "user:pass", ":pass" and "user:"
+      { note: "Basic dXNlcjpwYXNz" },
+      { comment: "Authorization: basic OnBhc3M=" },
+      { note: "Basic dXNlcjo=" },
+      { note: "Basic Basic dXNlcjpwYXNz" },
+      { note: "Bearer Bearer abcdef123456" },
+      { note: "Bearer abcdefghijklmnopqrstuvwxyz" },
+      // seven and nineteen letters: the period makes each of them a token
+      { note: "Bearer abcdefg." },
+      { note: `Bearer ${"a".repeat(19)}.` },
+      // the period ends the sentence, not the base64 value
+      { note: "Basic dXNlcjpwYXNz." },
+      // base64 of "u:pw"
+      { note: "Basic dTpwdw==" },
+      { note: JWT },
       { reason: "not_in_writing_catalog" },
       { comment: 123 },
     ];
@@ -91,6 +128,281 @@ describe("core audit log", () => {
     expect(() =>
       validateAuditDetails({ note: "contains runtime-secret-xyz here" }, ["runtime-secret-xyz"]),
     ).toThrow(AppError);
+  });
+
+  it("keeps ordinary text that mentions Basic or Bearer", () => {
+    for (const text of [
+      "Basic Marko",
+      "Basic Auth Service",
+      "Need basic access to staging",
+      "Bearer token rotation",
+      "Basic Alice",
+      "Switch the service to Bearer authentication.",
+      // extra padding or stray pad bits: not a base64 value
+      "Basic dTpwdw===",
+      "Basic dTpwdx==",
+      "Basic dXNlcjp=",
+    ]) {
+      const details = {
+        comment: text,
+        note: text,
+        personName: text,
+        before: { fullName: text },
+        after: { name: text },
+      };
+      expect(validateAuditDetails(details)).toEqual(details);
+    }
+  });
+
+  it("masks credential-shaped fragments in display names", () => {
+    const pem = "-----BEGIN PRIVATE KEY-----\nMIIBVgIBADAN\n-----END PRIVATE KEY-----";
+
+    const masked = validateAuditDetails({
+      personName: "Marko glpat-abcdef1234567890",
+      toPersonName: "Alice Bearer abcdef123456",
+      approver: "Basic dXNlcjpwYXNz",
+      before: { fullName: "Marko Bearer abcdef123456" },
+      after: { fullName: "Basic dXNlcjpwYXNz", name: "Ops" },
+      name: "repo https://bot:hunter2pass@example.com/app",
+      entitlementName: `Ops ${JWT}`,
+      systemName: `Vault ${pem} mirror`,
+      // A mask applied out of order would cut these apart and leave the tail behind.
+      bundleName: "Bearer -----BEGIN PRIVATE KEY-----\nMIIBVgIBADAN",
+      items: [
+        { entitlementName: `Basic ${JWT}` },
+        { personName: "Bearer abcdefg." },
+        { personName: `Bearer ${"a".repeat(19)}.` },
+        { personName: "Basic dXNlcjpwYXNz." },
+        { name: `session-${JWT}.` },
+        { name: `${JWT} and ${JWT}` },
+        // a base64url signature may end with a hyphen
+        { name: `Ops ${JWT}-` },
+      ],
+    });
+
+    expect(masked).toEqual({
+      personName: "Marko [redacted]",
+      toPersonName: "Alice Bearer [redacted]",
+      approver: "Basic [redacted]",
+      before: { fullName: "Marko Bearer [redacted]" },
+      after: { fullName: "Basic [redacted]", name: "Ops" },
+      name: "repo https://[redacted]@example.com/app",
+      entitlementName: "Ops [redacted]",
+      systemName: "Vault [redacted] mirror",
+      bundleName: "Bearer [redacted]",
+      items: [
+        { entitlementName: "Basic [redacted]" },
+        { personName: "Bearer [redacted]" },
+        { personName: "Bearer [redacted]" },
+        { personName: "Basic [redacted]." },
+        { name: "session-[redacted]." },
+        { name: "[redacted] and [redacted]" },
+        { name: "Ops [redacted]" },
+      ],
+    });
+    expect(JSON.stringify(masked)).not.toContain("eyJ");
+  });
+
+  it("masks the whole of overlapping JWT matches", () => {
+    // The fragment, the header and the payload already look like a JWT; the real one starts later.
+    const overlapping = `eyJmcmFnbWVudCJ9.${JWT}`;
+
+    expect(validateAuditDetails({ personName: `Ops ${overlapping}.` })).toEqual({
+      personName: "Ops [redacted].",
+    });
+    expect(refusalCode(() => validateAuditDetails({ note: overlapping }))).toBe("validation");
+  });
+
+  it("rejects secret values and Dopusk tokens even in display names", () => {
+    for (const payload of [
+      { personName: "Marko runtime-secret-xyz" },
+      { before: { fullName: `dpsk_ll_${"A".repeat(43)}` } },
+      { after: { name: `dpsk_ag_${"C".repeat(43)}` } },
+    ]) {
+      const code = refusalCode(() => validateAuditDetails(payload, ["runtime-secret-xyz"]));
+      expect(code).toBe("validation");
+    }
+  });
+
+  it("refuses instead of masking in strict mode, down to a short authorization header", () => {
+    for (const payload of [
+      { name: "Ops glpat-abcdef1234567890" },
+      { note: "Bearer abcd" },
+      { note: "Basic abcd" },
+    ]) {
+      const code = refusalCode(() => validateAuditDetails(payload, [], { strict: true }));
+      expect(code).toBe("validation");
+    }
+  });
+
+  describe("names that look like credentials", () => {
+    const clock = new ManualClock("2026-11-29T11:00:00.000Z");
+    let boss: PgBoss;
+    let outbox: OutboxService;
+    let adminActor: Actor;
+
+    async function insertPerson(login: string, fullName: string): Promise<number> {
+      const person = await db.appDb
+        .insertInto("person")
+        .values({ login, full_name: fullName, kind: "employee", status: "active" })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      return Number(person.id);
+    }
+
+    async function offboard(personId: number): Promise<void> {
+      await offboardPerson(
+        db.appDb,
+        adminActor,
+        personId,
+        { justification: "Contract ended" },
+        { clock, outbox, connectorSchemas: {} },
+      );
+    }
+
+    async function personStatus(personId: number): Promise<string> {
+      const row = await db.appDb
+        .selectFrom("person")
+        .select("status")
+        .where("id", "=", String(personId))
+        .executeTakeFirstOrThrow();
+      return row.status;
+    }
+
+    async function auditDetails(personId: number, action: string): Promise<unknown> {
+      const row = await db.appDb
+        .selectFrom("audit_event")
+        .select("details")
+        .where("object_type", "=", AUDIT_OBJECT_TYPE.PERSON)
+        .where("object_id", "=", String(personId))
+        .where("action", "=", action)
+        .executeTakeFirstOrThrow();
+      return row.details;
+    }
+
+    beforeAll(async () => {
+      await migratePgBoss(db.url);
+      await grantAppRolePrivileges(db.ownerDb);
+      boss = createApiBoss(db.url);
+      await boss.start();
+      outbox = createOutbox({ boss });
+
+      const personId = await insertPerson("audit.admin", "Audit Admin");
+      await db.appDb
+        .insertInto("auth_user")
+        .values({
+          id: "u-audit-admin",
+          name: "Audit Admin",
+          email: "audit.admin@example.com",
+          email_verified: true,
+          role: "admin",
+          banned: false,
+          person_id: String(personId),
+          locale: "en",
+        })
+        .execute();
+      adminActor = {
+        kind: "user",
+        userId: "u-audit-admin",
+        personId,
+        login: "audit.admin",
+        role: "admin",
+        locale: "en",
+      };
+    }, 60_000);
+
+    afterAll(async () => {
+      await boss?.stop();
+    });
+
+    it("offboards and renames a person whose name starts with Basic", async () => {
+      const personId = await insertPerson("basic.marko", "Basic Marko");
+
+      await offboard(personId);
+      await updatePerson(db.appDb, adminActor, personId, { fullName: "Basic Alice" }, { clock });
+
+      expect(await personStatus(personId)).toBe("disabled");
+      expect(await auditDetails(personId, AUDIT_ACTION.PERSON_OFFBOARDED)).toMatchObject({
+        personName: "Basic Marko",
+      });
+      expect(await auditDetails(personId, AUDIT_ACTION.PERSON_UPDATED)).toMatchObject({
+        before: { fullName: "Basic Marko" },
+        after: { fullName: "Basic Alice" },
+      });
+    });
+
+    it("imports Basic and token-like group names, masking only the token", async () => {
+      const system = await db.appDb
+        .insertInto("target_system")
+        .values({ code: "audit-idp", name: "Audit IdP", connector_type: "keycloak", mark: 1 })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await db.appDb
+        .insertInto("external_object")
+        .values([
+          {
+            system_id: system.id,
+            kind: "group",
+            external_id: "/basic-auth",
+            name: "Basic Auth Service",
+          },
+          {
+            system_id: system.id,
+            kind: "group",
+            external_id: "/ops",
+            name: `Ops ${JWT}`,
+          },
+        ])
+        .execute();
+      const schema = getConnectorSchema("keycloak");
+      if (!schema) {
+        throw new Error("Missing Keycloak connector schema");
+      }
+
+      const report = await applyGroupImport(
+        db.appDb,
+        adminActor,
+        { system: "audit-idp", paths: ["/basic-auth", "/ops"] },
+        {
+          config: loadConfig(TEST_ENV, { profile: "api", yaml: CONFIG_YAML }),
+          clock,
+          schemas: { "audit-idp": schema },
+        },
+      );
+
+      expect(report).toEqual({ created: 2, skipped: 0, disappeared: [] });
+      const events = await db.appDb
+        .selectFrom("audit_event")
+        .select("details")
+        .where("object_type", "=", AUDIT_OBJECT_TYPE.ENTITLEMENT)
+        .where("action", "=", AUDIT_ACTION.IMPORT_APPLIED)
+        .orderBy("id")
+        .execute();
+      expect(events.map((event) => event.details)).toMatchObject([
+        { path: "/basic-auth", name: "Basic Auth Service" },
+        { path: "/ops", name: "Ops [redacted]" },
+      ]);
+      expect(JSON.stringify(events)).not.toContain(JWT);
+    });
+
+    it("offboards and renames a person with a token-like name and stores it masked", async () => {
+      const personId = await insertPerson("token.marko", "Marko glpat-abcdef1234567890");
+
+      await offboard(personId);
+      await updatePerson(db.appDb, adminActor, personId, { fullName: `Marko ${JWT}` }, { clock });
+
+      expect(await personStatus(personId)).toBe("disabled");
+      expect(await auditDetails(personId, AUDIT_ACTION.PERSON_OFFBOARDED)).toMatchObject({
+        personName: "Marko [redacted]",
+      });
+      const renamed = await auditDetails(personId, AUDIT_ACTION.PERSON_UPDATED);
+      expect(renamed).toMatchObject({
+        before: { fullName: "Marko [redacted]" },
+        after: { fullName: "Marko [redacted]" },
+      });
+      expect(JSON.stringify(renamed)).not.toContain(JWT);
+      expect(JSON.stringify(renamed)).not.toContain("glpat-");
+    });
   });
 
   it("enforces transactional audit recording at compile time", () => {
@@ -209,7 +521,7 @@ describe("core audit log", () => {
     const lines: string[] = [];
     const config = loadConfig(TEST_ENV, {
       profile: "api",
-      yaml: "auth: { providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }] }",
+      yaml: CONFIG_YAML,
     });
     activeRuntime = await initObservability({
       component: "core-audit-test",
@@ -275,7 +587,7 @@ describe("core audit log", () => {
     const lines: string[] = [];
     const config = loadConfig(TEST_ENV, {
       profile: "api",
-      yaml: "auth: { providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }] }",
+      yaml: CONFIG_YAML,
     });
     activeRuntime = await initObservability({
       component: "core-audit-test",
