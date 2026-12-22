@@ -1407,4 +1407,171 @@ describe("@dopusk/web Person merge (#269)", () => {
       expect(screen.queryByRole("tab", { name: accountsTab })).toBeNull();
     },
   );
+
+  it("shows Unlink on admin's own card only for accounts with canSelfUnlink: true and keeps Link account hidden", async () => {
+    const unlinkedCalls: Array<{ id: string; personId: string | null }> = [];
+    let accounts = [
+      createExternalAccount({
+        id: 501,
+        system: { code: "gitlab", name: "GitLab", mark: 1 },
+        externalId: "gl-self-unlinkable",
+        login: "elena.gl",
+        personId: 1,
+        createdByDopusk: true,
+        missingInSnapshot: true,
+        canSelfUnlink: true,
+      }),
+      createExternalAccount({
+        id: 502,
+        system: { code: "github", name: "GitHub", mark: 2 },
+        externalId: "gh-self-blocked",
+        login: "elena.gh",
+        personId: 1,
+        createdByDopusk: true,
+        missingInSnapshot: true,
+      }),
+      createExternalAccount({
+        id: 503,
+        system: { code: "grafana", name: "Grafana", mark: 3 },
+        externalId: "gr-self-manual-live",
+        login: "elena.gr",
+        personId: 1,
+        createdByDopusk: false,
+        manualLink: true,
+      }),
+      createExternalAccount({
+        id: 504,
+        system: { code: "keycloak", name: "Keycloak", mark: 0 },
+        externalId: "kc-self-identity",
+        login: "elena.kc",
+        personId: 1,
+        createdByDopusk: true,
+        missingInSnapshot: true,
+        identitySystem: true,
+      }),
+    ];
+
+    mockMe(
+      createMeResponse({
+        role: "admin",
+        adminCount: 2,
+        locale: "en",
+        person: createPersonSummary({ id: 1 }),
+      }),
+    );
+    mockServer.use(
+      http.get("*/api/people/1", () =>
+        HttpResponse.json(
+          createPersonCard({
+            person: {
+              ...createPersonDirectoryItem({
+                id: 1,
+                login: "elena.sokolova",
+                fullName: "Elena Sokolova",
+                status: "active",
+              }),
+              createdAt: "2026-08-10T09:00:00Z",
+            },
+            accounts,
+          }),
+        ),
+      ),
+      http.delete("*/api/admin/external-accounts/:id/link", ({ params, request }) => {
+        const id = String(params.id);
+        const personId = new URL(request.url).searchParams.get("personId");
+        unlinkedCalls.push({ id, personId });
+        accounts = accounts.filter((acc) => acc.id !== Number(id));
+        return HttpResponse.json({ id: Number(id) });
+      }),
+      ...devPeopleHandlers,
+    );
+
+    renderPeopleApp("/people/1", "en");
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: /Elena Sokolova/ })).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: /Accounts/ }));
+    await screen.findByText("gl-self-unlinkable");
+
+    expect(screen.queryByRole("button", { name: "Link account" })).toBeNull();
+
+    const unlinkableRow = screen.getByText("gl-self-unlinkable").closest("tr");
+    const blockedRow = screen.getByText("gh-self-blocked").closest("tr");
+    const manualLiveRow = screen.getByText("gr-self-manual-live").closest("tr");
+    const identityRow = screen.getByText("kc-self-identity").closest("tr");
+    if (!unlinkableRow || !blockedRow || !manualLiveRow || !identityRow) {
+      throw new Error("Expected all 4 account rows");
+    }
+
+    const unlinkBtn = within(unlinkableRow).getByRole("button", { name: "Unlink" });
+    expect(within(blockedRow).queryByRole("button", { name: "Unlink" })).toBeNull();
+    expect(within(manualLiveRow).queryByRole("button", { name: "Unlink" })).toBeNull();
+    expect(within(identityRow).queryByRole("button", { name: "Unlink" })).toBeNull();
+
+    fireEvent.click(unlinkBtn);
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent?.replace(/\u00a0/g, " ")).toContain(
+      "was not found in the latest GitLab snapshot",
+    );
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Unlink" }));
+    await waitFor(() => {
+      expect(unlinkedCalls).toEqual([{ id: "501", personId: "1" }]);
+    });
+    await screen.findByText("Account unlinked");
+  });
+
+  it("enforces self-unlink guards consistently in devPeopleHandlers including the linked mock account (#657-05)", async () => {
+    mockServer.use(...devPeopleHandlers);
+
+    // Link mock account 9810 to person 2
+    const linkRes = await fetch("http://localhost:3000/api/admin/external-accounts/9810/link", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ personId: 2 }),
+    });
+    expect(linkRes.status).toBe(200);
+
+    // Self-unlink attempt targeting person 2's linked mock account 9810 with personId=1 must fail 403 own_account and keep person 2's link
+    const foreignMockDelete = await fetch(
+      "http://localhost:3000/api/admin/external-accounts/9810/link?personId=1",
+      { method: "DELETE" },
+    );
+    expect(foreignMockDelete.status).toBe(403);
+    expect(await foreignMockDelete.json()).toMatchObject({ details: { reason: "own_account" } });
+
+    const person2AfterDenied = (await (
+      await fetch("http://localhost:3000/api/people/2")
+    ).json()) as { accounts?: Array<{ id: number }> };
+    expect(person2AfterDenied.accounts?.some((acc) => acc.id === 9810)).toBe(true);
+
+    // Own identity system account -> 403 identity_system_manual_link
+    const ownIdpDelete = await fetch(
+      "http://localhost:3000/api/admin/external-accounts/301/link?personId=1",
+      { method: "DELETE" },
+    );
+    expect(ownIdpDelete.status).toBe(403);
+    expect(await ownIdpDelete.json()).toMatchObject({
+      details: { reason: "identity_system_manual_link" },
+    });
+
+    // Own live account without canSelfUnlink and unknown accountId -> 403 own_account
+    for (const accId of [302, 999999]) {
+      const res = await fetch(
+        `http://localhost:3000/api/admin/external-accounts/${accId}/link?personId=1`,
+        { method: "DELETE" },
+      );
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ details: { reason: "own_account" } });
+    }
+
+    // Peer admin unlinking mock account 9810 from person 2 succeeds
+    const peerDelete = await fetch(
+      "http://localhost:3000/api/admin/external-accounts/9810/link?personId=2",
+      { method: "DELETE" },
+    );
+    expect(peerDelete.status).toBe(200);
+    expect(await peerDelete.json()).toEqual({ id: 9810 });
+  });
 });

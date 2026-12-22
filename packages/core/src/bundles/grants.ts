@@ -21,6 +21,7 @@ import { AppError } from "../errors";
 import { ExtensionBusyError, type ExtensionNotifier, waitForExtensionHolders } from "../extension";
 import {
   attachSource,
+  lockEndingFailedGrants,
   type ReleaseCause,
   releaseSources,
   type SourcesContext,
@@ -343,6 +344,7 @@ export async function closeBundleGrant(
   ctx: SourcesContext,
 ): Promise<BundleGrantRow> {
   const grantIds = (await lockBundleGrants(trx, row.id)) ?? [];
+  await lockEndingFailedGrants(trx, grantIds, ctx.requestedBy);
   await cancelPendingBundleExtensions(trx, row, ctx);
   const closed = await trx
     .updateTable("bundle_grant")
