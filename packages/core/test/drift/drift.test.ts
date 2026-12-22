@@ -4198,4 +4198,157 @@ describe("core drift read, accept, and account linking", () => {
     const underGlobalObserve = await modes(globalObserveConfig);
     expect(underGlobalObserve.get(enforceId)).toBe("observe");
   });
+
+  it("refuses drift actions on a service identity the administrator owns and lets another administrator act", async () => {
+    const config = makeConfig();
+    const db = tdb.ownerDb;
+    const secondAdminId = (
+      await db
+        .insertInto("person")
+        .values({ login: "drift.second-admin", full_name: "Second Admin" })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const secondAdmin = () => ({
+      ...adminActor(),
+      userId: "core-drift-second-admin",
+      personId: Number(secondAdminId),
+      login: "drift.second-admin",
+    });
+    // Linking compares addresses, so the identity carries one here.
+    const serviceId = (
+      await db
+        .insertInto("person")
+        .values({
+          login: "drift.service",
+          full_name: "Drift Service",
+          email: "drift.service@example.com",
+          kind: "service",
+          owner_id: adminPersonId,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const seedAccount = async (systemId: string, externalId: string, personId: string | null) => {
+      const account = await db
+        .insertInto("external_account")
+        .values({
+          system_id: systemId,
+          external_id: externalId,
+          login: externalId,
+          person_id: personId,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto("external_object")
+        .values({
+          system_id: systemId,
+          kind: "account",
+          external_id: externalId,
+          name: externalId,
+          attrs: JSON.stringify({ email: "drift.service@example.com" }),
+          seen_at: clock.now(),
+        })
+        .execute();
+      return Number(account.id);
+    };
+    const linkedAccountId = await seedAccount(glSystemId, "gl-service", serviceId);
+    const unlinkedAccountId = await seedAccount(kcSystemId, "kc-service", null);
+    const seedExtraDrift = async (code: string) => {
+      const object = `group:platform/${code}`;
+      const entitlement = await db
+        .insertInto("entitlement")
+        .values({
+          system_id: glSystemId,
+          code,
+          name: code,
+          external_ref: JSON.stringify({ object, level: "developer", maxLevel: "maintainer" }),
+          approval_class: "standard",
+          term_policy: "class",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto("external_object")
+        .values({
+          system_id: glSystemId,
+          kind: "membership",
+          external_id: "gl-service",
+          parent_external_id: object,
+          attrs: JSON.stringify({ level: "developer" }),
+          seen_at: clock.now(),
+        })
+        .execute();
+      const drift = await db
+        .insertInto("drift_event")
+        .values({
+          run_id: glRunId,
+          entitlement_id: entitlement.id,
+          kind: "extra",
+          external_account_id: String(linkedAccountId),
+          details: "{}",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      return Number(drift.id);
+    };
+    const acceptedDriftId = await seedExtraDrift("gl-service-accept");
+    const enforcedDriftId = await seedExtraDrift("gl-service-enforce");
+
+    const apiBoss = createApiBoss(tdb.appUrl);
+    apiBoss.on("error", () => {});
+    await apiBoss.start();
+    try {
+      const enforceOptions = { config, outbox: createOutbox({ boss: apiBoss }), clock };
+      const link = (actor: ReturnType<typeof adminActor>, accountId: number) =>
+        linkExternalAccount(
+          tdb.appDb,
+          actor,
+          accountId,
+          { personId: Number(serviceId) },
+          { clock },
+        );
+      const ownAccount = { code: "forbidden", details: { reason: "own_account" } };
+
+      for (const refused of [
+        () => acceptDrift(tdb.appDb, adminActor(), acceptedDriftId, { config, clock }),
+        () => enforceDrift(tdb.appDb, adminActor(), enforcedDriftId, enforceOptions),
+        () => enforceAccountDrift(tdb.appDb, adminActor(), linkedAccountId, enforceOptions),
+        () =>
+          removeDisabledUnlinkedAccountAccess(
+            tdb.appDb,
+            adminActor(),
+            linkedAccountId,
+            enforceOptions,
+          ),
+        () => link(adminActor(), linkedAccountId),
+        () => link(adminActor(), unlinkedAccountId),
+      ]) {
+        await expect(refused()).rejects.toMatchObject(ownAccount);
+      }
+
+      const accepted = await acceptDrift(tdb.appDb, secondAdmin(), acceptedDriftId, {
+        config,
+        clock,
+      });
+      expect(accepted.drift.resolution).toBe("accepted");
+      const enforced = await enforceDrift(
+        tdb.appDb,
+        secondAdmin(),
+        enforcedDriftId,
+        enforceOptions,
+      );
+      const bulk = await enforceAccountDrift(
+        tdb.appDb,
+        secondAdmin(),
+        linkedAccountId,
+        enforceOptions,
+      );
+      expect(bulk.tasks).toEqual([{ driftId: enforcedDriftId, taskId: enforced.taskId }]);
+      expect((await link(secondAdmin(), unlinkedAccountId)).personId).toBe(Number(serviceId));
+    } finally {
+      await apiBoss.stop().catch(() => {});
+    }
+  });
 });

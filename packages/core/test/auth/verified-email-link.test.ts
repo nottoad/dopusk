@@ -16,6 +16,7 @@ import {
   type Actor,
   applyMemberImport,
   applySystemSnapshot,
+  changeManualAccountLink,
   evaluateOidcSignIn,
   linkExternalAccount,
   normalizeEmail,
@@ -1067,6 +1068,80 @@ describe("verified email and external_account trust at OIDC sign-in", () => {
     } finally {
       await saveRegistrationMode("closed");
     }
+  });
+
+  it("signs in through a snapshot link but never a manual one on a secondary provider", async () => {
+    const victim = await insertPerson("manual.victim", "manual.victim@example.com");
+    const colleague = await insertPerson("gl.colleague", "gl.colleague@example.com");
+    await applySystemSnapshot(db, {
+      systemId: gitlabSystemId,
+      systemCode: "gitlab",
+      identitySystemCode: "keycloak",
+      objects: [
+        {
+          kind: "account",
+          externalId: "gl-shared-mailbox",
+          name: "shared.mailbox",
+          attrs: {
+            login: "shared.mailbox",
+            email: "shared.mailbox@example.net",
+            emailVerified: true,
+            enabled: true,
+          },
+        },
+        {
+          kind: "account",
+          externalId: "gl-colleague",
+          name: "gl.colleague",
+          attrs: {
+            login: "gl.colleague",
+            email: "gl.colleague@example.com",
+            emailVerified: true,
+            enabled: true,
+          },
+        },
+      ],
+      membersByGroup: new Map(),
+      clock,
+    });
+    const account = await db
+      .selectFrom("external_account")
+      .select("id")
+      .where("system_id", "=", gitlabSystemId)
+      .where("external_id", "=", "gl-shared-mailbox")
+      .executeTakeFirstOrThrow();
+    await changeManualAccountLink(db, adminActor, Number(account.id), Number(victim.id), "link", {
+      identitySystem: "keycloak",
+      clock,
+    });
+
+    const attacker = {
+      sub: "gl-shared-mailbox",
+      email: "shared.mailbox@example.net",
+      emailVerified: true,
+      identitySystem: "gitlab",
+    };
+    expect(await evaluateOidcSignIn(db, { ...attacker, action: "create-user", clock })).toEqual({
+      allowed: false,
+      reason: "registration_closed",
+    });
+    expect(
+      await resolvePersonForNewAuthUser(db, {
+        ...attacker,
+        preferredUsername: "shared.mailbox",
+      }),
+    ).not.toBe(victim.id);
+
+    expect(
+      await evaluateOidcSignIn(db, {
+        action: "create-user",
+        sub: "gl-colleague",
+        email: "gl.other@example.net",
+        emailVerified: true,
+        identitySystem: "gitlab",
+        clock,
+      }),
+    ).toEqual({ allowed: true, matchedStep: "external_account", personId: colleague.id });
   });
 
   it("finds canonical stored identities from equivalent input", async () => {

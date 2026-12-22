@@ -1040,4 +1040,59 @@ describe("owner recertification", () => {
       ["recertification.campaign_completed", 0],
     ]);
   });
+
+  it("counts the access of a service identity as its owner's own access", async () => {
+    const owner = await createPerson("recert.service-owner", "Service Owner");
+    const secondAdmin = await createPerson("recert.second-admin", "Second Admin", "admin");
+    const entitlementId = (
+      await tdb.ownerDb
+        .insertInto("entitlement")
+        .values({
+          system_id: sysId,
+          code: "recert-service",
+          name: "Service access",
+          external_ref: JSON.stringify({ object: "group:recert-service" }),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    // The only item owner also owns one of the service identities that hold the item.
+    await tdb.ownerDb
+      .insertInto("entitlement_owner")
+      .values({ entitlement_id: entitlementId, person_id: owner.id })
+      .execute();
+    const serviceGrant = async (login: string, ownerId: string) => {
+      const identity = await tdb.ownerDb
+        .insertInto("person")
+        .values({ login, full_name: login, kind: "service", owner_id: ownerId })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      return createGrant(identity.id, entitlementId);
+    };
+    const ownedByOwner = await serviceGrant("recert.svc.item-owner", owner.id);
+    const ownedByAdmin = await serviceGrant("recert.svc.admin", adminId);
+    const campaign = await createCampaign("Service identities", {
+      kind: "entitlement",
+      entitlementId: Number(entitlementId),
+    });
+
+    expect(await grantIds(admin, campaign.id)).toEqual([ownedByOwner]);
+    expect(await grantIds(owner.actor, campaign.id)).toEqual([ownedByAdmin]);
+    expect(await grantIds(sysOwner, campaign.id)).toEqual([ownedByOwner]);
+    expect((await grantIds(secondAdmin.actor, campaign.id)).sort()).toEqual(
+      [ownedByOwner, ownedByAdmin].sort(),
+    );
+
+    const ownerItem = await itemIdOf(campaign.id, ownedByOwner);
+    const adminItem = await itemIdOf(campaign.id, ownedByAdmin);
+    const ownAccess = { code: "forbidden", details: { reason: "recertification_own_access" } };
+    await expect(decide(admin, adminItem, { action: "confirm" })).rejects.toMatchObject(ownAccess);
+    await expect(decide(owner.actor, ownerItem, { action: "confirm" })).rejects.toMatchObject(
+      ownAccess,
+    );
+    expect((await decide(sysOwner, ownerItem, { action: "confirm" })).status).toBe("confirmed");
+    expect((await decide(secondAdmin.actor, adminItem, { action: "confirm" })).status).toBe(
+      "confirmed",
+    );
+  });
 });

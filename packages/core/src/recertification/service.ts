@@ -521,9 +521,13 @@ function toItem(row: ItemRow): RecertificationItem {
 }
 
 // Option B2 of #109: item owners decide, system owners decide an item without another item owner,
-// and admins decide everything. Nobody decides their own access.
+// and admins decide everything. Nobody decides their own access or that of a service identity they
+// own.
 function deciderFilter(eb: ItemEb, decider: { personId: string; isAdmin: boolean }) {
-  const notOwn = eb("access_grant.person_id", "!=", decider.personId);
+  const notOwn = eb.and([
+    eb("access_grant.person_id", "!=", decider.personId),
+    eb("holder.owner_id", "is distinct from", decider.personId),
+  ]);
   if (decider.isAdmin) {
     return notOwn;
   }
@@ -533,7 +537,8 @@ function deciderFilter(eb: ItemEb, decider: { personId: string; isAdmin: boolean
     .select("entitlement_owner.person_id")
     .whereRef("entitlement_owner.entitlement_id", "=", "recertification_item.entitlement_id")
     .where("item_owner.status", "=", "active")
-    .whereRef("entitlement_owner.person_id", "<>", "access_grant.person_id");
+    .whereRef("entitlement_owner.person_id", "<>", "access_grant.person_id")
+    .whereRef("entitlement_owner.person_id", "is distinct from", "holder.owner_id");
   const systemOwners = eb
     .selectFrom("system_owner")
     .innerJoin("person as owner", "owner.id", "system_owner.person_id")
@@ -760,6 +765,7 @@ async function decideOnce(
       .select((eb) => [
         "recertification_item.campaign_id",
         "access_grant.person_id as holder_id",
+        "holder.owner_id as holder_owner_id",
         deciderFilter(eb, { personId: String(user.personId), isAdmin: user.role === "admin" }).as(
           "may_decide",
         ),
@@ -769,7 +775,10 @@ async function decideOnce(
     if (!task) {
       throw itemNotFound();
     }
-    if (task.holder_id === String(user.personId)) {
+    if (
+      task.holder_id === String(user.personId) ||
+      task.holder_owner_id === String(user.personId)
+    ) {
       throw ownAccess();
     }
     if (!task.may_decide) {

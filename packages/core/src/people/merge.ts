@@ -19,6 +19,7 @@ import {
 import type { Clock } from "../clock";
 import { closePasswordOrdersForPerson } from "../database-password/close";
 import { AppError } from "../errors";
+import { hasManualAccountLink } from "../external-accounts/manual-link";
 import { withDeadlockRetry } from "../offboarding/service";
 
 export interface MergePersonOptions {
@@ -344,6 +345,8 @@ async function evaluate(
         identityLinkTrustedFor(eb, {
           personIds: [sql.val(targetId), sql.val(sourceId)],
           email: sql.val(keptEmail),
+          // Every account considered here is the kept person's after the merge.
+          accountPersonId: sql.val(targetId),
         }),
       ]),
     )
@@ -598,6 +601,8 @@ async function trustedIdentityLinks(
     .select(["external_account.id", "external_account.synced_email"])
     .where("target_system.code", "in", [...signInSystems])
     .where("external_account.person_id", "in", [...personIds])
+    // A manual link is untrusted before the merge, and a rewritten mark would trust it once moved.
+    .where((eb) => eb.not(hasManualAccountLink))
     .where((eb) =>
       addressKeepsIdentityLinkTrusted(eb, {
         personIds: [sql.ref("external_account.person_id")],

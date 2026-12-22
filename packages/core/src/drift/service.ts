@@ -149,6 +149,27 @@ async function loadActorName(
   return row?.full_name ?? fallback;
 }
 
+// Separation of duties extends to ownership. The read takes no lock, so it cannot break the
+// person -> drift_event -> external_account order of callers that did not lock this person.
+async function isSelfOrOwnedServiceIdentity(
+  trx: Transaction<DB>,
+  subjectPersonId: string | null,
+  actorPersonId: number,
+): Promise<boolean> {
+  if (subjectPersonId === null) {
+    return false;
+  }
+  if (Number(subjectPersonId) === actorPersonId) {
+    return true;
+  }
+  const row = await trx
+    .selectFrom("person")
+    .select("owner_id")
+    .where("id", "=", subjectPersonId)
+    .executeTakeFirst();
+  return row?.owner_id === String(actorPersonId);
+}
+
 function isSnapshotAccountFlag(
   attrs: Json | null | undefined,
   flag: "bot" | "tokenAccount",
@@ -359,7 +380,7 @@ async function acceptDriftAttempt(
           : undefined;
 
       const subjectPersonId = account?.person_id ?? grant?.person_id ?? null;
-      if (subjectPersonId !== null && Number(subjectPersonId) === admin.personId) {
+      if (await isSelfOrOwnedServiceIdentity(trx, subjectPersonId, admin.personId)) {
         throw new AppError("forbidden", "Cannot accept drift on your own account", {
           reason: "own_account",
         });
@@ -736,7 +757,7 @@ async function enforceDriftAttempt(
       ]);
 
       const subjectPersonId = account?.person_id ?? grant?.person_id ?? null;
-      if (subjectPersonId !== null && Number(subjectPersonId) === admin.personId) {
+      if (await isSelfOrOwnedServiceIdentity(trx, subjectPersonId, admin.personId)) {
         throw new AppError("forbidden", "Cannot enforce drift on your own account", {
           reason: "own_account",
         });
@@ -1063,7 +1084,7 @@ export async function enforceAccountDrift(
         throw new AppError("not_found", "External account not found");
       }
 
-      if (account.person_id !== null && Number(account.person_id) === admin.personId) {
+      if (await isSelfOrOwnedServiceIdentity(trx, account.person_id, admin.personId)) {
         throw new AppError("forbidden", "Cannot enforce drift on your own account", {
           reason: "own_account",
         });
@@ -1239,7 +1260,7 @@ export async function removeDisabledUnlinkedAccountAccess(
       }
 
       if (account.person_id !== null) {
-        if (Number(account.person_id) === admin.personId) {
+        if (await isSelfOrOwnedServiceIdentity(trx, account.person_id, admin.personId)) {
           throw new AppError("forbidden", "Cannot remove access on your own account", {
             reason: "own_account",
           });
@@ -1435,7 +1456,7 @@ export async function linkExternalAccount(
       // Lock person before external_account to match snapshot, member import, and offboarding.
       const person = await trx
         .selectFrom("person")
-        .select(["id", "login", "full_name", "email", "status"])
+        .select(["id", "login", "full_name", "email", "status", "owner_id"])
         .where("id", "=", targetPersonId)
         .forNoKeyUpdate()
         .executeTakeFirst();
@@ -1451,7 +1472,7 @@ export async function linkExternalAccount(
         throw new AppError("not_found", "External account not found");
       }
       if (account.person_id !== null) {
-        if (Number(account.person_id) === admin.personId) {
+        if (await isSelfOrOwnedServiceIdentity(trx, account.person_id, admin.personId)) {
           throw new AppError("forbidden", "Cannot modify your own external account", {
             reason: "own_account",
           });
@@ -1462,6 +1483,11 @@ export async function linkExternalAccount(
       }
       if (!person) {
         throw new AppError("not_found", "Person not found");
+      }
+      if (person.owner_id === String(admin.personId)) {
+        throw new AppError("forbidden", "Cannot link an external account to yourself", {
+          reason: "own_account",
+        });
       }
       if (person.status === "disabled") {
         throw new AppError("conflict", "Cannot link an external account to a disabled person", {

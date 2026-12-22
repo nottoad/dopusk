@@ -9,6 +9,7 @@ import {
   type Actor,
   type AppError,
   AUDIT_ACTION,
+  changeManualAccountLink,
   evaluateOidcSignIn,
   getPersonCard,
   listPeople,
@@ -1775,6 +1776,72 @@ describe("admin merges one person into another", () => {
       { id: provider, person_id: target, synced_email: "providers.target@example.com" },
       { id: nonProvider, person_id: target, synced_email: "providers.source@example.com" },
     ]);
+  });
+
+  // Signs in through "merge-ext-a", where an administrator may link accounts by hand.
+  async function seedManualLink(
+    externalId: string,
+    personId: string,
+    attrs: Record<string, unknown> = {},
+  ) {
+    const account = await seedAccount(systems.extA, externalId, null);
+    await seedSnapshotObject(systems.extA, "account", externalId, "", attrs);
+    await changeManualAccountLink(tdb.appDb, admin, Number(account), Number(personId), "link", {
+      identitySystem: IDENTITY_SYSTEM,
+      clock,
+    });
+    return account;
+  }
+
+  it("refuses to move a manual sign-in link that the merge would make trusted", async () => {
+    const mergeOptions = { ...options(), signInSystems: [IDENTITY_SYSTEM, "merge-ext-a"] };
+    const target = await seedPerson("merge.manual.target");
+    const source = await seedPerson("merge.manual.source");
+    const account = await seedManualLink("manual:source", source, { emailVerified: true });
+
+    const error = await refusalOf(() =>
+      mergePersons(tdb.appDb, admin, Number(target), Number(source), mergeOptions),
+    );
+    expect(error.details).toMatchObject({
+      reason: "merge_blocked",
+      blockers: [{ reason: "merge_identity_link_untrusted", accountId: Number(account) }],
+    });
+
+    // The kept person's own manual link gains no trust, so it does not block a merge.
+    const holder = await seedPerson("merge.manual.holder");
+    const copy = await seedPerson("merge.manual.copy");
+    await seedManualLink("manual:holder", holder, { emailVerified: true });
+    await mergePersons(tdb.appDb, admin, Number(holder), Number(copy), mergeOptions);
+  });
+
+  it("does not rewrite the mark of a manual link, which would trust it after the merge", async () => {
+    const mergeOptions = { ...options(), signInSystems: [IDENTITY_SYSTEM, "merge-ext-a"] };
+    const target = await seedPerson("merge.manual-mark.target", {
+      email: "manual-mark.target@example.com",
+    });
+    const source = await seedPerson("merge.manual-mark.source");
+    const imported = await seedEntitlement(systems.extA, "manual-mark-import");
+    await seedGrant(source, imported, "active");
+    const account = await seedManualLink("manual:mark", source);
+
+    await mergePersons(tdb.appDb, admin, Number(target), Number(source), mergeOptions);
+
+    expect(
+      await db
+        .selectFrom("external_account")
+        .select(["person_id", "synced_email"])
+        .where("id", "=", account)
+        .executeTakeFirstOrThrow(),
+    ).toEqual({ person_id: target, synced_email: null });
+    expect(
+      await evaluateOidcSignIn(tdb.appDb, {
+        action: "create-user",
+        sub: "manual:mark",
+        emailVerified: false,
+        identitySystem: "merge-ext-a",
+        clock,
+      }),
+    ).toEqual({ allowed: false, reason: "registration_closed" });
   });
 
   it("answers validation, not_found and forbidden before changing anything", async () => {
