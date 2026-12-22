@@ -34,6 +34,12 @@ const REAL_KEYCLOAK_SERVERINFO = {
   parameterizedScopeTypes: [],
 };
 
+function pageOf<T>(items: readonly T[], params: URLSearchParams): T[] {
+  const first = Number(params.get("first") ?? "0");
+  const max = Number(params.get("max") ?? String(items.length));
+  return first >= items.length ? [] : items.slice(first, first + max);
+}
+
 describe("Keycloak connector schema", () => {
   it("normalizes the connection base URL while preserving its path prefix", () => {
     const connection = keycloakConnectionSchema.parse({
@@ -919,6 +925,7 @@ describe("Keycloak connector client behavior", () => {
     const forbiddenAndAttrsConnector = makeConnector({
       fetch: async (input) => {
         const url = String(input);
+        const { searchParams } = new URL(url);
         if (url.endsWith("/protocol/openid-connect/token")) {
           return new Response(JSON.stringify({ access_token: token, expires_in: 300 }), {
             status: 200,
@@ -936,9 +943,10 @@ describe("Keycloak connector client behavior", () => {
           return new Response("[]", { status: 200 });
         }
         if (url.includes("/clients/c-1/roles?")) {
-          return new Response(JSON.stringify([{ id: "cr-1", name: "view-users" }]), {
-            status: 200,
-          });
+          return new Response(
+            JSON.stringify(pageOf([{ id: "cr-1", name: "view-users" }], searchParams)),
+            { status: 200 },
+          );
         }
         if (url.includes("/clients/c-svc/service-account-user")) {
           return new Response(
@@ -952,52 +960,62 @@ describe("Keycloak connector client behavior", () => {
         }
         if (url.includes("/clients?")) {
           return new Response(
-            JSON.stringify([
-              { id: "c-1", clientId: "realm-management" },
-              { id: "c-svc", clientId: "dopusk-service" },
-            ]),
-            {
-              status: 200,
-            },
+            JSON.stringify(
+              pageOf(
+                [
+                  { id: "c-1", clientId: "realm-management" },
+                  { id: "c-svc", clientId: "dopusk-service" },
+                ],
+                searchParams,
+              ),
+            ),
+            { status: 200 },
           );
         }
         if (url.includes("/roles?")) {
           return new Response(
-            JSON.stringify([
-              { id: "r-1", name: "app-viewer" },
-              { id: "r-2", name: "realm-admin-custom" },
-            ]),
+            JSON.stringify(
+              pageOf(
+                [{ id: "r-1", name: "app-viewer" }, { id: "r-2", name: "realm-admin-custom" }],
+                searchParams,
+              ),
+            ),
             { status: 200 },
           );
         }
         if (url.includes("/users?briefRepresentation=false")) {
           return new Response(
-            JSON.stringify([
-              {
-                id: "u-1",
-                username: "alice",
-                email: "alice@example.com",
-                enabled: true,
-                attributes: {
-                  jobTitle: ["Staff Engineer"],
-                  department: ["Platform"],
-                },
-              },
-              {
-                id: "u-2",
-                username: "bob",
-                email: "bob@example.com",
-                emailVerified: true,
-                enabled: true,
-              },
-              {
-                id: "u-3",
-                username: "carol",
-                email: "carol@example.com",
-                emailVerified: false,
-                enabled: true,
-              },
-            ]),
+            JSON.stringify(
+              pageOf(
+                [
+                  {
+                    id: "u-1",
+                    username: "alice",
+                    email: "alice@example.com",
+                    enabled: true,
+                    attributes: {
+                      jobTitle: ["Staff Engineer"],
+                      department: ["Platform"],
+                    },
+                  },
+                  {
+                    id: "u-2",
+                    username: "bob",
+                    email: "bob@example.com",
+                    emailVerified: true,
+                    enabled: true,
+                  },
+                  {
+                    id: "u-3",
+                    username: "carol",
+                    email: "carol@example.com",
+                    emailVerified: false,
+                    enabled: true,
+                  },
+                ],
+                searchParams,
+              ),
+            ),
             { status: 200 },
           );
         }
@@ -2570,19 +2588,26 @@ describe("Keycloak connector client behavior", () => {
               }
               if (path === "/groups") return Response.json([]);
               if (path === "/clients") {
-                return Response.json([{ id: "c-svc", clientId: "dopusk-service" }]);
+                return Response.json(
+                  pageOf([{ id: "c-svc", clientId: "dopusk-service" }], url.searchParams),
+                );
               }
               if (path === "/clients/c-svc/service-account-user") {
                 return Response.json({ id: "u-svc", username: "service-account-dopusk-service" });
               }
               if (path === "/clients/c-svc/roles") return Response.json([]);
               if (path === "/roles") {
-                return Response.json([
-                  { id: "r-default", name: "default-roles-main", composite: true },
-                  { id: "r-a", name: "comp-a", composite: true },
-                  { id: "r-b", name: "comp-b", composite: true },
-                  { id: "r-leaf", name: "leaf-role", composite: false },
-                ]);
+                return Response.json(
+                  pageOf(
+                    [
+                      { id: "r-default", name: "default-roles-main", composite: true },
+                      { id: "r-a", name: "comp-a", composite: true },
+                      { id: "r-b", name: "comp-b", composite: true },
+                      { id: "r-leaf", name: "leaf-role", composite: false },
+                    ],
+                    url.searchParams,
+                  ),
+                );
               }
               if (path === "/roles-by-id/r-default/composites") {
                 return Response.json([{ id: "r-leaf", name: "leaf-role", composite: false }]);
@@ -2597,10 +2622,12 @@ describe("Keycloak connector client behavior", () => {
                 ]);
               }
               if (path === "/roles/comp-a/users") {
-                return Response.json([{ id: "u-1", username: "alice" }]);
+                return Response.json(pageOf([{ id: "u-1", username: "alice" }], url.searchParams));
               }
               if (path === "/users") {
-                return Response.json([{ id: "u-1", username: "alice", enabled: true }]);
+                return Response.json(
+                  pageOf([{ id: "u-1", username: "alice", enabled: true }], url.searchParams),
+                );
               }
               if (path.endsWith("/users")) return Response.json([]);
               return Response.json([]);
@@ -2789,6 +2816,7 @@ describe("Keycloak connector issue #667 regressions", () => {
     const groupsById = new Map(groups.map((group) => [group.id, group]));
     const memberships = new Map<string, Set<string>>();
     const requests: Array<{ method: string; path: string }> = [];
+    let groupByIdRequests = 0;
     const groupPayload = (group: MockGroup) => ({
       id: group.id,
       name: group.name,
@@ -2838,6 +2866,10 @@ describe("Keycloak connector issue #667 regressions", () => {
           }
           const groupByIdMatch = /^\/admin\/realms\/main\/groups\/([^/]+)$/.exec(url.pathname);
           if (groupByIdMatch?.[1] && method === "GET") {
+            groupByIdRequests += 1;
+            if (groupByIdRequests > 10) {
+              return new Response("Unavailable", { status: 500 });
+            }
             const group = groupsById.get(decodeURIComponent(groupByIdMatch[1]));
             return group
               ? Response.json(groupPayload(group))

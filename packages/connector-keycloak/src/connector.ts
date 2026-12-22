@@ -8,7 +8,6 @@ import {
   type ConnectorAccount,
   type ConnectorContext,
   ConnectorError,
-  type ConnectorErrorKind,
   type ConnectorErrorReason,
   type ConnectorPerson,
   type ConnectorSchema,
@@ -50,8 +49,6 @@ import {
 } from "./schema";
 
 const DEFAULT_PAGE_SIZE = 100;
-// Consecutive non-empty pages without new items before pagination is treated as stuck.
-const MAX_STALE_PAGES = 3;
 // How far the connection check looks for an account the service client may manage.
 const USER_SAMPLE_SIZE = 20;
 const USER_SCAN_LIMIT = 1000;
@@ -2327,7 +2324,7 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
         }
       }
       consecutiveNoNewPages = added === 0 ? consecutiveNoNewPages + 1 : 0;
-      if (consecutiveNoNewPages > MAX_STALE_PAGES) {
+      if (consecutiveNoNewPages >= this.pageSize) {
         throw new ConnectorError(
           "retryable",
           "unknown",
@@ -2367,7 +2364,7 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
         }
       }
       consecutiveNoNewPages = added === 0 ? consecutiveNoNewPages + 1 : 0;
-      if (consecutiveNoNewPages > MAX_STALE_PAGES) {
+      if (consecutiveNoNewPages >= this.pageSize) {
         throw new ConnectorError(
           "retryable",
           "unknown",
@@ -2537,7 +2534,7 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
       method: string;
       body?: unknown;
       notFoundReason?: ConnectorErrorReason;
-      notFoundKind?: ConnectorErrorKind;
+      notFoundKind?: ConnectorError["kind"];
     },
   ): Promise<string> {
     const init: RequestInit = { method: options.method };
@@ -2567,7 +2564,7 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
     status: number,
     rawBody: string,
     notFoundReason?: ConnectorErrorReason,
-    notFoundKind: ConnectorErrorKind = "permanent",
+    notFoundKind: ConnectorError["kind"] = "permanent",
   ): never {
     const safeBody = this.scrub(rawBody);
     const technical = `Keycloak ${method} ${path} denied with HTTP ${status}: ${safeBody}`;
@@ -2603,7 +2600,7 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
       method: string;
       body?: unknown;
       notFoundReason?: ConnectorErrorReason;
-      notFoundKind?: ConnectorErrorKind;
+      notFoundKind?: ConnectorError["kind"];
     },
   ): Promise<T> {
     const text = await this.realmRequestRaw(path, options);
