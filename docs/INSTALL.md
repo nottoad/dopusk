@@ -1218,7 +1218,7 @@ networkPolicy:
 
 ### Client address behind a proxy
 
-`api` uses one client address for the rate limits of sign-in, sign-in links and `/mcp`, and records it on sessions and sign-in audit events. When the connection comes from a loopback, private or link-local address, it takes that address from the rightmost entry of `X-Forwarded-For`, else from `X-Real-IP`, else from the connection itself. From any other connection it ignores both headers. A peer on a private network that can reach `api` can therefore claim any client address:
+`api` uses one client address for the rate limits of sign-in, sign-in links and `/mcp`, and records it on sessions and sign-in audit events. It ignores the proxy headers only when the address of the connection is known and public, that is, outside the loopback, private and link-local ranges. Otherwise, including when the connection address is missing or cannot be parsed, the client address is the rightmost entry of `X-Forwarded-For` if it is a valid IP address, else `X-Real-IP` if it is valid, else the connection address. A peer on a private network that can reach `api` can therefore claim any client address:
 
 - Only the designated nearest reverse proxy should reach `api`. In Kubernetes, enforce the NetworkPolicy of `api` and admit only that proxy in `networkPolicy.api.ingress.from`. In Compose, bind the port of `api` to loopback.
 - The nearest proxy must overwrite `X-Forwarded-For` with the single verified client address, or make sure that address is the rightmost entry. It must also overwrite or strip any incoming `X-Real-IP`.

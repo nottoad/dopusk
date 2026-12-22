@@ -3802,32 +3802,42 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
     });
   }
 
-  // Holds what `take` locks in a transaction of its own until the returned release is called.
+  // Holds what `take` locks in a transaction of its own until `release`. `pid` is its backend.
   async function holdLock(take: (trx: Transaction<DB>) => Promise<unknown>) {
-    const locked = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const holder = ownerDb.transaction().execute(async (trx) => {
+    const locked = Promise.withResolvers<number>();
+    const released = Promise.withResolvers<void>();
+    const done = ownerDb.transaction().execute(async (trx) => {
       await take(trx);
-      locked.resolve();
-      await release.promise;
+      const { rows } = await sql<{ pid: number }>`select pg_backend_pid() as pid`.execute(trx);
+      locked.resolve(Number(rows[0]?.pid));
+      await released.promise;
     });
-    await locked.promise;
-    return async () => {
-      release.resolve();
-      await holder;
-    };
+    // A transaction that fails before it holds the lock must fail the caller, not leave it waiting.
+    done.catch(locked.reject);
+    return { pid: await locked.promise, release: () => released.resolve(), done };
   }
 
-  async function lockWaiters(count: number) {
-    let waiting = 0;
-    for (let attempt = 0; attempt < 500 && waiting < count; attempt += 1) {
+  // Statements waiting behind `holderPid`, directly or through one another, oldest first. Polls
+  // until `count` of them wait.
+  async function lockWaiters(holderPid: number, count: number) {
+    let waiting: string[] = [];
+    for (let attempt = 0; attempt < 500 && waiting.length < count; attempt += 1) {
       await Bun.sleep(20);
-      const row = await sql<{ count: number }>`
-        select count(*)::int as count
-        from pg_stat_activity
-        where datname = current_database() and wait_event_type = 'Lock'
+      const { rows } = await sql<{ query: string }>`
+        with recursive queue(pid) as (
+          select ${holderPid}::int
+          union
+          select waiter.pid
+          from pg_stat_activity as waiter
+          join queue on queue.pid = any(pg_blocking_pids(waiter.pid))
+        )
+        select activity.query
+        from pg_stat_activity as activity
+        join queue on queue.pid = activity.pid
+        where activity.pid <> ${holderPid}
+        order by activity.query_start
       `.execute(ownerDb);
-      waiting = Number(row.rows[0]?.count ?? 0);
+      waiting = rows.map((row) => row.query);
     }
     return waiting;
   }
@@ -3944,7 +3954,7 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
       await makeAdmin(admin.userId);
       // The block queues first for the user row. The callback is admitted by plain reads and
       // then queues behind it, so it reaches the session insert only after the block.
-      const release = await holdLock((trx) =>
+      const lock = await holdLock((trx) =>
         trx
           .selectFrom("auth_user")
           .select("id")
@@ -3952,24 +3962,32 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
           .forUpdate()
           .execute(),
       );
-      const blocking = postBlockAction(srv.baseUrl, admin.cookieHeader, target.userId, "ban");
-      const blockWaits = await lockWaiters(1);
-      const signingIn = signInViaKeycloak({
-        appBaseUrl: srv.baseUrl,
-        username: "latesignin",
-        password: TEST_USER_PASSWORD,
-      });
-      const bothWait = await lockWaiters(2);
-      await release();
-      expect([blockWaits, bothWait]).toEqual([1, 2]);
+      let blocking: Promise<Response> | undefined;
+      let signingIn: Promise<OidcSignInResult> | undefined;
+      try {
+        blocking = postBlockAction(srv.baseUrl, admin.cookieHeader, target.userId, "ban");
+        const blockWaits = await lockWaiters(lock.pid, 1);
+        signingIn = signInViaKeycloak({
+          appBaseUrl: srv.baseUrl,
+          username: "latesignin",
+          password: TEST_USER_PASSWORD,
+        });
+        const bothWait = await lockWaiters(lock.pid, 2);
+        lock.release();
+        expect([blockWaits.length, bothWait.length]).toEqual([1, 2]);
+        expect(bothWait[0]).toContain('from "auth_user"');
 
-      expect((await blocking).status).toBe(200);
-      const refused = await signingIn;
-      expect(refused.callbackStatus).toBe(302);
-      const location = new URL(refused.redirectLocation ?? "", srv.baseUrl);
-      expect(location.searchParams.get("error")).toBe("sign_in_blocked");
-      expect(refused.hasSessionCookie).toBe(false);
-      expect(await sessionsOf(target.userId)).toHaveLength(0);
+        expect((await blocking).status).toBe(200);
+        const refused = await signingIn;
+        expect(refused.callbackStatus).toBe(302);
+        const location = new URL(refused.redirectLocation ?? "", srv.baseUrl);
+        expect(location.searchParams.get("error")).toBe("sign_in_blocked");
+        expect(refused.hasSessionCookie).toBe(false);
+        expect(await sessionsOf(target.userId)).toHaveLength(0);
+      } finally {
+        lock.release();
+        await Promise.allSettled([lock.done, blocking, signingIn]);
+      }
     } finally {
       await srv.stop();
     }
@@ -3982,23 +4000,31 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
       const target = await signInNewUser(srv.baseUrl, "waitsignin");
       await makeAdmin(admin.userId);
       // SHARE mode stops the session insert itself and leaves every read of the table alone.
-      const release = await holdLock((trx) =>
-        sql`LOCK TABLE auth_session IN SHARE MODE`.execute(trx),
-      );
-      const signingIn = signInViaKeycloak({
-        appBaseUrl: srv.baseUrl,
-        username: "waitsignin",
-        password: TEST_USER_PASSWORD,
-      });
-      const insertWaits = await lockWaiters(1);
-      const blocking = postBlockAction(srv.baseUrl, admin.cookieHeader, target.userId, "ban");
-      const bothWait = await lockWaiters(2);
-      await release();
-      expect([insertWaits, bothWait]).toEqual([1, 2]);
+      const lock = await holdLock((trx) => sql`LOCK TABLE auth_session IN SHARE MODE`.execute(trx));
+      let signingIn: Promise<OidcSignInResult> | undefined;
+      let blocking: Promise<Response> | undefined;
+      try {
+        signingIn = signInViaKeycloak({
+          appBaseUrl: srv.baseUrl,
+          username: "waitsignin",
+          password: TEST_USER_PASSWORD,
+        });
+        const insertWaits = await lockWaiters(lock.pid, 1);
+        blocking = postBlockAction(srv.baseUrl, admin.cookieHeader, target.userId, "ban");
+        const bothWait = await lockWaiters(lock.pid, 2);
+        lock.release();
+        expect([insertWaits.length, bothWait.length]).toEqual([1, 2]);
+        // The block stops at the user row, before it reaches the sessions it deletes.
+        expect(bothWait[0]).toContain('insert into "auth_session"');
+        expect(bothWait[1]).toContain('from "auth_user"');
 
-      expect((await blocking).status).toBe(200);
-      await signingIn;
-      expect(await sessionsOf(target.userId)).toHaveLength(0);
+        expect((await blocking).status).toBe(200);
+        await signingIn;
+        expect(await sessionsOf(target.userId)).toHaveLength(0);
+      } finally {
+        lock.release();
+        await Promise.allSettled([lock.done, signingIn, blocking]);
+      }
     } finally {
       await srv.stop();
     }

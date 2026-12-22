@@ -67,7 +67,7 @@ With the GitLab system in `config.yaml` and no token in `.env`, `worker` exits a
 
 The reverse proxy on the host holds the TLS certificate and forwards requests to `api` over plain HTTP at `127.0.0.1:3000` (or `DOPUSK_HTTP_PORT`). Set `app.baseUrl` to the public `https://` address in `config.yaml`. dopusk uses that address for notification links and the sign-in redirect URI (`{app.baseUrl}/api/auth/callback/keycloak`). Keep the port of `api` bound to loopback.
 
-`api` reads the client address for its rate limits and session records from `X-Forwarded-For` (the rightmost entry), else `X-Real-IP`, when the connection comes from a loopback, private or link-local address. So:
+`api` ignores the proxy headers only when the connection comes from a known public address, one outside the loopback, private and link-local ranges. Otherwise, including when the connection address is missing or cannot be parsed, the client address for its rate limits and session records is the rightmost entry of `X-Forwarded-For` if it is a valid IP address, else `X-Real-IP` if it is valid, else the connection address. So:
 
 - Only the designated nearest reverse proxy should reach `api`.
 - That proxy must overwrite `X-Forwarded-For` with the single verified client address, or make sure that address is the rightmost entry. It must also overwrite or strip any incoming `X-Real-IP`.
