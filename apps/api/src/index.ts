@@ -45,6 +45,7 @@ import {
   buildBetterAuthSessionCookie,
   createAuthSessionResolver,
   createBossReadyGuard,
+  INTERNAL_CLIENT_IP_HEADER,
   lazyBossStart,
   startSignInMethodConnect,
 } from "./auth";
@@ -585,7 +586,13 @@ export function createApp(deps: ApiDeps): ApiApp {
         return res;
       }
     },
-    "auth.handler": ({ request }) => deps.auth.handler(request),
+    "auth.handler": ({ request }) => {
+      const headers = new Headers(request.headers);
+      headers.delete(INTERNAL_CLIENT_IP_HEADER);
+      const clientIp = extractClientIp(request, requestRemoteAddresses.get(request));
+      if (clientIp) headers.set(INTERNAL_CLIENT_IP_HEADER, clientIp);
+      return deps.auth.handler(new Request(request, { headers }));
+    },
     "me.get": async ({ request }) => {
       const actor = assertUserActor(await resolveRequestActor(request));
       const me = await getMe(deps.db, actor);
