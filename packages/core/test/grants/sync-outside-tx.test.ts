@@ -4826,15 +4826,17 @@ it("repairs a call that lands after the repair of a newer level and fails for go
       .set({ status: "failed", finished_at: clock.now() })
       .where("id", "=", oldTask.id)
       .execute();
-    await tdb.appDb.transaction().execute((trx) =>
-      failSyncGrant(
-        trx,
-        oldTask,
-        { kind: "retryable", message: "lost response" },
-        { notify: async () => {} },
-        { clock },
-      ),
-    );
+    await tdb.appDb
+      .transaction()
+      .execute((trx) =>
+        failSyncGrant(
+          trx,
+          oldTask,
+          { kind: "retryable", message: "lost response" },
+          { notify: async () => {} },
+          { clock },
+        ),
+      );
 
     const repairs = await runQueuedTasks(oldTask, grant.grantId, "reconcile-sync", deps, ran);
     expect(externalLevel).toBe("reporter");
