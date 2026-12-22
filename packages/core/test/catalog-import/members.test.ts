@@ -2111,4 +2111,70 @@ systems:
         .execute(),
     ).toHaveLength(1);
   });
+
+  it("asks for approval when an import reaches a service identity the admin owns", async () => {
+    const group = "/governance-service";
+    const entitlementId = await insertAccess(keycloakSystemId, "governance-service", group);
+    const service = await db
+      .insertInto("person")
+      .values({
+        login: "import.service",
+        full_name: "Import Service",
+        kind: "service",
+        owner_id: String(ADMIN.personId),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await applySystemSnapshot(db, {
+      systemId: keycloakSystemId,
+      systemCode: "keycloak",
+      identitySystemCode: "keycloak",
+      objects: [
+        { kind: "group", externalId: group, name: "Service", attrs: {} },
+        {
+          kind: "account",
+          externalId: "service-account",
+          name: "service-account",
+          attrs: { login: "service-account" },
+        },
+      ],
+      membersByGroup: new Map([
+        [group, [{ account: { externalId: "service-account" }, attrs: {} }]],
+      ]),
+      clock,
+    });
+    await db
+      .updateTable("external_account")
+      .set({ person_id: service.id })
+      .where("system_id", "=", keycloakSystemId)
+      .where("external_id", "=", "service-account")
+      .execute();
+    await db
+      .insertInto("setting")
+      .values({
+        key: "memberImportApproval",
+        value: JSON.stringify("own_account"),
+        revision: 1000,
+        updated_by: String(ADMIN.personId),
+        updated_at: clock.now(),
+      })
+      .onConflict((oc) => oc.column("key").doUpdateSet({ value: JSON.stringify("own_account") }))
+      .execute();
+
+    const result = await applyMemberImport(db, ADMIN, [entitlementId], options);
+    if (!("requestId" in result)) throw new Error("Expected own-account approval");
+    const pending = await db
+      .selectFrom("governance_request")
+      .select("contains_own_account")
+      .where("id", "=", String(result.requestId))
+      .executeTakeFirstOrThrow();
+    expect(pending.contains_own_account).toBe(true);
+    expect(
+      await db
+        .selectFrom("access_grant")
+        .select("id")
+        .where("entitlement_id", "=", String(entitlementId))
+        .execute(),
+    ).toEqual([]);
+  });
 });

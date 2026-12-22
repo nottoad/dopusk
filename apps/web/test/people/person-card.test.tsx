@@ -1522,6 +1522,56 @@ describe("@dopusk/web Person merge (#269)", () => {
     await screen.findByText("Account unlinked");
   });
 
+  it("hides Link and Unlink only from the owner of a service identity", async () => {
+    const card = createPersonCard({
+      person: {
+        ...createPersonDirectoryItem({
+          id: 5,
+          login: "svc-gitlab-runner",
+          fullName: "GitLab CI Runner",
+          kind: "service",
+          email: undefined,
+          owner: createPersonSummary({ id: 1 }),
+        }),
+        createdAt: "2026-08-10T09:00:00Z",
+      },
+      owns: [],
+      grants: [],
+      history: [],
+      authUser: undefined,
+      accounts: [
+        createExternalAccount({
+          id: 601,
+          externalId: "gl-runner",
+          personId: 5,
+          manualLink: true,
+        }),
+      ],
+    });
+    const openAccountsAs = async (person: MeResponse["person"]) => {
+      mockMe(createMeResponse({ role: "admin", adminCount: 2, person }));
+      mockServer.use(
+        http.get("*/api/people/5", () => HttpResponse.json(card)),
+        ...devPeopleHandlers,
+      );
+      renderPeopleApp("/people/5");
+      await waitFor(() => {
+        expect(screen.getByRole("heading", { level: 1, name: /GitLab CI Runner/ })).toBeDefined();
+      });
+      fireEvent.click(screen.getByRole("tab", { name: /Accounts/ }));
+      await screen.findByText("gl-runner");
+    };
+
+    await openAccountsAs(createPersonSummary({ id: 1 }));
+    expect(screen.queryByRole("button", { name: "Link account" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Unlink" })).toBeNull();
+
+    cleanup();
+    await openAccountsAs(createSecondPersonSummary());
+    expect(screen.getByRole("button", { name: "Link account" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Unlink" })).toBeDefined();
+  });
+
   it("enforces self-unlink guards consistently in devPeopleHandlers including the linked mock account (#657-05)", async () => {
     mockServer.use(...devPeopleHandlers);
 

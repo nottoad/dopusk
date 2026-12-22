@@ -679,7 +679,12 @@ function PersonAccountsPanel({ card, me }: { card: PersonCard; me: EntityLinkVie
   const [linkOpen, setLinkOpen] = useState(false);
   const [unlinkAccount, setUnlinkAccount] = useState<ExternalAccount>();
   const { person, accounts } = card;
-  const canLink = person.id !== me?.person.id && person.status !== "disabled" && !person.mergedInto;
+  const isOwnServiceIdentity = me !== undefined && person.owner?.id === me.person.id;
+  const canLink =
+    person.id !== me?.person.id &&
+    !isOwnServiceIdentity &&
+    person.status !== "disabled" &&
+    !person.mergedInto;
 
   return (
     <Panel>
@@ -698,7 +703,7 @@ function PersonAccountsPanel({ card, me }: { card: PersonCard; me: EntityLinkVie
           <AccountsTable
             accounts={accounts}
             me={me}
-            canUnlink={!person.mergedInto}
+            canUnlink={!person.mergedInto && !isOwnServiceIdentity}
             onUnlink={setUnlinkAccount}
           />
         ) : (

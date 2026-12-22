@@ -1,14 +1,14 @@
-import { type AppConfig, type ReconcileMode, type SystemConfig, systemClock } from "@dopusk/config";
+import {
+  type AppConfig,
+  type ReconcileMode,
+  redactSecrets,
+  type SystemConfig,
+  systemClock,
+} from "@dopusk/config";
 import type { DB, DopuskDatabase } from "@dopusk/db";
 import { type Selectable, sql, type Transaction } from "kysely";
 import type { Actor } from "../actor";
-import {
-  AUDIT_ACTION,
-  AUDIT_OBJECT_TYPE,
-  type AuditLogger,
-  audit,
-  flushTransactionAuditLogs,
-} from "../audit";
+import { AUDIT_ACTION, AUDIT_OBJECT_TYPE, audit, flushTransactionAuditLogs } from "../audit";
 import { closeBundleGrant, lockBundleGrants } from "../bundles/grants";
 import type { Clock } from "../clock";
 import { closePasswordOrdersForGrants } from "../database-password/close";
@@ -17,11 +17,11 @@ import {
   ExtensionBusyError,
   type ExtensionNotifier,
 } from "../extension";
-import type { OutboxService } from "../outbox";
+import type { OutboxService, WorkerLogger } from "../outbox";
 import { resolveEffectiveReconcileMode } from "../reconcile/mode";
 import { revokeGrantDevices } from "./devices";
 import { type GrantNotifier, notifyGrantRevoked } from "./notifications";
-import { releaseLiveSources, releaseSources } from "./sources";
+import { deferRecords, prepareReleases, type ReleaseInput, releaseLiveSources } from "./sources";
 
 const SYSTEM_ACTOR: Actor = { kind: "system", login: "system" };
 
@@ -32,7 +32,8 @@ export interface ExpiryReconcileConfig extends Pick<AppConfig, "reconcileCeiling
 export interface ExpiryRunOptions {
   clock?: Clock;
   correlationId?: string;
-  logger?: AuditLogger;
+  // `error` reports a candidate that failed to expire.
+  logger?: Pick<WorkerLogger, "info"> & Partial<Pick<WorkerLogger, "error">>;
   secretValues?: readonly string[];
   outbox: OutboxService;
   notify?: ExtensionNotifier & GrantNotifier;
@@ -65,7 +66,66 @@ export function getGrantExpiryMode(
   }).mode;
 }
 
-export async function transitionExpiredGrant(
+export interface DeferredPasswordExpiry {
+  personId: string;
+  entitlementId: string;
+}
+
+// Adds each ended entitlement to the password account its holder has in that system. One statement
+// finds, locks and updates the state rows in account order: packages meet their systems in
+// different orders, and a merge may move an account to the holder at any moment.
+export async function recordDeferredPasswordExpiries(
+  trx: Transaction<DB>,
+  entries: readonly DeferredPasswordExpiry[],
+): Promise<void> {
+  if (entries.length === 0) return;
+  const personIds = entries.map((entry) => entry.personId);
+  const entitlementIds = entries.map((entry) => entry.entitlementId);
+  // The update decides from `recorded_ids`, the locked version of the array: a filter on its own
+  // row would be checked against the statement snapshot.
+  await sql`
+    WITH grouped AS (
+      SELECT account.id AS external_account_id,
+             array_agg(DISTINCT input.entitlement_id ORDER BY input.entitlement_id)
+               AS entitlement_ids
+        FROM unnest(${personIds}::bigint[], ${entitlementIds}::bigint[])
+               AS input (person_id, entitlement_id)
+        JOIN entitlement AS target ON target.id = input.entitlement_id
+        JOIN external_account AS account
+          ON account.person_id = input.person_id AND account.system_id = target.system_id
+       GROUP BY account.id
+    ), locked AS MATERIALIZED (
+      SELECT state.external_account_id,
+             state.deferred_entitlement_ids AS recorded_ids,
+             grouped.entitlement_ids
+        FROM grouped
+        JOIN yandex_mdb_password_state AS state
+          ON state.external_account_id = grouped.external_account_id
+       WHERE state.role_oid IS NOT NULL
+         AND (state.access_period > 0
+           OR (state.write_kind = 'enable' AND state.write_outcome = 'pending'))
+         AND NOT COALESCE(
+           state.write_kind = 'end' AND state.write_outcome = 'succeeded' AND state.sessions_ended,
+           false
+         )
+       ORDER BY state.external_account_id ASC
+         FOR UPDATE OF state
+    )
+    UPDATE yandex_mdb_password_state AS state
+       SET deferred_entitlement_ids = state.deferred_entitlement_ids || ARRAY(
+             SELECT added.id
+               FROM unnest(locked.entitlement_ids) AS added (id)
+              WHERE NOT (locked.recorded_ids @> ARRAY[added.id])
+           )
+      FROM locked
+     WHERE state.external_account_id = locked.external_account_id
+       AND NOT (locked.recorded_ids @> locked.entitlement_ids)
+  `.execute(trx);
+}
+
+// Changes all the expiry of a grant changes and leaves its audit records to the returned function,
+// so that the caller takes every lock of the transaction before the first of them.
+export async function prepareExpiry(
   trx: Transaction<DB>,
   target: {
     grant: Pick<Selectable<DB["access_grant"]>, "id" | "person_id">;
@@ -80,16 +140,19 @@ export async function transitionExpiredGrant(
     correlationId?: string;
     secretValues?: readonly string[];
     notify?: ExtensionNotifier & GrantNotifier;
+    // Set by a caller that expires several grants, to record their password expiries at once.
+    deferredPasswordExpiries?: DeferredPasswordExpiry[];
   },
-): Promise<"revoked" | "revoking"> {
+): Promise<{ status: "revoked" | "revoking"; record: () => Promise<void> }> {
   const { grant, entitlement, person, requestItem } = target;
   const status = effectiveMode === "enforce" ? "revoking" : "revoked";
+  const cancelled = deferRecords((input) => audit(trx, SYSTEM_ACTOR, input, options));
   await closePasswordOrdersForGrants(trx, [grant.id], options.now);
   await releaseLiveSources(trx, [grant.id], "expired", options.now);
   await cancelPendingGrantChanges(trx, grant.id, {
     now: options.now,
     notify: options.notify,
-    record: (input) => audit(trx, SYSTEM_ACTOR, input, options),
+    record: cancelled.record,
   });
   await trx
     .updateTable("access_grant")
@@ -102,46 +165,13 @@ export async function transitionExpiredGrant(
     .execute();
   if (status === "revoked") {
     await revokeGrantDevices(trx, grant.id, options.now);
-    await sql`
-      UPDATE yandex_mdb_password_state AS state
-         SET deferred_entitlement_ids = array_append(state.deferred_entitlement_ids, ${entitlement.id}::bigint)
-        FROM external_account AS account, entitlement AS target
-       WHERE account.id = state.external_account_id
-         AND account.person_id = ${grant.person_id}::bigint
-         AND target.id = ${entitlement.id}::bigint
-         AND target.system_id = account.system_id
-         AND state.role_oid IS NOT NULL
-         AND (state.access_period > 0 OR (state.write_kind = 'enable' AND state.write_outcome = 'pending'))
-         AND NOT COALESCE(state.write_kind = 'end' AND state.write_outcome = 'succeeded' AND state.sessions_ended, false)
-         AND NOT (state.deferred_entitlement_ids @> ARRAY[${entitlement.id}::bigint])
-    `.execute(trx);
+    const passwordExpiry = { personId: grant.person_id, entitlementId: entitlement.id };
+    if (options.deferredPasswordExpiries) {
+      options.deferredPasswordExpiries.push(passwordExpiry);
+    } else {
+      await recordDeferredPasswordExpiries(trx, [passwordExpiry]);
+    }
   }
-
-  await audit(
-    trx,
-    SYSTEM_ACTOR,
-    {
-      action: AUDIT_ACTION.GRANT_REVOKED,
-      objectType: AUDIT_OBJECT_TYPE.ACCESS_GRANT,
-      objectId: Number(grant.id),
-      correlationId: options.correlationId,
-      details: {
-        systemCode: entitlement.system_code,
-        systemName: entitlement.system_name,
-        entitlementId: Number(entitlement.id),
-        entitlementCode: entitlement.code,
-        entitlementName: entitlement.name,
-        personId: Number(person.id),
-        personLogin: person.login,
-        personName: person.full_name,
-        status,
-        reason: "expired",
-        ...(status === "revoked" ? { effectiveMode } : {}),
-        ...(requestItem ? { requestId: Number(requestItem.request_id) } : {}),
-      },
-    },
-    options,
-  );
 
   if (status === "revoked" && options.notify) {
     await notifyGrantRevoked(trx, options.notify, {
@@ -154,7 +184,43 @@ export async function transitionExpiredGrant(
     });
   }
 
-  return status;
+  const record = async () => {
+    await cancelled.flush();
+    await audit(
+      trx,
+      SYSTEM_ACTOR,
+      {
+        action: AUDIT_ACTION.GRANT_REVOKED,
+        objectType: AUDIT_OBJECT_TYPE.ACCESS_GRANT,
+        objectId: Number(grant.id),
+        correlationId: options.correlationId,
+        details: {
+          systemCode: entitlement.system_code,
+          systemName: entitlement.system_name,
+          entitlementId: Number(entitlement.id),
+          entitlementCode: entitlement.code,
+          entitlementName: entitlement.name,
+          personId: Number(person.id),
+          personLogin: person.login,
+          personName: person.full_name,
+          status,
+          reason: "expired",
+          ...(status === "revoked" ? { effectiveMode } : {}),
+          ...(requestItem ? { requestId: Number(requestItem.request_id) } : {}),
+        },
+      },
+      options,
+    );
+  };
+  return { status, record };
+}
+
+export async function transitionExpiredGrant(
+  ...args: Parameters<typeof prepareExpiry>
+): Promise<"revoked" | "revoking"> {
+  const expired = await prepareExpiry(...args);
+  await expired.record();
+  return expired.status;
 }
 
 async function releaseDueSources(
@@ -174,29 +240,25 @@ async function releaseDueSources(
     .execute();
   const clock = options.clock ?? systemClock;
   const auditOptions = { clock, correlationId, secretValues: options.secretValues };
-  for (const source of due) {
-    await releaseSources(
-      trx,
-      {
-        grantId,
-        scope:
-          source.bundle_grant_id === null ? "direct" : { bundleGrantId: source.bundle_grant_id },
-        cause: { reason: "expired" },
-      },
-      {
-        now,
-        clock,
-        record: (input) => audit(trx, SYSTEM_ACTOR, { ...input, correlationId }, auditOptions),
-        outbox: options.outbox,
-        requestedBy: null,
-        notify: options.notify,
-        systems: options.systems,
-        expiry: { reconcileConfig: options.reconcileConfig, notify: options.notify },
-        correlationId,
-        secretValues: options.secretValues,
-      },
-    );
-  }
+  const releases: ReleaseInput[] = due.map((source) => ({
+    grantId,
+    scope: source.bundle_grant_id === null ? "direct" : { bundleGrantId: source.bundle_grant_id },
+    cause: { reason: "expired" },
+  }));
+  const recordReleases = await prepareReleases(trx, releases, {
+    now,
+    clock,
+    record: (input) => audit(trx, SYSTEM_ACTOR, { ...input, correlationId }, auditOptions),
+    outbox: options.outbox,
+    requestedBy: null,
+    notify: options.notify,
+    systems: options.systems,
+    expiry: { reconcileConfig: options.reconcileConfig, notify: options.notify },
+    correlationId,
+    secretValues: options.secretValues,
+    closeRedundantFailedLocally: true,
+  });
+  await recordReleases();
   return due.length > 0;
 }
 
@@ -313,27 +375,23 @@ async function expireSingleGrant(
     ]);
 
     const effectiveMode = getGrantExpiryMode(entitlement, options.reconcileConfig);
-    const status = await transitionExpiredGrant(
-      trx,
-      { grant, entitlement, person },
-      effectiveMode,
-      {
-        now,
-        clock,
-        correlationId,
-        secretValues: options.secretValues,
-        notify: options.notify,
-      },
-    );
-    if (status === "revoking") {
+    const expired = await prepareExpiry(trx, { grant, entitlement, person }, effectiveMode, {
+      now,
+      clock,
+      correlationId,
+      secretValues: options.secretValues,
+      notify: options.notify,
+    });
+    if (expired.status === "revoking") {
       await options.outbox.enqueue(trx, {
         operation: "sync_grant",
         grantId: grant.id,
-        grantStatus: status,
+        grantStatus: expired.status,
         expiresAt: grant.expires_at,
         requestedBy: null,
       });
     }
+    await expired.record();
 
     return true;
   });
@@ -369,10 +427,36 @@ export async function expireGrants(
     .orderBy("id", "asc")
     .execute();
   let transitioned = 0;
-  for (const candidate of bundleCandidates) {
-    if (await expireSingleBundleGrant(db, candidate.id, now, correlationId, options)) {
-      transitioned += 1;
+  let failure: { error: unknown } | undefined;
+  // A candidate that cannot expire must not keep the ones after it; the run still fails.
+  const expire = async (
+    candidate: { bundleGrantId: string } | { grantId: string },
+    run: () => Promise<boolean>,
+  ) => {
+    try {
+      if (await run()) {
+        transitioned += 1;
+      }
+    } catch (error) {
+      failure ??= { error };
+      try {
+        options.logger?.error?.("grant expiry failed", {
+          ...candidate,
+          correlationId,
+          error: redactSecrets(
+            error instanceof Error ? error.message : String(error),
+            options.secretValues ?? [],
+          ),
+        });
+      } catch {
+        // A failing logger must not stop the run or replace the candidate's error.
+      }
     }
+  };
+  for (const candidate of bundleCandidates) {
+    await expire({ bundleGrantId: candidate.id }, () =>
+      expireSingleBundleGrant(db, candidate.id, now, correlationId, options),
+    );
   }
 
   // The grant ends when its effective expiry passes; a source that ends earlier leaves the rest.
@@ -397,9 +481,12 @@ export async function expireGrants(
     .execute();
 
   for (const candidate of candidates) {
-    if (await expireSingleGrant(db, candidate.id, now, correlationId, options)) {
-      transitioned += 1;
-    }
+    await expire({ grantId: candidate.id }, () =>
+      expireSingleGrant(db, candidate.id, now, correlationId, options),
+    );
+  }
+  if (failure) {
+    throw failure.error;
   }
 
   return { scanned: bundleCandidates.length + candidates.length, transitioned };

@@ -19,6 +19,7 @@ import {
 import type { Clock } from "../clock";
 import { closePasswordOrdersForPerson } from "../database-password/close";
 import { AppError } from "../errors";
+import { hasManualAccountLink } from "../external-accounts/manual-link";
 import { withDeadlockRetry } from "../offboarding/service";
 
 export interface MergePersonOptions {
@@ -344,6 +345,8 @@ async function evaluate(
         identityLinkTrustedFor(eb, {
           personIds: [sql.val(targetId), sql.val(sourceId)],
           email: sql.val(keptEmail),
+          // Every account considered here is the kept person's after the merge.
+          accountPersonId: sql.val(targetId),
         }),
       ]),
     )
@@ -591,20 +594,24 @@ async function trustedIdentityLinks(
   signInSystems: readonly string[],
   personIds: readonly string[],
 ): Promise<{ id: string; synced_email: string | null }[]> {
-  return trx
-    .selectFrom("external_account")
-    .innerJoin("person", "person.id", "external_account.person_id")
-    .innerJoin("target_system", "target_system.id", "external_account.system_id")
-    .select(["external_account.id", "external_account.synced_email"])
-    .where("target_system.code", "in", [...signInSystems])
-    .where("external_account.person_id", "in", [...personIds])
-    .where((eb) =>
-      addressKeepsIdentityLinkTrusted(eb, {
-        personIds: [sql.ref("external_account.person_id")],
-        email: sql.ref("person.email"),
-      }),
-    )
-    .execute();
+  return (
+    trx
+      .selectFrom("external_account")
+      .innerJoin("person", "person.id", "external_account.person_id")
+      .innerJoin("target_system", "target_system.id", "external_account.system_id")
+      .select(["external_account.id", "external_account.synced_email"])
+      .where("target_system.code", "in", [...signInSystems])
+      .where("external_account.person_id", "in", [...personIds])
+      // A manual link is untrusted before the merge, and a rewritten mark would trust it once moved.
+      .where((eb) => eb.not(hasManualAccountLink))
+      .where((eb) =>
+        addressKeepsIdentityLinkTrusted(eb, {
+          personIds: [sql.ref("external_account.person_id")],
+          email: sql.ref("person.email"),
+        }),
+      )
+      .execute()
+  );
 }
 
 export async function previewPersonMerge(
@@ -831,6 +838,26 @@ async function moveRows(
       .where("person_id", "=", sourceId)
       .executeTakeFirst(),
   );
+  // Identities are locked after their owner, as offboarding does, and only for a merge that no rule
+  // refuses. This precedes the campaign updates: a decision locks a campaign holding the identity.
+  const movedServiceIdentities = await trx
+    .selectFrom("person")
+    .select(["id", "login", "full_name"])
+    .where("owner_id", "=", sourceId)
+    .orderBy("id", "asc")
+    .forUpdate()
+    .execute();
+  if (movedServiceIdentities.length > 0) {
+    await trx
+      .updateTable("person")
+      .set({ owner_id: targetId })
+      .where(
+        "id",
+        "in",
+        movedServiceIdentities.map((si) => si.id),
+      )
+      .execute();
+  }
   const requests = await count(
     trx
       .selectFrom("request")
@@ -986,24 +1013,6 @@ async function moveRows(
     .where("decided_by", "=", sourceId)
     .execute();
 
-  const movedServiceIdentities = await trx
-    .selectFrom("person")
-    .select(["id", "login", "full_name"])
-    .where("owner_id", "=", sourceId)
-    .orderBy("id", "asc")
-    .forUpdate()
-    .execute();
-  if (movedServiceIdentities.length > 0) {
-    await trx
-      .updateTable("person")
-      .set({ owner_id: targetId })
-      .where(
-        "id",
-        "in",
-        movedServiceIdentities.map((si) => si.id),
-      )
-      .execute();
-  }
   await trx
     .updateTable("service_credential")
     .set({ issued_by: targetId })

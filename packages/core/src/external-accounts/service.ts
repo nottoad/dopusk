@@ -137,11 +137,15 @@ export async function changeManualAccountLink(
       // shared, so self-unlink and that writer wait for each other.
       const person = await trx
         .selectFrom("person")
-        .select(["id", "login", "full_name", "status", "merged_into"])
+        .select(["id", "login", "full_name", "status", "merged_into", "owner_id"])
         .where("id", "=", String(personId))
         .forShare()
         .executeTakeFirst();
       if (isSelf && (person?.status !== "active" || person.merged_into !== null)) {
+        throw ownAccountError();
+      }
+      // Separation of duties extends to ownership: no exception for a missing account here.
+      if (person?.owner_id === String(admin.personId)) {
         throw ownAccountError();
       }
       if (change === "unlink") {

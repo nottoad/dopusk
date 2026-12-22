@@ -8,7 +8,13 @@ import {
   listMyGrants,
   revokeGrant,
 } from "../../src/grants";
-import { type Actor, AUDIT_ACTION, AUDIT_OBJECT_TYPE, createOutbox } from "../../src/index";
+import {
+  type Actor,
+  AUDIT_ACTION,
+  AUDIT_OBJECT_TYPE,
+  createOutbox,
+  type OutboxService,
+} from "../../src/index";
 
 describe("core grants expiry, early revoke, and mine", () => {
   let tdb: TestDatabase;
@@ -398,6 +404,86 @@ describe("core grants expiry, early revoke, and mine", () => {
     expect(
       revokingRows.every((row) => row.status === "revoking" && row.revoke_reason === "expired"),
     ).toBe(true);
+  });
+
+  it.each([
+    ["records it", false],
+    ["throws", true],
+  ] as const)("expires past a failing grant when the logger %s", async (_, logThrows) => {
+    await clearOpenGrants([entId, sysOwnedEntId, otherEntId]);
+    const outbox = createOutbox({ boss });
+    const now = clock.now();
+    const insertExpired = (personId: string) =>
+      tdb.appDb
+        .insertInto("access_grant")
+        .values({
+          person_id: personId,
+          entitlement_id: entId,
+          origin: "import",
+          status: "active",
+          valid_from: new Date(now.getTime() - 86_400_000),
+          expires_at: new Date(now.getTime() - 1000),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+    const stuck = await insertExpired(holderPersonId);
+    const next = await insertExpired(otherPersonId);
+
+    const secret = "queue-connection-secret";
+    const failure = new Error(`The queue rejected ${secret}`);
+    const failing: OutboxService = {
+      enqueue: (trx, task) =>
+        "grantId" in task && task.grantId === stuck.id
+          ? Promise.reject(failure)
+          : outbox.enqueue(trx, task),
+    };
+    const errors: unknown[] = [];
+    const logger = {
+      info: () => {},
+      error: (message: string, details?: unknown) => {
+        errors.push([message, details]);
+        if (logThrows) {
+          throw new Error("The log sink is down");
+        }
+      },
+    };
+
+    await expect(
+      expireGrants(tdb.appDb, {
+        clock,
+        outbox: failing,
+        reconcileConfig: enforceConfig,
+        logger,
+        secretValues: [secret],
+      }),
+    ).rejects.toBe(failure);
+
+    const rows = await tdb.appDb
+      .selectFrom("access_grant")
+      .select(["id", "status"])
+      .where("id", "in", [stuck.id, next.id])
+      .orderBy("id")
+      .execute();
+    expect(rows).toEqual([
+      { id: stuck.id, status: "active" },
+      { id: next.id, status: "revoking" },
+    ]);
+    const tasks = await tdb.appDb
+      .selectFrom("outbox_task")
+      .select("grant_id")
+      .where("grant_id", "in", [stuck.id, next.id])
+      .execute();
+    expect(tasks).toEqual([{ grant_id: next.id }]);
+    expect(errors).toEqual([
+      [
+        "grant expiry failed",
+        {
+          grantId: stuck.id,
+          correlationId: expect.any(String),
+          error: "The queue rejected ***",
+        },
+      ],
+    ]);
   });
 
   it("enforces early revoke authorization, reason rules, comment rules, and audit recording", async () => {
