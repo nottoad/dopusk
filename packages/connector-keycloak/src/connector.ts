@@ -106,6 +106,7 @@ interface KeycloakGroupRep {
   readonly id: string;
   readonly name: string;
   readonly path: string;
+  readonly parentId?: string;
   readonly subGroupCount?: number;
   readonly subGroups?: readonly KeycloakGroupRep[];
   readonly realmRoles?: readonly string[];
@@ -231,6 +232,16 @@ function encodeGroupPath(groupPath: string): string {
 function withPagination(path: string, first: number, max: number): string {
   const separator = path.includes("?") ? "&" : "?";
   return `${path}${separator}first=${first}&max=${max}`;
+}
+
+function paginationItemKey(item: unknown): string {
+  if (typeof item === "object" && item !== null && "id" in item) {
+    const id = (item as { id?: unknown }).id;
+    if (typeof id === "string" && id.length > 0) {
+      return `id:${id}`;
+    }
+  }
+  return `json:${JSON.stringify(item)}`;
 }
 
 function normalizeGroupRealmRoles(realmRoles: readonly string[] | undefined): string[] {
@@ -818,18 +829,43 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
     group: KeycloakGroupRep,
     groupPath: string,
   ): Promise<void> {
-    const segments = groupPath.slice(1).split("/");
     const targets: KeycloakRoleTarget[] = [];
-    for (let index = 0; index < segments.length; index++) {
-      const current =
-        index === segments.length - 1
-          ? group
-          : await this.resolveGroupByPath(`/${segments.slice(0, index + 1).join("/")}`);
+    const visited = new Set<string>();
+    let current: KeycloakGroupRep | undefined = group;
+    while (current) {
+      if (visited.has(current.id)) {
+        throw new ConnectorError(
+          "retryable",
+          "unknown",
+          this.scrub(`Keycloak group "${groupPath}" has a cyclic parent chain`),
+        );
+      }
+      visited.add(current.id);
       for (const name of normalizeGroupRealmRoles(current.realmRoles)) {
         targets.push({ kind: "realm", name });
       }
       for (const { client, role } of normalizeGroupClientRoles(current.clientRoles)) {
         targets.push({ kind: "client", client, name: role });
+      }
+      const parentId: string | undefined = current.parentId;
+      if (parentId) {
+        current = await this.realmRequestJson<KeycloakGroupRep>(
+          `/groups/${encodeURIComponent(parentId)}?briefRepresentation=false`,
+          { method: "GET", notFoundReason: "unknown", notFoundKind: "retryable" },
+        );
+      } else {
+        // A group without parentId must be top-level; its path is its name, with slashes in the
+        // name possibly escaped as "~/" by Keycloak.
+        const rootPath = `/${current.name}`;
+        const escapedRootPath = `/${current.name.replaceAll("/", "~/")}`;
+        if (current.path !== rootPath && current.path !== escapedRootPath) {
+          throw new ConnectorError(
+            "retryable",
+            "unknown",
+            this.scrub(`Keycloak group "${groupPath}" is nested but reports no parentId`),
+          );
+        }
+        current = undefined;
       }
     }
     if (targets.length === 0) return;
@@ -1035,20 +1071,27 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
     await this.assertNotTokenAccount(account);
     let groupId: string | undefined;
     let isMember = false;
+    let group: KeycloakGroupRep | undefined;
     try {
-      const group = await this.resolveGroupByPath(ref.object);
-      await this.assertMembershipGroupAllowed(group, ref.object);
-      isMember = await this.isUserMemberOfGroup(account.externalId, group.id);
-      groupId = group.id;
+      group = await this.resolveGroupByPath(ref.object);
     } catch (error) {
-      // A missing account holds neither memberships nor direct roles; a missing group holds no
-      // membership, but direct item roles may still remain on the account.
-      if (error instanceof ConnectorError && error.reason === "account_missing") {
-        return { result: "already" };
-      }
+      // A missing group holds no membership, but direct item roles may still remain on the account.
       if (!(error instanceof ConnectorError && error.reason === "group_missing")) {
         throw error;
       }
+    }
+    if (group) {
+      await this.assertMembershipGroupAllowed(group, ref.object);
+      try {
+        isMember = await this.isUserMemberOfGroup(account.externalId, group.id);
+      } catch (error) {
+        // A missing account holds neither memberships nor direct roles.
+        if (error instanceof ConnectorError && error.reason === "account_missing") {
+          return { result: "already" };
+        }
+        throw error;
+      }
+      groupId = group.id;
     }
 
     // Read direct role mappings before mutating membership so a transient read failure leaves
@@ -1596,21 +1639,20 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
     );
     this.assertNotProtected([user.id, user.username, user.email], user.username);
     await this.assertNotPrivileged(user);
-    if (user.enabled === false) {
-      return { result: "already" };
-    }
-
+    const wasEnabled = user.enabled !== false;
     const encodedId = encodeURIComponent(user.id);
-    await this.realmRequestVoid(`/users/${encodedId}`, {
-      method: "PUT",
-      body: { enabled: false },
-      notFoundReason: "account_missing",
-    });
+    if (wasEnabled) {
+      await this.realmRequestVoid(`/users/${encodedId}`, {
+        method: "PUT",
+        body: { enabled: false },
+        notFoundReason: "account_missing",
+      });
+    }
     await this.realmRequestVoid(`/users/${encodedId}/logout`, {
       method: "POST",
       notFoundReason: "account_missing",
     });
-    return { result: "changed" };
+    return { result: wasEnabled ? "changed" : "already" };
   }
 
   // Offboarding calls it once the account is disabled. Every direct role goes except the realm
@@ -2227,29 +2269,67 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
     });
   }
 
+  private async readPage<T>(
+    path: string,
+    options: {
+      readonly notFoundReason?: ConnectorErrorReason;
+      readonly errorMessage: string;
+    },
+  ): Promise<T[]> {
+    const page = await this.realmRequestJson<T[]>(path, {
+      method: "GET",
+      ...(options.notFoundReason ? { notFoundReason: options.notFoundReason } : {}),
+    });
+    if (!Array.isArray(page)) {
+      throw new ConnectorError("retryable", "unknown", this.scrub(options.errorMessage));
+    }
+    return page;
+  }
+
   private async isUserMemberOfGroup(userId: string, groupId: string): Promise<boolean> {
     let first = 0;
+    let consecutiveNoNewPages = 0;
     const encodedUserId = encodeURIComponent(userId);
-    while (true) {
-      const page = await this.realmRequestJson<KeycloakGroupRep[]>(
+    const seen = new Set<string>();
+    const readPage = () =>
+      this.readPage<KeycloakGroupRep>(
         `/users/${encodedUserId}/groups?briefRepresentation=true&first=${first}&max=${this.pageSize}`,
         {
-          method: "GET",
           notFoundReason: "account_missing",
+          errorMessage: "Unexpected non-array response from Keycloak user groups endpoint",
         },
       );
-      if (!Array.isArray(page)) {
-        throw new ConnectorError(
-          "retryable",
-          "unknown",
-          "Unexpected non-array response from Keycloak user groups endpoint",
-        );
-      }
+    while (true) {
+      let page = await readPage();
       if (page.some((group) => group.id === groupId)) {
         return true;
       }
-      if (page.length < this.pageSize) {
-        return false;
+      if (page.length === 0) {
+        // Keycloak may delete invalid rows while reading a page, shifting live ones into the same
+        // offset; re-read it once before treating an empty page as the end.
+        page = await readPage();
+        if (page.some((group) => group.id === groupId)) {
+          return true;
+        }
+        if (page.length === 0) {
+          return false;
+        }
+      }
+      let added = 0;
+      for (const group of page) {
+        const key = paginationItemKey(group);
+        if (!seen.has(key)) {
+          seen.add(key);
+          added += 1;
+        }
+      }
+      consecutiveNoNewPages = added === 0 ? consecutiveNoNewPages + 1 : 0;
+      if (consecutiveNoNewPages >= this.pageSize) {
+        throw new ConnectorError(
+          "retryable",
+          "unknown",
+          "Keycloak pagination returned repeated pages without progress",
+        );
       }
       first += page.length;
     }
@@ -2257,21 +2337,39 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
 
   private async paginate<T>(path: string): Promise<T[]> {
     const all: T[] = [];
+    const seen = new Set<string>();
     let first = 0;
-    while (true) {
-      const page = await this.realmRequestJson<T[]>(withPagination(path, first, this.pageSize), {
-        method: "GET",
+    let consecutiveNoNewPages = 0;
+    const readPage = () =>
+      this.readPage<T>(withPagination(path, first, this.pageSize), {
+        errorMessage: `Unexpected non-array response from Keycloak for ${path}`,
       });
-      if (!Array.isArray(page)) {
+    while (true) {
+      let page = await readPage();
+      if (page.length === 0) {
+        // Keycloak may delete invalid rows while reading a page, shifting live ones into the same
+        // offset; re-read it once before treating an empty page as the end.
+        page = await readPage();
+        if (page.length === 0) {
+          return all;
+        }
+      }
+      let added = 0;
+      for (const item of page) {
+        const key = paginationItemKey(item);
+        if (!seen.has(key)) {
+          seen.add(key);
+          all.push(item);
+          added += 1;
+        }
+      }
+      consecutiveNoNewPages = added === 0 ? consecutiveNoNewPages + 1 : 0;
+      if (consecutiveNoNewPages >= this.pageSize) {
         throw new ConnectorError(
           "retryable",
           "unknown",
-          this.scrub(`Unexpected non-array response from Keycloak for ${path}`),
+          "Keycloak pagination returned repeated pages without progress",
         );
-      }
-      all.push(...page);
-      if (page.length < this.pageSize) {
-        return all;
       }
       first += page.length;
     }
@@ -2432,7 +2530,12 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
 
   private async realmRequestRaw(
     path: string,
-    options: { method: string; body?: unknown; notFoundReason?: ConnectorErrorReason },
+    options: {
+      method: string;
+      body?: unknown;
+      notFoundReason?: ConnectorErrorReason;
+      notFoundKind?: ConnectorError["kind"];
+    },
   ): Promise<string> {
     const init: RequestInit = { method: options.method };
     if (options.body !== undefined) {
@@ -2445,7 +2548,14 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
       return rawBody;
     }
 
-    this.throwForHttpError(options.method, path, res.status, rawBody, options.notFoundReason);
+    this.throwForHttpError(
+      options.method,
+      path,
+      res.status,
+      rawBody,
+      options.notFoundReason,
+      options.notFoundKind,
+    );
   }
 
   private throwForHttpError(
@@ -2454,6 +2564,7 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
     status: number,
     rawBody: string,
     notFoundReason?: ConnectorErrorReason,
+    notFoundKind: ConnectorError["kind"] = "permanent",
   ): never {
     const safeBody = this.scrub(rawBody);
     const technical = `Keycloak ${method} ${path} denied with HTTP ${status}: ${safeBody}`;
@@ -2464,7 +2575,7 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
     if (status === 404) {
       const reason = notFoundReason ?? inferNotFoundReason(safeBody);
       throw new ConnectorError(
-        "permanent",
+        notFoundKind,
         reason,
         `Keycloak ${method} ${path} returned HTTP 404: ${safeBody}`,
       );
@@ -2485,7 +2596,12 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
 
   private async realmRequestJson<T>(
     path: string,
-    options: { method: string; body?: unknown; notFoundReason?: ConnectorErrorReason },
+    options: {
+      method: string;
+      body?: unknown;
+      notFoundReason?: ConnectorErrorReason;
+      notFoundKind?: ConnectorError["kind"];
+    },
   ): Promise<T> {
     const text = await this.realmRequestRaw(path, options);
     try {

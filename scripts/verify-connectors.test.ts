@@ -168,6 +168,12 @@ function isRoleUsersPath(path: string): boolean {
   );
 }
 
+function pageOf<T>(items: readonly T[], params: URLSearchParams): T[] {
+  const first = Number(params.get("first") ?? "0");
+  const max = Number(params.get("max") ?? String(items.length));
+  return first >= items.length ? [] : items.slice(first, first + max);
+}
+
 // Stands in for the admin API of the test realm, which holds the given groups, the given
 // members in the test group and nothing else: every request is recorded and every change
 // succeeds.
@@ -190,10 +196,15 @@ function realm(groups: readonly KcGroup[], members: readonly string[] = []): Key
     if (method === "GET" && path === "") return json({ adminPermissionsEnabled: true });
     if (method === "GET" && path === "/groups") {
       return json(
-        state.map((group) => ({ ...group, name: group.path.slice(1), subGroupCount: 0 })),
+        pageOf(
+          state.map((group) => ({ ...group, name: group.path.slice(1), subGroupCount: 0 })),
+          url.searchParams,
+        ),
       );
     }
-    if (method === "GET" && path === "/roles") return json([KC_ROLE]);
+    if (method === "GET" && path === "/roles") {
+      return json(pageOf([KC_ROLE], url.searchParams));
+    }
     if (method === "GET" && path === "/clients") {
       return json(
         url.searchParams.get("clientId") === "dopusk-service"
@@ -217,7 +228,7 @@ function realm(groups: readonly KcGroup[], members: readonly string[] = []): Key
     if (path.startsWith("/group-by-path/")) {
       const name = decodeURIComponent(path.slice("/group-by-path/".length));
       const group = state.find((item) => item.path === `/${name}`);
-      return group ? json(group) : json({}, 404);
+      return group ? json({ ...group, name: group.path.slice(1) }) : json({}, 404);
     }
     if (method === "POST" && path === "/groups") {
       const created = { ...KC_GROUP, realmRoles: [] as string[] };
@@ -230,7 +241,7 @@ function realm(groups: readonly KcGroup[], members: readonly string[] = []): Key
     const membersMatch = /^\/groups\/([^/]+)\/members$/.exec(path);
     if (method === "GET" && membersMatch) {
       const listed = membersMatch[1] === KC_GROUP.id ? members : [];
-      return json(listed.map((id) => ({ id, username: id })));
+      return json(pageOf(listed, url.searchParams).map((id) => ({ id, username: id })));
     }
     const mappingsMatch = /^\/groups\/([^/]+)\/role-mappings(.*)$/.exec(path);
     const group = state.find((item) => item.id === mappingsMatch?.[1]);
@@ -601,28 +612,37 @@ function hardenedRealm(
       const search = url.searchParams.get("search");
       const matched = search ? state.filter((g) => g.path.slice(1).includes(search)) : state;
       return json(
-        matched.map((group) => ({ ...group, name: group.path.slice(1), subGroupCount: 0 })),
+        pageOf(
+          matched.map((group) => ({ ...group, name: group.path.slice(1), subGroupCount: 0 })),
+          url.searchParams,
+        ),
       );
     }
     if (path.startsWith("/group-by-path/")) {
       const name = decodeURIComponent(path.slice("/group-by-path/".length));
       const group = state.find((item) => item.path === `/${name}`);
-      return group ? json(group) : json({}, 404);
+      return group ? json({ ...group, name: group.path.slice(1) }) : json({}, 404);
     }
     if (method === "GET" && /^\/groups\/[^/]+\/members$/.exec(path)) {
       return json(
-        [...groupMembers].map((id) => {
-          const user = createdUsers.find((u) => u.id === id);
-          return { id, username: user?.username ?? id };
-        }),
+        pageOf(
+          [...groupMembers].map((id) => {
+            const user = createdUsers.find((u) => u.id === id);
+            return { id, username: user?.username ?? id };
+          }),
+          url.searchParams,
+        ),
       );
     }
-    if (method === "GET" && path === "/roles") return json(roles);
+    if (method === "GET" && path === "/roles") {
+      return json(pageOf(roles, url.searchParams));
+    }
     if (method === "GET" && path === `/roles/${KC_ROLE.name}`) return json(KC_ROLE);
     if (method === "GET" && isRoleUsersPath(path)) return json([]);
     if (method === "GET" && path === "/clients") {
       const clientId = url.searchParams.get("clientId");
-      return json(clientId ? clients.filter((c) => c.clientId === clientId) : clients);
+      const matched = clientId ? clients.filter((c) => c.clientId === clientId) : clients;
+      return json(pageOf(matched, url.searchParams));
     }
     if (
       (method === "PUT" && path === "/clients/client-svc") ||
@@ -631,7 +651,7 @@ function hardenedRealm(
       return json({ error: "forbidden" }, 403);
     }
     if (method === "GET" && path === "/clients/client-rm/roles") {
-      return json([{ id: "rm-view-users", name: "view-users" }]);
+      return json(pageOf([{ id: "rm-view-users", name: "view-users" }], url.searchParams));
     }
     if (method === "GET" && path === "/clients/client-svc/roles") {
       return json([]);
@@ -653,7 +673,8 @@ function hardenedRealm(
     if (method === "GET" && path === "/users") {
       const username = url.searchParams.get("username");
       const all = [...protectedUsers, person, ...createdUsers];
-      return json(username ? all.filter((u) => u.username === username) : all);
+      const matched = username ? all.filter((u) => u.username === username) : all;
+      return json(pageOf(matched, url.searchParams));
     }
     if (method === "POST" && path === "/users") {
       const body = JSON.parse(String(init?.body)) as { username: string; email: string };
