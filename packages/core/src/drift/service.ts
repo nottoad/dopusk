@@ -26,6 +26,7 @@ import { findSystemConnection, getConnectorSchema } from "../connector-schemas";
 import { AppError } from "../errors";
 import { setExternalAccountPerson } from "../external-accounts/set-person";
 import { lockPersonSystemAccess } from "../external-accounts/snapshot-presence";
+import { hasActiveTargetClaim, lockExternalAccountTarget } from "../external-accounts/target-claim";
 import { insertDirectSource } from "../grants/sources";
 import { type OutboxService, type OutboxTaskRecord, outboxIdempotencyKey } from "../outbox";
 import {
@@ -1611,6 +1612,16 @@ export async function linkExternalAccount(
             occurredAt: now.toISOString(),
           },
         });
+      }
+
+      // Taken after the last row lock above, as in a manual link: refusing rolls the link back.
+      await lockExternalAccountTarget(trx, account.system_id, account.external_id);
+      if (await hasActiveTargetClaim(trx, account.system_id, account.external_id, clock.now())) {
+        throw new AppError(
+          "conflict",
+          "External account is currently targeted by an active grant synchronization",
+          { reason: "account_linked" },
+        );
       }
 
       const receipt = await record({

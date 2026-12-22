@@ -61,6 +61,11 @@ export interface ConnectorSchema<TRef extends ExternalRef = ExternalRef> {
 export interface ConnectorAccount {
   readonly externalId: string;
   readonly login?: string;
+  // Caller already resolved the exact ID; the connector must not fall back to another lookup, nor
+  // create an account in its place.
+  readonly exactIdOnly?: true;
+  // Every ID the account was stored under before, so protectedAccounts still matches them.
+  readonly previousExternalIds?: readonly string[];
 }
 
 export interface ConnectorPerson {
@@ -161,7 +166,19 @@ export interface ExternalMember {
   readonly attrs: Readonly<Record<string, unknown> & { level?: string; state?: "pending" }>;
 }
 
-export interface GrantOptions {
+// A connector that heeds the signal sends nothing more once it aborts and fails with a retryable
+// error.
+interface ConnectorCallOptions {
+  readonly signal?: AbortSignal;
+}
+
+// What an account is ensured for: a connector that would refuse the access to it creates nothing.
+interface EnsureAccountOptions extends ConnectorCallOptions {
+  readonly ref?: ExternalRef;
+  readonly account?: ConnectorAccount;
+}
+
+export interface GrantOptions extends ConnectorCallOptions {
   readonly expiresAt?: Date;
   readonly level?: string;
   readonly devices?: readonly (
@@ -187,9 +204,19 @@ export interface GrantOptions {
   )[];
 }
 
+// `resolvedAccount` names the account a `grant` reached when the requested ID no longer exists.
+// `accountMissing` tells an account the system no longer has from one that lacks the access.
 export type MutationResult =
-  | { readonly result: "changed"; readonly details?: Readonly<Record<string, unknown>> }
-  | { readonly result: "already" };
+  | {
+      readonly result: "changed";
+      readonly details?: Readonly<Record<string, unknown>>;
+      readonly resolvedAccount?: ConnectorAccount;
+    }
+  | {
+      readonly result: "already";
+      readonly resolvedAccount?: ConnectorAccount;
+      readonly accountMissing?: true;
+    };
 
 export interface DirectRoleRemovalRemaining {
   readonly role: string;
@@ -250,9 +277,23 @@ export interface Connector<TRef extends ExternalRef = ExternalRef> {
   listObjects(): Promise<readonly ExternalObject[]>;
   listMembers(object: string): Promise<readonly ExternalMember[]>;
   grant(account: ConnectorAccount, ref: TRef, options?: GrantOptions): Promise<MutationResult>;
-  revoke(account: ConnectorAccount, ref: TRef): Promise<MutationResult>;
-  ensureAccount?(person: ConnectorPerson): Promise<AccountResult>;
-  disableAccount?(account: ConnectorAccount): Promise<MutationResult>;
+  revoke(
+    account: ConnectorAccount,
+    ref: TRef,
+    options?: ConnectorCallOptions,
+  ): Promise<MutationResult>;
+  // Read only: the account a call for `account` would reach, by its ID or, unless `exactIdOnly` is
+  // set, by the connector's own fallback. Null when there is none; an ambiguous fallback throws
+  // `email_mismatch`.
+  resolveAccount?(
+    account: ConnectorAccount,
+    options?: ConnectorCallOptions,
+  ): Promise<ConnectorAccount | null>;
+  ensureAccount?(person: ConnectorPerson, options?: EnsureAccountOptions): Promise<AccountResult>;
+  disableAccount?(
+    account: ConnectorAccount,
+    options?: ConnectorCallOptions,
+  ): Promise<MutationResult>;
   enableAccount?(account: ConnectorAccount): Promise<MutationResult>;
   ensureEntitlement?(ref: TRef): Promise<MutationResult>;
   createServiceAccount?(

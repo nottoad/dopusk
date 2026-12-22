@@ -17,6 +17,7 @@ export interface SentryRequest {
   readonly body?: Record<string, unknown>;
   readonly notFound?: ConnectorErrorReason;
   readonly allowStatuses?: readonly number[];
+  readonly signal?: AbortSignal;
 }
 
 // No list of an organization of the managed size is longer; a remote cursor must not loop the worker.
@@ -109,6 +110,14 @@ export class SentryHttp {
   // Resolves for `ok` and the allowed statuses; the caller reads or cancels the body.
   async raw(url: URL, options: SentryRequest = {}): Promise<Response> {
     if (!this.token) throw new ConnectorSecretRejectedError("Sentry auth token is missing");
+    if (options.signal?.aborted) {
+      throw new ConnectorError(
+        "retryable",
+        "system_unavailable",
+        "Sentry request was cancelled before it was sent",
+      );
+    }
+    const timeout = AbortSignal.timeout(this.timeoutMs);
     let response: Response;
     try {
       response = await this.fetcher(url, {
@@ -120,7 +129,7 @@ export class SentryHttp {
         },
         body: options.body ? JSON.stringify(options.body) : undefined,
         redirect: "manual",
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal: options.signal ? AbortSignal.any([timeout, options.signal]) : timeout,
         ...(this.ca ? { tls: { ca: this.ca } } : {}),
       });
     } catch {
@@ -147,7 +156,11 @@ export class SentryHttp {
   }
 
   // A failure on any page fails the whole list: a truncated list is never a snapshot.
-  async pages<T>(path: string, item: z.ZodType<T>, notFound?: ConnectorErrorReason): Promise<T[]> {
+  async pages<T>(
+    path: string,
+    item: z.ZodType<T>,
+    options: Pick<SentryRequest, "notFound" | "signal"> = {},
+  ): Promise<T[]> {
     const url = this.url(path);
     url.searchParams.set("per_page", "100");
     const schema = z.union([z.array(item), z.object({ data: z.array(item) })]);
@@ -155,7 +168,7 @@ export class SentryHttp {
     const usedCursors = new Set<string>();
     for (let page = 1; ; page += 1) {
       if (page > MAX_LIST_PAGES) throw invalidPagination();
-      const { data, link } = await this.request(url, schema, { notFound });
+      const { data, link } = await this.request(url, schema, options);
       result.push(...(Array.isArray(data) ? data : data.data));
       const next = nextCursor(link, url);
       if (next === undefined) return result;

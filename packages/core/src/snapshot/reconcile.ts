@@ -6,6 +6,7 @@ import { type AuditLogger, discardTransactionAuditLogs, flushTransactionAuditLog
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
 import { clearPasswordAccountInstance } from "../external-accounts/set-person";
+import { hasActiveTargetClaim, lockExternalAccountTarget } from "../external-accounts/target-claim";
 import {
   composeFullName,
   type LockedSyncPerson,
@@ -483,6 +484,29 @@ async function resolveAccountTargets(
   return { existingByExternalId, resolvedPersonByExternalId };
 }
 
+// A grant synchronization relies on the owner it checked, so this snapshot gives no person to an
+// account such a call may be reaching: the synchronization or a later snapshot links it. The locks
+// come after every person and account row lock, in the order of the IDs, and no task row is locked
+// under them.
+async function skipClaimedAccounts(
+  trx: Transaction<DB>,
+  systemId: string,
+  clock: Clock,
+  existingByExternalId: ReadonlyMap<string, ExistingExternalAccountRow>,
+  resolvedPersonByExternalId: Map<string, string | null>,
+): Promise<void> {
+  const linking = [...resolvedPersonByExternalId]
+    .filter(([id, personId]) => personId !== null && !existingByExternalId.get(id)?.person_id)
+    .map(([id]) => id)
+    .sort();
+  for (const externalId of linking) {
+    await lockExternalAccountTarget(trx, systemId, externalId);
+    if (await hasActiveTargetClaim(trx, systemId, externalId, clock.now())) {
+      resolvedPersonByExternalId.set(externalId, null);
+    }
+  }
+}
+
 function buildProfileSyncItems(
   parsed: readonly ParsedAccountSnapshot[],
   resolvedPersonByExternalId: ReadonlyMap<string, string | null>,
@@ -556,6 +580,13 @@ async function reconcileSnapshotAccounts(
     identityAccountField,
     parsed,
     existingRows,
+  );
+  await skipClaimedAccounts(
+    trx,
+    systemId,
+    ctx.clock,
+    existingByExternalId,
+    resolvedPersonByExternalId,
   );
 
   const finalSyncItems = isIdentitySystem

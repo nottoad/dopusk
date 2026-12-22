@@ -44,9 +44,12 @@ import {
   filterInScopeSnapshotMemberships,
   flushTransactionAuditLogs,
   getConnectorSchema,
+  hasActiveTargetClaim,
   isAccountDisabledState,
   isDriftAccountProtected,
   loadAccountSnapshotMemberships,
+  loadPreviousExternalIds,
+  lockExternalAccountTarget,
   matchesAccountIdentifierSet,
   mergeRemovedMemberships,
   normalizeAccountIdentifiers,
@@ -63,6 +66,7 @@ import {
   supportsDirectRoleRemoval,
   TaskError,
   type WorkerLogger,
+  withPreviousExternalIds,
 } from "@dopusk/core";
 import type { DopuskDatabase, Json, JsonValue } from "@dopusk/db";
 import type { Notifier } from "@dopusk/notify";
@@ -950,6 +954,8 @@ interface SnapshotMembershipCleanupResult {
   readonly removedMemberships: readonly string[];
   readonly remainingMemberships: readonly OffboardingRemainingMembership[];
   readonly hasRetryableFailure: boolean;
+  // The system no longer has the account, so there was nothing left to revoke.
+  readonly accountMissing?: true;
 }
 
 const NO_MEMBERSHIP_CLEANUP: SnapshotMembershipCleanupResult = {
@@ -970,6 +976,7 @@ async function cleanupAccountSnapshotMemberships(input: {
   readonly connection: SystemConfig["connection"] | undefined;
   readonly schema: ConnectorSchema | undefined;
   readonly connector: Connector;
+  readonly signal: AbortSignal;
   readonly onSecretRejected: (systemCode: string, error: unknown) => Promise<void>;
 }): Promise<SnapshotMembershipCleanupResult> {
   const memberships = await loadAccountSnapshotMemberships(
@@ -987,6 +994,21 @@ async function cleanupAccountSnapshotMemberships(input: {
     return NO_MEMBERSHIP_CLEANUP;
   }
 
+  const nothingRemoved = (
+    reason: OffboardingRemainingMembership["reason"],
+    retryable: boolean,
+  ): SnapshotMembershipCleanupResult => ({
+    tokenAccount: false,
+    inScopeObjects,
+    removedMemberships: [],
+    remainingMemberships: inScopeTargets.map(({ membership }) => ({
+      object: membership.object,
+      ...(membership.name !== undefined ? { name: membership.name } : {}),
+      reason,
+    })),
+    hasRetryableFailure: retryable,
+  });
+
   const tokenCheck = await checkConnectorTokenAccount({
     connector: input.connector,
     systemCode: input.systemCode,
@@ -995,17 +1017,7 @@ async function cleanupAccountSnapshotMemberships(input: {
     onSecretRejected: input.onSecretRejected,
   });
   if (tokenCheck.kind === "error") {
-    return {
-      tokenAccount: false,
-      inScopeObjects,
-      removedMemberships: [],
-      remainingMemberships: inScopeTargets.map(({ membership }) => ({
-        object: membership.object,
-        ...(membership.name !== undefined ? { name: membership.name } : {}),
-        reason: tokenCheck.reason,
-      })),
-      hasRetryableFailure: tokenCheck.retryable,
-    };
+    return nothingRemoved(tokenCheck.reason, tokenCheck.retryable);
   }
   if (tokenCheck.isTokenAccount) {
     return {
@@ -1017,12 +1029,35 @@ async function cleanupAccountSnapshotMemberships(input: {
     };
   }
 
+  // Memberships seen under an ID the system no longer has went with it: a call for them would
+  // reach the member the connector finds by address instead.
+  let exactAccount = input.connectorAccount;
+  if (input.connector.resolveAccount) {
+    let resolved: ConnectorAccount | null;
+    try {
+      resolved = await input.connector.resolveAccount(input.connectorAccount, {
+        signal: input.signal,
+      });
+    } catch (error) {
+      await input.onSecretRejected(input.systemCode, error);
+      return error instanceof ConnectorError
+        ? nothingRemoved(error.reason, error.kind === "retryable")
+        : nothingRemoved("system_unavailable", true);
+    }
+    if (resolved?.externalId !== input.connectorAccount.externalId) {
+      return { ...NO_MEMBERSHIP_CLEANUP, inScopeObjects, accountMissing: true };
+    }
+    // The member can still disappear before a revocation: none may move on to another one.
+    exactAccount = { ...input.connectorAccount, exactIdOnly: true };
+  }
+
   const cleanup = await removeAccountSnapshotMemberships({
     memberships,
-    account: input.connectorAccount,
+    account: exactAccount,
     connection: input.connection,
     schema: input.schema,
     connector: input.connector,
+    signal: input.signal,
     onError: (error) => input.onSecretRejected(input.systemCode, error),
   });
   return {
@@ -1031,6 +1066,7 @@ async function cleanupAccountSnapshotMemberships(input: {
     removedMemberships: cleanup.removedMemberships,
     remainingMemberships: cleanup.remainingMemberships,
     hasRetryableFailure: cleanup.hasRetryableFailure,
+    ...(cleanup.accountMissing ? { accountMissing: true } : {}),
   };
 }
 
@@ -1038,6 +1074,7 @@ interface AccountProtectionState {
   readonly accountProtected: boolean;
   readonly membershipsSkipped: boolean;
   readonly emails: readonly (string | undefined)[];
+  readonly previousExternalIds: readonly string[];
 }
 
 async function resolveAccountProtection(
@@ -1046,12 +1083,12 @@ async function resolveAccountProtection(
   ctx: OutboxHandlerContext,
   systemId: string,
   personId: string | null,
-  account: { external_id: string; login: string | null },
+  account: { id: string; external_id: string; login: string | null },
   connection: SystemConfig["connection"] | undefined,
   schema: ConnectorSchema | undefined,
   knownPersonEmail?: string | null,
 ): Promise<AccountProtectionState> {
-  const [personRow, snapshotAccount, defaults] = await Promise.all([
+  const [personRow, snapshotAccount, defaults, previousExternalIds] = await Promise.all([
     personId === null
       ? Promise.resolve(undefined)
       : knownPersonEmail === undefined
@@ -1066,6 +1103,7 @@ async function resolveAccountProtection(
       .where("external_id", "=", account.external_id)
       .executeTakeFirst(),
     loadDefaultProtectedAccounts(trx, deps.config, systemId, ctx.clock),
+    loadPreviousExternalIds(trx, account.id),
   ]);
   const personEmail = personRow?.email?.trim() || undefined;
   const snapshotEmail = readSnapshotEmail(snapshotAccount?.attrs);
@@ -1077,12 +1115,17 @@ async function resolveAccountProtection(
   const hasAdminEmail = emails.some(
     (email) => email !== undefined && defaults.adminEmails.has(normalizeEmail(email)),
   );
+  // An account found under a new ID stays protected by the ones it had before.
+  const previousAccounts = previousExternalIds.map((id) => ({ external_id: id, login: null }));
   const accountProtected =
     (personId !== null && defaults.adminPersonIds.has(personId)) ||
-    defaults.tokenAccountExternalIds.has(account.external_id) ||
     hasAdminEmail ||
-    matchesAnyProtectedEmail(account, emails, defaultProtectedSet) ||
-    matchesAnyProtectedEmail(account, emails, configuredProtectedSet);
+    [account, ...previousAccounts].some(
+      (known) =>
+        defaults.tokenAccountExternalIds.has(known.external_id) ||
+        matchesAnyProtectedEmail(known, emails, defaultProtectedSet) ||
+        matchesAnyProtectedEmail(known, emails, configuredProtectedSet),
+    );
 
   const membershipProtectedAccounts = collectMembershipProtectedAccounts({ defaults, schema });
   const membershipsSkipped =
@@ -1104,7 +1147,7 @@ async function resolveAccountProtection(
         connection,
       }));
 
-  return { accountProtected, membershipsSkipped, emails };
+  return { accountProtected, membershipsSkipped, emails, previousExternalIds };
 }
 
 export function registerAccountHandlers(
@@ -1568,7 +1611,7 @@ export function registerAccountHandlers(
 
         const account = await trx
           .selectFrom("external_account")
-          .select(["id", "external_id", "login", "disabled_at"])
+          .select(["id", "external_id", "login", "person_id", "disabled_at"])
           .where("system_id", "=", systemId)
           .where("person_id", "=", task.personId)
           .forUpdate()
@@ -1665,6 +1708,7 @@ export function registerAccountHandlers(
                 connection,
                 schema,
                 connector,
+                signal: ctx.signal,
                 onSecretRejected: deps.onSecretRejected,
               });
           if (cleanup.tokenAccount) {
@@ -1788,22 +1832,99 @@ export function registerAccountHandlers(
           });
         }
 
-        let disabled: Awaited<ReturnType<NonNullable<Connector["disableAccount"]>>>;
-        let accountMissing = false;
-        try {
-          disabled = await disableAccount(connectorAccount);
-        } catch (error) {
-          if (
-            error instanceof ConnectorError &&
-            error.kind === "permanent" &&
-            error.reason === "account_missing"
-          ) {
-            // An account that is gone cannot sign in: the goal of the step is met.
-            disabled = { result: "already" };
-            accountMissing = true;
-          } else {
+        let target: ConnectorAccount | null = connectorAccount;
+        if (connector.resolveAccount) {
+          let resolved: ConnectorAccount | null;
+          try {
+            resolved = await connector.resolveAccount(connectorAccount, { signal: ctx.signal });
+          } catch (error) {
             await deps.onSecretRejected(systemCode, error);
             toTaskError(error, secretValues, systemCode);
+          }
+          // The disable is held to the ID the lookup found. Under its own ID the stored login stays
+          // part of the connector's protection check; under another one the stored ID does.
+          if (resolved) {
+            const found = resolved.externalId === account.external_id ? connectorAccount : resolved;
+            target = withPreviousExternalIds({ ...found, exactIdOnly: true }, [
+              ...protection.previousExternalIds,
+              account.external_id,
+            ]);
+            // Held until the disable is recorded: until then nobody links the account by hand, and
+            // no grant synchronization starts a call for it.
+            await lockExternalAccountTarget(trx, systemId, target.externalId);
+            const holder = await trx
+              .selectFrom("external_account")
+              .select("person_id")
+              .where("system_id", "=", systemId)
+              .where("external_id", "=", target.externalId)
+              .executeTakeFirst();
+            if (holder?.person_id && holder.person_id !== account.person_id) {
+              throw new TaskError(
+                "permanent",
+                `The account to disable for "${accountLabel}" is linked to another person`,
+                { code: "email_mismatch" },
+              );
+            }
+            const claimed = await hasActiveTargetClaim(
+              trx,
+              systemId,
+              target.externalId,
+              ctx.clock.now(),
+              { excludePersonId: task.personId },
+            );
+            if (claimed) {
+              throw new TaskError(
+                "retryable",
+                `The account to disable for "${accountLabel}" is being synced for another person`,
+                { code: "system_unavailable" },
+              );
+            }
+          } else {
+            target = null;
+          }
+        }
+        // The stored ID is gone and the connector would reach another one, which may be protected.
+        if (target && target.externalId !== account.external_id) {
+          const reached = await resolveAccountProtection(
+            trx,
+            deps,
+            ctx,
+            systemId,
+            task.personId,
+            { id: account.id, external_id: target.externalId, login: target.login ?? null },
+            connection,
+            schema,
+            personEmail,
+          );
+          if (reached.accountProtected || (isDriftTask && reached.membershipsSkipped)) {
+            throw new TaskError("permanent", `Account "${accountLabel}" is protected`, {
+              code: "protected_account",
+            });
+          }
+        }
+
+        let disabled: Awaited<ReturnType<NonNullable<Connector["disableAccount"]>>>;
+        let accountMissing = false;
+        if (!target) {
+          disabled = { result: "already" };
+          accountMissing = true;
+        } else {
+          try {
+            disabled = await disableAccount(target, { signal: ctx.signal });
+            accountMissing = disabled.result === "already" && disabled.accountMissing === true;
+          } catch (error) {
+            if (
+              error instanceof ConnectorError &&
+              error.kind === "permanent" &&
+              error.reason === "account_missing"
+            ) {
+              // An account that is gone cannot sign in: the goal of the step is met.
+              disabled = { result: "already" };
+              accountMissing = true;
+            } else {
+              await deps.onSecretRejected(systemCode, error);
+              toTaskError(error, secretValues, systemCode);
+            }
           }
         }
 
@@ -1857,6 +1978,7 @@ export function registerAccountHandlers(
             connection,
             schema,
             connector,
+            signal: ctx.signal,
             onSecretRejected: deps.onSecretRejected,
           });
           removedMemberships = cleanup.removedMemberships;
@@ -2541,6 +2663,7 @@ export function registerAccountHandlers(
           connection,
           schema,
           connector,
+          signal: ctx.signal,
           onSecretRejected: deps.onSecretRejected,
         });
         if (cleanup.tokenAccount) {
@@ -2591,9 +2714,13 @@ export function registerAccountHandlers(
             const object = readExternalRefObject(ent.external_ref);
             if (!object || !succeededInScopeObjects.has(object)) continue;
 
+            // What this attempt removed before the account disappeared is still its own work.
+            const removed = removedThisAttempt.has(object);
+            const disappeared = cleanup.accountMissing && !removed;
+            const resolution = disappeared ? "disappeared" : "enforced";
             await trx
               .updateTable("drift_event")
-              .set({ resolved_at: now, resolution: "enforced", last_error: null })
+              .set({ resolved_at: now, resolution, last_error: null })
               .where("id", "=", drift.id)
               .where("resolved_at", "is", null)
               .execute();
@@ -2606,9 +2733,9 @@ export function registerAccountHandlers(
                 objectType: AUDIT_OBJECT_TYPE.DRIFT_EVENT,
                 objectId: Number(drift.id),
                 details: {
-                  reason: "reconcile_enforced",
+                  reason: disappeared ? "disappeared" : "reconcile_enforced",
                   operation: "remove_account_access",
-                  result: removedThisAttempt.has(object) ? "changed" : "already",
+                  ...(disappeared ? {} : { result: removed ? "changed" : "already" }),
                   entitlementId: Number(ent.id),
                   entitlementCode: ent.code,
                   entitlementName: ent.name,
@@ -2684,6 +2811,7 @@ export function registerAccountHandlers(
           externalId: account.external_id,
           ...(account.login !== null ? { accountLogin: account.login } : {}),
           ...(requestedBy !== null ? { requestedBy: Number(requestedBy) } : {}),
+          ...(cleanup.accountMissing ? { accountMissing: true } : {}),
           ...(cleanup.removedMemberships.length > 0
             ? { removedMemberships: [...cleanup.removedMemberships] }
             : {}),

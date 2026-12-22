@@ -22,6 +22,7 @@ import {
   isDriftAccountProtected,
   loadActiveAdminProtection,
   loadCatalogRoleCarriers,
+  loadPreviousExternalIds,
   matchesAccountIdentifierSet,
   normalizeAccountIdentifiers,
   type OutboxFailureInfo,
@@ -33,6 +34,7 @@ import {
   supportsTargetedDirectRoleRemoval,
   TaskError,
   type WorkerLogger,
+  withPreviousExternalIds,
 } from "@dopusk/core";
 import type { DopuskDatabase, Json } from "@dopusk/db";
 import type { Notifier } from "@dopusk/notify";
@@ -628,10 +630,71 @@ export function registerResolveDriftHandler(
           throw new TaskError("permanent", msg, { code: "unknown", cause: error });
         }
 
-        const connectorAccount: ConnectorAccount = {
-          externalId: account.external_id,
-          ...(account.login !== null ? { login: account.login } : {}),
+        const connectorAccount = withPreviousExternalIds(
+          {
+            externalId: account.external_id,
+            ...(account.login !== null ? { login: account.login } : {}),
+          },
+          await loadPreviousExternalIds(trx, account.id),
+        );
+
+        const closeDisappeared = async () => {
+          await trx
+            .updateTable("drift_event")
+            .set({ resolved_at: now, resolution: "disappeared", last_error: null })
+            .where("id", "=", drift.id)
+            .execute();
+
+          await audit(
+            trx,
+            SYSTEM_ACTOR,
+            {
+              action: AUDIT_ACTION.DRIFT_RESOLVED,
+              objectType: AUDIT_OBJECT_TYPE.DRIFT_EVENT,
+              objectId: Number(drift.id),
+              details: {
+                reason: "disappeared",
+                entitlementId: Number(entitlement.id),
+                entitlementCode: entitlement.code,
+                entitlementName: entitlement.name,
+                systemCode: entitlement.system_code,
+                systemName: entitlement.system_name,
+                accountId: Number(account.id),
+                externalId: account.external_id,
+                ...(account.login !== null ? { accountLogin: account.login } : {}),
+                ...(person
+                  ? {
+                      personId: Number(person.id),
+                      personLogin: person.login,
+                      personName: person.full_name,
+                    }
+                  : {}),
+                ...(requestedBy !== null ? { requestedBy: Number(requestedBy) } : {}),
+              },
+            },
+            { clock: ctx.clock, secretValues },
+          );
+
+          return { status: "disappeared", result: "noop" as const };
         };
+
+        // A snapshot older than a rebinding reports the old ID again. A revocation for an ID the
+        // system no longer has would reach the member the connector finds by address instead.
+        let revokeAccount = connectorAccount;
+        if (connector.resolveAccount) {
+          let resolved: ConnectorAccount | null;
+          try {
+            resolved = await connector.resolveAccount(connectorAccount);
+          } catch (error) {
+            await deps.onSecretRejected?.(entitlement.system_code, error);
+            toTaskError(error, secretValues);
+          }
+          if (resolved?.externalId !== account.external_id) {
+            return closeDisappeared();
+          }
+          // The member can still disappear before the call: it must not move on to another one.
+          revokeAccount = { ...connectorAccount, exactIdOnly: true };
+        }
 
         let mutation: MutationResult;
         try {
@@ -650,13 +713,16 @@ export function registerResolveDriftHandler(
               { code: "protected_account" },
             );
           }
-          mutation = await connector.revoke(connectorAccount, externalRef);
+          mutation = await connector.revoke(revokeAccount, externalRef);
         } catch (error) {
           if (error instanceof TaskError) {
             throw error;
           }
           await deps.onSecretRejected?.(entitlement.system_code, error);
           toTaskError(error, secretValues);
+        }
+        if (mutation.result === "already" && mutation.accountMissing) {
+          return closeDisappeared();
         }
 
         await trx
