@@ -594,22 +594,24 @@ async function trustedIdentityLinks(
   signInSystems: readonly string[],
   personIds: readonly string[],
 ): Promise<{ id: string; synced_email: string | null }[]> {
-  return trx
-    .selectFrom("external_account")
-    .innerJoin("person", "person.id", "external_account.person_id")
-    .innerJoin("target_system", "target_system.id", "external_account.system_id")
-    .select(["external_account.id", "external_account.synced_email"])
-    .where("target_system.code", "in", [...signInSystems])
-    .where("external_account.person_id", "in", [...personIds])
-    // A manual link is untrusted before the merge, and a rewritten mark would trust it once moved.
-    .where((eb) => eb.not(hasManualAccountLink))
-    .where((eb) =>
-      addressKeepsIdentityLinkTrusted(eb, {
-        personIds: [sql.ref("external_account.person_id")],
-        email: sql.ref("person.email"),
-      }),
-    )
-    .execute();
+  return (
+    trx
+      .selectFrom("external_account")
+      .innerJoin("person", "person.id", "external_account.person_id")
+      .innerJoin("target_system", "target_system.id", "external_account.system_id")
+      .select(["external_account.id", "external_account.synced_email"])
+      .where("target_system.code", "in", [...signInSystems])
+      .where("external_account.person_id", "in", [...personIds])
+      // A manual link is untrusted before the merge, and a rewritten mark would trust it once moved.
+      .where((eb) => eb.not(hasManualAccountLink))
+      .where((eb) =>
+        addressKeepsIdentityLinkTrusted(eb, {
+          personIds: [sql.ref("external_account.person_id")],
+          email: sql.ref("person.email"),
+        }),
+      )
+      .execute()
+  );
 }
 
 export async function previewPersonMerge(
