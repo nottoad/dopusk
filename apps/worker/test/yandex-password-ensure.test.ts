@@ -284,7 +284,7 @@ test("worker persists the creation claim before a lost answer and links the conf
   ).toHaveLength(0);
 });
 
-test("worker repeats its creation claim after creation succeeds before linking", async () => {
+test("worker confirms its recorded creation operation after creation succeeds before linking", async () => {
   const db = database.appDb;
   const clock = new ManualClock("2026-01-01T00:00:00Z");
   await database.ownerPool.query("CREATE ROLE app_ro NOLOGIN");
@@ -335,6 +335,7 @@ test("worker repeats its creation claim after creation succeeds before linking",
   let interrupt = true;
   const recordedKey: { value: string | null } = { value: null };
   let creates = 0;
+  let createRequests = 0;
   const connector = createPostgresConnector(
     {
       connection,
@@ -353,6 +354,8 @@ test("worker repeats its creation claim after creation succeeds before linking",
       fetch: async (url, init) => {
         if (url.endsWith("/iam/v1/tokens"))
           return Response.json({ iamToken: "fixture-token", expiresAt: "2027-01-01T00:00:00Z" });
+        if (url.endsWith("/operations/creation-operation"))
+          return Response.json({ id: "creation-operation", done: true });
         if (url.endsWith("/users/dopusk_mira") && init?.method === "GET") {
           if (!created) return Response.json({}, { status: 404 });
           if (interrupt) {
@@ -369,6 +372,7 @@ test("worker repeats its creation claim after creation succeeds before linking",
         }
         if (url.endsWith("/users") && init?.method === "POST") {
           const attemptKey = new Headers(init.headers).get("Idempotency-Key");
+          createRequests += 1;
           if (!created) {
             recordedKey.value = attemptKey;
             created = true;
@@ -435,6 +439,7 @@ test("worker repeats its creation claim after creation succeeds before linking",
     externalId: "dopusk_mira",
   });
   expect(creates).toBe(1);
+  expect(createRequests).toBe(1);
   const state = await db
     .selectFrom("yandex_mdb_password_state")
     .innerJoin(

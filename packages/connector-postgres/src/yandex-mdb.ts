@@ -16,9 +16,10 @@ import {
 export const YANDEX_JWT_TTL_SECONDS = 3600;
 const YANDEX_IAM_REFRESH_MARGIN_MS = 300_000;
 export const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
-export const DEFAULT_POLL_INTERVAL_MS = 1_000;
-export const DEFAULT_MAX_POLL_ATTEMPTS = 60;
-export const DEFAULT_OPERATION_TIMEOUT_MS = 120_000;
+// Creating a user on a cluster with many databases takes well over a minute.
+export const DEFAULT_POLL_INTERVAL_MS = 2_000;
+export const DEFAULT_MAX_POLL_ATTEMPTS = 150;
+export const DEFAULT_OPERATION_TIMEOUT_MS = 300_000;
 export const MAX_LIST_PAGES = 200;
 const MAX_TRACKED_DYNAMIC_SECRETS = 40;
 const PEM_PRIVATE_KEY_LABELS = ["PRIVATE KEY", "RSA PRIVATE KEY"] as const;
@@ -49,6 +50,13 @@ export class YandexMdbUserAlreadyExistsError extends Error {
   constructor() {
     super("Yandex Managed PostgreSQL user already exists");
     this.name = "YandexMdbUserAlreadyExistsError";
+  }
+}
+
+export class YandexMdbOperationNotFoundError extends ConnectorError {
+  constructor() {
+    super("permanent", "system_unavailable", "Yandex Managed PostgreSQL operation was not found");
+    this.name = "YandexMdbOperationNotFoundError";
   }
 }
 
@@ -157,10 +165,13 @@ export interface YandexMdbUpdateUserPatch {
 
 export type YandexMdbOperation = z.output<typeof yandexOperationSchema>;
 
-export interface YandexMdbUpdateOptions {
-  readonly idempotencyKey?: string;
+export interface YandexMdbOperationHooks {
   readonly onOperation?: (operation: YandexMdbOperation) => Promise<void>;
   readonly onTerminal?: (operation: YandexMdbOperation) => Promise<void>;
+}
+
+export interface YandexMdbUpdateOptions extends YandexMdbOperationHooks {
+  readonly idempotencyKey?: string;
 }
 
 export type YandexFetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -200,7 +211,11 @@ export interface YandexMdbClient {
   getCluster(): Promise<YandexMdbCluster>;
   listUsers(): Promise<readonly YandexMdbUser[]>;
   getUser(name: string): Promise<YandexMdbUser | null>;
-  createUser(spec: YandexMdbCreateUserSpec): Promise<void>;
+  createUser(spec: YandexMdbCreateUserSpec, hooks?: YandexMdbOperationHooks): Promise<void>;
+  waitCreateUserOperation(
+    id: string,
+    hooks?: Pick<YandexMdbOperationHooks, "onTerminal">,
+  ): Promise<void>;
   updateUser(
     name: string,
     patch: YandexMdbUpdateUserPatch,
@@ -537,6 +552,17 @@ function mapOperationError(
   );
 }
 
+// The operation ID is stored in the database, which must never hold a password.
+function requireSafeOperationId(id: string, password: string): void {
+  if (id.includes(password)) {
+    throw new ConnectorError(
+      "retryable",
+      "system_unavailable",
+      "Yandex Managed PostgreSQL returned an invalid operation ID",
+    );
+  }
+}
+
 export function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -688,6 +714,7 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
     initial: z.output<typeof yandexOperationSchema>,
     missingReason: ConnectorErrorReason,
     createUser = false,
+    onTerminal?: YandexMdbOperationHooks["onTerminal"],
   ): Promise<void> {
     let op = initial;
     const startedAtMs = options.clock.now().getTime();
@@ -718,15 +745,16 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
       op = next;
     }
 
+    await onTerminal?.(op);
     if (op.error) {
       mapOperationError(op.error, missingReason, createUser);
     }
   }
 
-  async function getPasswordOperation(
+  async function readOperation(
     id: string,
     remainingMs?: number,
-  ): Promise<YandexMdbOperation> {
+  ): Promise<YandexMdbOperation | null> {
     const operation = await requestJson(
       `${operationEndpoint}/operations/${encodeURIComponent(id)}`,
       { method: "GET" },
@@ -738,17 +766,25 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
           : {}),
       },
     );
+    if (operation && operation.id !== id)
+      throw new ConnectorError(
+        "retryable",
+        "system_unavailable",
+        "Yandex Managed PostgreSQL returned another operation",
+      );
+    return operation;
+  }
+
+  async function getPasswordOperation(
+    id: string,
+    remainingMs?: number,
+  ): Promise<YandexMdbOperation> {
+    const operation = await readOperation(id, remainingMs);
     if (!operation)
       throw new ConnectorError(
         "retryable",
         "system_unavailable",
         "Yandex Managed PostgreSQL operation status is unavailable",
-      );
-    if (operation.id !== id)
-      throw new ConnectorError(
-        "retryable",
-        "system_unavailable",
-        "Yandex Managed PostgreSQL returned another operation",
       );
     return operation;
   }
@@ -855,7 +891,10 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
         { notFoundAsNull: true },
       );
     },
-    async createUser(spec: YandexMdbCreateUserSpec): Promise<void> {
+    async createUser(
+      spec: YandexMdbCreateUserSpec,
+      hooks: YandexMdbOperationHooks = {},
+    ): Promise<void> {
       const op = await requestJson(
         usersUrl,
         {
@@ -896,7 +935,19 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
           "Yandex Managed PostgreSQL cluster was not found",
         );
       }
-      await pollOperation(op, "system_unavailable", true);
+      if (spec.authMethod === "AUTH_METHOD_PASSWORD") {
+        requireSafeOperationId(op.id, spec.password);
+      }
+      await hooks.onOperation?.(op);
+      await pollOperation(op, "system_unavailable", true, hooks.onTerminal);
+    },
+    async waitCreateUserOperation(
+      id: string,
+      hooks: Pick<YandexMdbOperationHooks, "onTerminal"> = {},
+    ): Promise<void> {
+      const operation = await readOperation(id);
+      if (!operation) throw new YandexMdbOperationNotFoundError();
+      await pollOperation(operation, "system_unavailable", true, hooks.onTerminal);
     },
     async updateUser(
       name: string,
@@ -953,13 +1004,7 @@ export function createYandexMdbClient(options: YandexMdbClientOptions): YandexMd
         );
       }
       if (patch.password !== undefined) {
-        if (op.id.includes(patch.password)) {
-          throw new ConnectorError(
-            "retryable",
-            "system_unavailable",
-            "Yandex Managed PostgreSQL returned an invalid operation ID",
-          );
-        }
+        requireSafeOperationId(op.id, patch.password);
         await updateOptions.onOperation?.(op);
         const terminal = await waitPasswordOperation(op);
         await updateOptions.onTerminal?.(terminal);

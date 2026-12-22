@@ -59,6 +59,7 @@ import {
   type YandexFetch,
   type YandexMdbClient,
   type YandexMdbOperation,
+  YandexMdbOperationNotFoundError,
   type YandexMdbUser,
   YandexMdbUserAlreadyExistsError,
 } from "./yandex-mdb";
@@ -931,6 +932,19 @@ class PostgresConnector implements Connector {
       }
       return;
     }
+    // The answer was lost. A used key is refused with another password, so the write starts over.
+    const nextKey = crypto.randomUUID();
+    requireLock();
+    const rekeyed = await lockClient.query(
+      "UPDATE yandex_mdb_password_state SET write_key = $1 WHERE write_key = $2 AND write_outcome = 'pending' AND operation_id IS NULL AND external_account_id = $3",
+      [nextKey, key, state.external_account_id],
+    );
+    if (rekeyed.rowCount !== 1)
+      throw new ConnectorError(
+        "retryable",
+        "system_unavailable",
+        "The password write state changed",
+      );
     requireLock();
     await yandexMdb.updateUser(
       name,
@@ -939,12 +953,12 @@ class PostgresConnector implements Connector {
         ...(state.write_login !== null ? { login: state.write_login } : {}),
       },
       {
-        idempotencyKey: key,
+        idempotencyKey: nextKey,
         onOperation: (operation) =>
           this.recordPasswordOperation(
             lockClient,
             state.external_account_id,
-            key,
+            nextKey,
             operation,
             false,
             requireLock,
@@ -953,13 +967,30 @@ class PostgresConnector implements Connector {
           this.recordPasswordOperation(
             lockClient,
             state.external_account_id,
-            key,
+            nextKey,
             operation,
             true,
             requireLock,
           ),
       },
     );
+  }
+
+  // A recorded creation that cannot have left a user must not block the next attempt.
+  private async releaseCreationOperation(
+    yandexMdb: YandexMdbClient,
+    lockClient: Client,
+    input: PasswordAccountCreation,
+    operationId: string,
+    requireLock: () => void,
+  ): Promise<boolean> {
+    if (await yandexMdb.getUser(input.name)) return false;
+    requireLock();
+    await lockClient.query(
+      "UPDATE yandex_mdb_creation_claim SET operation_id = NULL WHERE system_id = $1 AND person_id = $2 AND name = $3 AND operation_id = $4",
+      [input.systemId, input.personId, input.name, operationId],
+    );
+    return true;
   }
 
   private async writePassword(
@@ -1642,54 +1673,105 @@ class PostgresConnector implements Connector {
           await this.settlePasswordWrite(yandexMdb, lockClient, input.name, state, requireLock);
         }
         requireSupportedYandexServer(await readServer(client));
-        const current = await yandexMdb.getUser(input.name);
-        let claimKey = input.claimKey;
-        if (!current) {
-          const roles = await readRoles(client, [input.name, ...this.accountRoles]);
-          const existingRole = roles.find((role) => role.name === input.name);
-          if (existingRole) {
-            throw new ConnectorError(
-              "permanent",
-              "yandex_mdb_user_conflict",
-              "A PostgreSQL role already holds the account name",
-            );
-          }
-          for (const role of this.accountRoles)
-            requireAssignableYandexGroup(roles.find((candidate) => candidate.name === role));
-          claimKey = crypto.randomUUID();
-          requireLock();
-          const updated = await lockClient.query(
-            `UPDATE yandex_mdb_creation_claim SET attempt_key = $1
-           WHERE system_id = $2 AND person_id = $3 AND name = $4 AND attempt_key = $5`,
-            [claimKey, input.systemId, input.personId, input.name, input.claimKey],
+        const claimChanged = () =>
+          new ConnectorError(
+            "retryable",
+            "system_unavailable",
+            "The password account creation claim changed",
           );
-          if (updated.rowCount !== 1) {
-            throw new ConnectorError(
-              "retryable",
-              "system_unavailable",
-              "The password account creation claim changed",
-            );
-          }
-        }
-        requireLock();
+        const unconfirmed = () =>
+          new ConnectorError(
+            "permanent",
+            "yandex_mdb_user_conflict",
+            "The cluster user creation cannot be confirmed",
+          );
+        const claim = (
+          await lockClient.query<{ attempt_key: string; operation_id: string | null }>(
+            "SELECT attempt_key, operation_id FROM yandex_mdb_creation_claim WHERE system_id = $1 AND person_id = $2 AND name = $3",
+            [input.systemId, input.personId, input.name],
+          )
+        ).rows[0];
+        if (claim?.attempt_key !== input.claimKey) throw claimChanged();
+        const release = (operationId: string) =>
+          this.releaseCreationOperation(yandexMdb, lockClient, input, operationId, requireLock);
+        const onTerminal = async (operation: YandexMdbOperation) => {
+          if (operation.error) await release(operation.id);
+        };
+        let claimKey = input.claimKey;
         try {
-          await yandexMdb.createUser({
-            name: input.name,
-            login: false,
-            authMethod: "AUTH_METHOD_PASSWORD",
-            password: generatePassword(),
-            idempotencyKey: claimKey,
-            grants: this.accountRoles,
-            permissions: this.mdbPermissions,
-          });
-        } catch (error) {
-          if (error instanceof YandexMdbUserAlreadyExistsError) {
-            throw new ConnectorError(
-              "permanent",
-              "yandex_mdb_user_conflict",
-              "The cluster user creation cannot be confirmed",
-            );
+          if (claim.operation_id !== null) {
+            try {
+              await yandexMdb.waitCreateUserOperation(claim.operation_id, { onTerminal });
+            } catch (error) {
+              if (
+                error instanceof YandexMdbOperationNotFoundError &&
+                !(await release(claim.operation_id))
+              ) {
+                throw unconfirmed();
+              }
+              throw error;
+            }
           }
+          const current = await yandexMdb.getUser(input.name);
+          if (!current) {
+            const roles = await readRoles(client, [input.name, ...this.accountRoles]);
+            const existingRole = roles.find((role) => role.name === input.name);
+            if (existingRole) {
+              throw new ConnectorError(
+                "permanent",
+                "yandex_mdb_user_conflict",
+                "A PostgreSQL role already holds the account name",
+              );
+            }
+            for (const role of this.accountRoles)
+              requireAssignableYandexGroup(roles.find((candidate) => candidate.name === role));
+            claimKey = crypto.randomUUID();
+            requireLock();
+            const updated = await lockClient.query(
+              `UPDATE yandex_mdb_creation_claim SET attempt_key = $1, operation_id = NULL
+               WHERE system_id = $2 AND person_id = $3 AND name = $4 AND attempt_key = $5
+                 AND operation_id IS NOT DISTINCT FROM $6`,
+              [
+                claimKey,
+                input.systemId,
+                input.personId,
+                input.name,
+                input.claimKey,
+                claim.operation_id,
+              ],
+            );
+            if (updated.rowCount !== 1) throw claimChanged();
+            requireLock();
+            await yandexMdb.createUser(
+              {
+                name: input.name,
+                login: false,
+                authMethod: "AUTH_METHOD_PASSWORD",
+                password: generatePassword(),
+                idempotencyKey: claimKey,
+                grants: this.accountRoles,
+                permissions: this.mdbPermissions,
+              },
+              {
+                onOperation: async (operation) => {
+                  requireLock();
+                  const saved = await lockClient.query(
+                    `UPDATE yandex_mdb_creation_claim SET operation_id = $1
+                     WHERE system_id = $2 AND person_id = $3 AND name = $4 AND attempt_key = $5
+                       AND (operation_id IS NULL OR operation_id = $1)`,
+                    [operation.id, input.systemId, input.personId, input.name, claimKey],
+                  );
+                  if (saved.rowCount !== 1) throw claimChanged();
+                },
+                onTerminal,
+              },
+            );
+          } else if (claim.operation_id === null) {
+            // Without a recorded operation nothing shows that dopusk created this user.
+            throw unconfirmed();
+          }
+        } catch (error) {
+          if (error instanceof YandexMdbUserAlreadyExistsError) throw unconfirmed();
           throw error;
         }
         requireLock();
