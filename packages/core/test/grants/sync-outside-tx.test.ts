@@ -4395,7 +4395,12 @@ async function seedHolder(slug: string) {
     .insertInto("external_account")
     .values({ system_id: system.id, person_id: person.id, external_id: slug })
     .execute();
-  const seedGrant = async (code: string, object: string, status: "active" | "pending") => {
+  const seedGrant = async (
+    code: string,
+    object: string,
+    status: "active" | "pending",
+    personId = person.id,
+  ) => {
     const entitlement = await tdb.ownerDb
       .insertInto("entitlement")
       .values({
@@ -4409,7 +4414,7 @@ async function seedHolder(slug: string) {
     const grant = await tdb.ownerDb
       .insertInto("access_grant")
       .values({
-        person_id: person.id,
+        person_id: personId,
         entitlement_id: entitlement.id,
         origin: "import",
         status,
@@ -5594,6 +5599,27 @@ async function linkEventsIn(code: string) {
   return events.map(({ action }) => action);
 }
 
+async function linkAccount(systemCode: string, externalId: string, personId: string) {
+  const system = await tdb.appDb
+    .selectFrom("target_system")
+    .select("id")
+    .where("code", "=", systemCode)
+    .executeTakeFirstOrThrow();
+  await tdb.ownerDb
+    .insertInto("external_account")
+    .values({ system_id: system.id, external_id: externalId, person_id: personId })
+    .execute();
+}
+
+async function statusOf(grantId: string) {
+  const grant = await tdb.appDb
+    .selectFrom("access_grant")
+    .select("status")
+    .where("id", "=", grantId)
+    .executeTakeFirstOrThrow();
+  return grant.status;
+}
+
 async function seedPerson(login: string) {
   const person = await tdb.ownerDb
     .insertInto("person")
@@ -5601,6 +5627,23 @@ async function seedPerson(login: string) {
     .returning("id")
     .executeTakeFirstOrThrow();
   return person.id;
+}
+
+async function runningTransactionOf(applicationName: string) {
+  const { rows } = await sql<{ xid: string }>`
+    SELECT backend_xid::text AS xid FROM pg_stat_activity
+    WHERE application_name = ${applicationName} AND backend_xid IS NOT NULL
+  `.execute(tdb.ownerDb);
+  const [running] = rows;
+  if (!running || rows.length > 1) throw new Error(`${applicationName} runs ${rows.length} writes`);
+  return running.xid;
+}
+
+async function transactionStatus(xid: string) {
+  const { rows } = await sql<{ status: string | null }>`
+    SELECT pg_xact_status(${xid}::text::xid8) AS status
+  `.execute(tdb.ownerDb);
+  return rows[0]?.status;
 }
 
 it.each(["unlinked", "foreign"] as const)(
@@ -5653,10 +5696,14 @@ it.each(["unlinked", "foreign"] as const)(
           settled: () => settled,
         }),
       ).toBe("waited");
+      const firstPass = await runningTransactionOf(`${slug}-sync`);
       insert.release();
       await insert.done;
 
       expect(await sync).toEqual({ status: "active", result: "changed" });
+      // Rolled back to a savepoint, the first pass would commit with the second one and keep its
+      // locks until then.
+      expect(await transactionStatus(firstPass)).toBe("aborted");
       expect(await accountsInSystem(slug)).toEqual([
         { external_id: slug, person_id: stored === "unlinked" ? null : holder.personId },
         { external_id: movedId, person_id: stored === "unlinked" ? holder.personId : other },
@@ -5672,6 +5719,257 @@ it.each(["unlinked", "foreign"] as const)(
   },
   20_000,
 );
+
+it("reports a link that keeps losing the new ID once and leaves the grant active", async () => {
+  const slug = "sync-rebind-exhausted";
+  const holder = await seedHolder(slug);
+  const grant = await holder.seedGrant(slug, `group:${slug}`, "pending");
+  const task = await enqueueSyncTask(grant.grantId, `sync_grant:${grant.grantId}:update:moved`);
+  class MovedConnector extends FakeConnector {
+    override async grant() {
+      return { result: "changed" as const, resolvedAccount: { externalId: `${slug}-moved` } };
+    }
+  }
+  const connector = new MovedConnector();
+  const warnings: string[] = [];
+  const deps: SyncGrantDeps = {
+    resolveConnector: () => connector,
+    outbox: createOutbox({ boss }),
+    notify: async () => {},
+    logger: {
+      info: () => {},
+      warn: (message) => {
+        warnings.push(message);
+      },
+    },
+    reconcileConfig: { systems: [] },
+  };
+  // A sequence keeps its count when the pass that advanced it is rolled back.
+  await sql`CREATE SEQUENCE refused_rebind_passes`.execute(tdb.ownerDb);
+  await sql`CREATE FUNCTION refuse_rebind() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+    BEGIN
+      PERFORM nextval('refused_rebind_passes');
+      RAISE EXCEPTION 'the new ID is taken' USING
+        ERRCODE = '23505',
+        CONSTRAINT = 'external_account_system_id_external_id_key';
+    END
+  $$`.execute(tdb.ownerDb);
+  await sql`CREATE TRIGGER refuse_rebind BEFORE UPDATE OF external_id ON external_account
+    FOR EACH ROW EXECUTE FUNCTION refuse_rebind()`.execute(tdb.ownerDb);
+  try {
+    expect(await executeSyncGrant(directContext(), task, deps)).toEqual({
+      status: "active",
+      result: "changed",
+    });
+    const passes = await sql<{ count: number }>`
+      SELECT last_value::int AS count FROM refused_rebind_passes
+    `.execute(tdb.ownerDb);
+    expect(passes.rows).toEqual([{ count: 3 }]);
+  } finally {
+    await sql`DROP FUNCTION refuse_rebind() CASCADE`.execute(tdb.ownerDb);
+    await sql`DROP SEQUENCE refused_rebind_passes`.execute(tdb.ownerDb);
+  }
+  expect(warnings).toHaveLength(1);
+  expect(await statusOf(grant.grantId)).toBe("active");
+  expect(await accountsInSystem(slug)).toEqual([{ external_id: slug, person_id: holder.personId }]);
+  expect(await linkEventsIn(slug)).toEqual([]);
+}, 20_000);
+
+it.each(["before the link is taken", "while the link waits"] as const)(
+  "keeps the account link when the attempt times out after its commit, %s",
+  async (moment) => {
+    const slug = `sync-late-abort-${moment.startsWith("before") ? "before" : "during"}`;
+    const holder = await seedHolder(slug);
+    const grant = await holder.seedGrant(slug, `group:${slug}`, "pending");
+    const task = await enqueueSyncTask(grant.grantId, `sync_grant:${grant.grantId}:update:moved`);
+    const attempt = new AbortController();
+    let granted = false;
+    class MovedConnector extends FakeConnector {
+      override async grant() {
+        granted = true;
+        return { result: "changed" as const, resolvedAccount: { externalId: `${slug}-moved` } };
+      }
+    }
+    const connector = new MovedConnector();
+    const deps: SyncGrantDeps = {
+      resolveConnector: () => connector,
+      outbox: createOutbox({ boss }),
+      notify: async () => {},
+      logger: {
+        // The audit log is written right after the commit of the activated grant.
+        info: () => {
+          if (granted && moment === "before the link is taken") attempt.abort();
+        },
+      },
+      reconcileConfig: { systems: [] },
+    };
+    const syncDb = openNamedDb(tdb.appUrl, `${slug}-sync`);
+    const systemDb = openNamedDb(tdb.appUrl, `${slug}-system`);
+    // Only the rebinding locks the system row.
+    const systemLock = holdTransaction(systemDb, async (trx) => {
+      await trx
+        .selectFrom("target_system")
+        .select("id")
+        .where("code", "=", slug)
+        .forNoKeyUpdate()
+        .executeTakeFirstOrThrow();
+    });
+    let sync: Promise<unknown> | undefined;
+    try {
+      await systemLock.held;
+      let settled = false;
+      sync = executeSyncGrant(
+        { ...directContext(), db: syncDb, signal: attempt.signal },
+        task,
+        deps,
+      ).finally(() => {
+        settled = true;
+      });
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: `${slug}-sync`,
+          blocker: `${slug}-system`,
+          settled: () => settled,
+        }),
+      ).toBe(moment === "before the link is taken" ? "settled" : "waited");
+      expect(await statusOf(grant.grantId)).toBe("active");
+      attempt.abort();
+      systemLock.release();
+      await systemLock.done;
+
+      expect(await sync).toEqual({ status: "active", result: "changed" });
+      expect(await accountsInSystem(slug)).toEqual([
+        { external_id: slug, person_id: holder.personId },
+      ]);
+      expect(await linkEventsIn(slug)).toEqual([]);
+    } finally {
+      systemLock.release();
+      await Promise.allSettled([systemLock.done, sync]);
+      await Promise.all([syncDb.destroy(), systemDb.destroy()]);
+    }
+  },
+  20_000,
+);
+
+it("moves the account link only with a call for the terms the grant still has", async () => {
+  const slug = "sync-rebind-terms";
+  const movedId = `${slug}-moved`;
+  const holder = await seedHolder(slug);
+  const grant = await holder.seedGrant(slug, `group:${slug}`, "active");
+  const task = await enqueueSyncTask(grant.grantId, `sync_grant:${grant.grantId}:update:moved`);
+  let changesTerms = true;
+  class MovedConnector extends FakeConnector {
+    override async grant() {
+      if (changesTerms) {
+        changesTerms = false;
+        await tdb.ownerDb
+          .updateTable("access_grant")
+          .set({ expires_at: new Date(clock.now().getTime() + 86_400_000) })
+          .where("id", "=", grant.grantId)
+          .execute();
+      }
+      return { result: "changed" as const, resolvedAccount: { externalId: movedId } };
+    }
+  }
+  const connector = new MovedConnector();
+  const deps: SyncGrantDeps = {
+    resolveConnector: () => connector,
+    outbox: createOutbox({ boss }),
+    notify: async () => {},
+    reconcileConfig: { systems: [] },
+  };
+
+  expect(await executeSyncGrant(directContext(), task, deps)).toEqual({
+    status: "active",
+    result: "changed",
+  });
+  expect(await accountsInSystem(slug)).toEqual([{ external_id: slug, person_id: holder.personId }]);
+  expect(await linkEventsIn(slug)).toEqual([]);
+
+  expect(await runQueuedTasks(task, grant.grantId, "reconcile-sync", deps)).toEqual([
+    `sync_grant:${grant.grantId}:reconcile-sync:${task.id}:1`,
+  ]);
+  expect(await accountsInSystem(slug)).toEqual([
+    { external_id: movedId, person_id: holder.personId },
+  ]);
+  expect(await linkEventsIn(slug)).toEqual(["external_account.linked"]);
+}, 20_000);
+
+it("calls the system for one account on behalf of one person at a time", async () => {
+  const slug = "sync-claim";
+  const sharedId = `${slug}-shared`;
+  const holder = await seedHolder(slug);
+  const rival = await seedPerson(`${slug}-rival`);
+  await linkAccount(slug, `${slug}-rival`, rival);
+  const grant = await holder.seedGrant(slug, `group:${slug}`, "pending");
+  const rivalGrant = await holder.seedGrant(`${slug}-2`, `group:${slug}-2`, "pending", rival);
+  const task = await enqueueSyncTask(grant.grantId, `sync_grant:${grant.grantId}:update:moved`);
+  const rivalTask = await enqueueSyncTask(
+    rivalGrant.grantId,
+    `sync_grant:${rivalGrant.grantId}:update:moved`,
+  );
+  const entered = gate();
+  const release = gate();
+  const calls: string[] = [];
+  class SharedConnector extends FakeConnector {
+    async resolveAccount() {
+      return { externalId: sharedId };
+    }
+    override async grant(_account: ConnectorAccount, ref: ExternalRef) {
+      calls.push(ref.object);
+      if (calls.length === 1) {
+        entered.open();
+        await release.opened;
+      }
+      return { result: "changed" as const };
+    }
+  }
+  const connector = new SharedConnector();
+  const deps: SyncGrantDeps = {
+    resolveConnector: () => connector,
+    outbox: createOutbox({ boss }),
+    notify: async () => {},
+    reconcileConfig: { systems: [] },
+  };
+  const claim = async () => {
+    const stored = await tdb.appDb
+      .selectFrom("outbox_task")
+      .select(sql<unknown>`payload -> 'targetClaim'`.as("claim"))
+      .where("id", "=", task.id)
+      .executeTakeFirstOrThrow();
+    return stored.claim;
+  };
+  const syncDb = openNamedDb(tdb.appUrl, `${slug}-sync`);
+  const sync = executeSyncGrant({ ...directContext(), db: syncDb }, task, deps);
+  try {
+    await Promise.race([entered.opened, sync]);
+    expect(await claim()).toMatchObject({ externalId: sharedId, personId: holder.personId });
+    const open = await sql`
+      SELECT pid FROM pg_stat_activity
+      WHERE application_name = ${`${slug}-sync`} AND xact_start IS NOT NULL
+    `.execute(tdb.ownerDb);
+    expect(open.rows).toEqual([]);
+    await expect(executeSyncGrant(directContext(), rivalTask, deps)).rejects.toMatchObject({
+      kind: "retryable",
+      code: "system_unavailable",
+    });
+
+    release.open();
+    expect(await sync).toEqual({ status: "active", result: "changed" });
+    expect(await claim()).toBeNull();
+    // The account is the holder's now, so a retry cannot help the rival.
+    await expect(executeSyncGrant(directContext(), rivalTask, deps)).rejects.toMatchObject({
+      kind: "permanent",
+      code: "email_mismatch",
+    });
+    expect(calls).toEqual([`group:${slug}`]);
+  } finally {
+    release.open();
+    await Promise.allSettled([sync]);
+    await syncDb.destroy();
+  }
+}, 20_000);
 
 it("repeats only the database work when Phase 2 is a deadlock victim", async () => {
   const slug = "sync-phase2-deadlock";
@@ -5774,7 +6072,14 @@ it.each(["revoked", "superseded", "aborted"] as const)(
   20_000,
 );
 
-it.each(["own account", "lost response", "foreign account"] as const)(
+it.each([
+  "own account",
+  "invited account",
+  "lost response",
+  "lost invitation",
+  "gone account",
+  "foreign account",
+] as const)(
   "compensates the reached ID from the durable task, %s",
   async (path) => {
     const slug = `sync-durable-${path.replaceAll(" ", "-")}`;
@@ -5782,21 +6087,28 @@ it.each(["own account", "lost response", "foreign account"] as const)(
     const holder = await seedHolder(slug);
     const grant = await holder.seedGrant(slug, `group:${slug}`, "pending");
     const task = await enqueueSyncTask(grant.grantId, `sync_grant:${grant.grantId}:update:moved`);
+    const invites = path === "invited account" || path === "lost invitation";
     const entered = gate();
     const release = gate();
     const revoked: ConnectorAccount[] = [];
+    let called = false;
+    let gone = false;
     class MovedConnector extends FakeConnector {
-      // The system holds the new ID only, whichever ID is asked for.
-      async resolveAccount() {
-        return { externalId: movedId };
+      // The system holds the new ID only, whichever ID is asked for; an invitation creates it.
+      async resolveAccount(account: ConnectorAccount) {
+        if (gone) return account.exactIdOnly ? null : { externalId: `${slug}-namesake` };
+        return invites && !called ? null : { externalId: movedId };
       }
       override async grant() {
+        called = true;
         entered.open();
         await release.opened;
-        if (path === "lost response") {
+        if (path === "lost response" || path === "lost invitation") {
           throw new ConnectorError("retryable", "system_unavailable", "Response lost");
         }
-        return { result: "changed" as const };
+        return path === "invited account"
+          ? { result: "changed" as const, resolvedAccount: { externalId: movedId } }
+          : { result: "changed" as const };
       }
       override async revoke(account: ConnectorAccount) {
         revoked.push(account);
@@ -5813,11 +6125,11 @@ it.each(["own account", "lost response", "foreign account"] as const)(
       notify: async () => {},
       reconcileConfig: { systems: [] },
     };
-    // A lost response leaves the stored ID on record for the protection check.
+    // Every call names the exact ID and leaves the stored one on record for the protection check.
     const reached: ConnectorAccount = {
       externalId: movedId,
       exactIdOnly: true,
-      ...(path === "lost response" ? { previousExternalId: slug } : {}),
+      previousExternalIds: [slug],
     };
     const sync = executeSyncGrant(directContext(), task, deps);
     try {
@@ -5827,6 +6139,14 @@ it.each(["own account", "lost response", "foreign account"] as const)(
         .set({ status: "revoked", revoked_at: clock.now() })
         .where("id", "=", grant.grantId)
         .execute();
+      if (path === "own account") {
+        await tdb.ownerDb
+          .updateTable("external_account")
+          .set({ person_id: null })
+          .where("external_id", "=", slug)
+          .execute();
+        await linkAccount(slug, movedId, holder.personId);
+      }
       release.open();
       await expect(sync).rejects.toMatchObject({ kind: "retryable" });
       expect(revoked).toEqual([reached]);
@@ -5836,19 +6156,17 @@ it.each(["own account", "lost response", "foreign account"] as const)(
         .where("idempotency_key", "=", `sync_grant:${grant.grantId}:compensate:${task.id}`)
         .executeTakeFirstOrThrow();
       expect(compensation.status).toBe("queued");
-      expect(compensation.payload).toMatchObject({ compensation: true, externalId: movedId });
+      // Only a lost invitation leaves no ID to hold the revocation to: it is looked up again.
+      expect(compensation.payload).toMatchObject({
+        compensation: true,
+        ...(path === "lost invitation"
+          ? { externalId: slug, exactIdOnly: false, previousExternalIds: [] }
+          : reached),
+      });
       if (path === "foreign account") {
-        const other = await seedPerson(`${slug}-other`);
-        const system = await tdb.appDb
-          .selectFrom("target_system")
-          .select("id")
-          .where("code", "=", slug)
-          .executeTakeFirstOrThrow();
-        await tdb.ownerDb
-          .insertInto("external_account")
-          .values({ system_id: system.id, external_id: movedId, person_id: other })
-          .execute();
+        await linkAccount(slug, movedId, await seedPerson(`${slug}-other`));
       }
+      gone = path === "gone account";
 
       // A fresh execution has nothing but the stored task to go on.
       const durable = executeSyncGrant(
@@ -5866,7 +6184,7 @@ it.each(["own account", "lost response", "foreign account"] as const)(
         expect(revoked).toEqual([reached]);
       } else {
         expect(await durable).toEqual({ status: "revoked", result: "noop" });
-        expect(revoked).toEqual([reached, reached]);
+        expect(revoked).toEqual(gone ? [reached] : [reached, reached]);
       }
     } finally {
       release.open();

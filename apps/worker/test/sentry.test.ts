@@ -5,6 +5,7 @@ import { createSentryConnector, SENTRY_CONNECTOR_TYPE } from "@dopusk/connector-
 import { createSentryStub } from "@dopusk/connector-sentry/testing";
 import {
   type Actor,
+  AUDIT_ACTION,
   applyGroupImport,
   applyMemberImport,
   applySystemSnapshot,
@@ -37,6 +38,8 @@ const IDP = "keycloak-idp";
 const ROLE = "orgRole";
 const BACKEND = "team:backend-core";
 const FRONTEND = "team:frontend";
+
+const ACCOUNT_OPERATION = AUDIT_ACTION.CONNECTOR_SERVICE_ACCOUNT_OP;
 
 type SentryStub = ReturnType<typeof createSentryStub>;
 
@@ -591,21 +594,20 @@ async function linkAlice({ db, system, person }: Sentry) {
   return { personId, accountId };
 }
 
-// An active grant of the organization role `admin`.
-async function grantRole(
+async function seedGrant(
   { clock, db, system }: Sentry,
   personId: string,
-  reconcileMode: "observe" | "enforce" = "observe",
+  entitlement: {
+    code: string;
+    name: string;
+    external_ref: string;
+    reconcile_mode: "observe" | "enforce";
+  },
+  level: string | null,
 ): Promise<string> {
   const { id: entitlementId } = await db
     .insertInto("entitlement")
-    .values({
-      system_id: system.id,
-      code: "orgrole",
-      name: "Organization role",
-      external_ref: JSON.stringify({ object: ROLE, level: "member", maxLevel: "owner" }),
-      reconcile_mode: reconcileMode,
-    })
+    .values({ system_id: system.id, ...entitlement })
     .returning("id")
     .executeTakeFirstOrThrow();
   const { id: grantId } = await db
@@ -615,16 +617,41 @@ async function grantRole(
       entitlement_id: entitlementId,
       origin: "import",
       status: "active",
-      level: "admin",
+      level,
       valid_from: clock.now(),
     })
     .returning("id")
     .executeTakeFirstOrThrow();
   await db
     .insertInto("access_grant_source")
-    .values({ grant_id: grantId, level: "admin", created_at: clock.now() })
+    .values({ grant_id: grantId, level, created_at: clock.now() })
     .execute();
   return grantId;
+}
+
+// An active grant of the organization role `admin`.
+function grantRole(
+  sentry: Sentry,
+  personId: string,
+  reconcileMode: "observe" | "enforce" = "observe",
+): Promise<string> {
+  const entitlement = {
+    code: "orgrole",
+    name: "Organization role",
+    external_ref: JSON.stringify({ object: ROLE, level: "member", maxLevel: "owner" }),
+    reconcile_mode: reconcileMode,
+  };
+  return seedGrant(sentry, personId, entitlement, "admin");
+}
+
+function grantTeam(sentry: Sentry, personId: string): Promise<string> {
+  const entitlement = {
+    code: "team-frontend",
+    name: "Frontend",
+    external_ref: JSON.stringify({ object: FRONTEND }),
+    reconcile_mode: "observe",
+  } as const;
+  return seedGrant(sentry, personId, entitlement, null);
 }
 
 async function syncGrant({ db, outbox, administrator, waitTask }: Sentry, grantId: string) {
@@ -637,6 +664,20 @@ async function syncGrant({ db, outbox, administrator, waitTask }: Sentry, grantI
     }),
   );
   return waitTask(Number(task.id));
+}
+
+// The result of the newest task of this kind, once it has one.
+function newestTask({ db }: Sentry, operation: "sync_grant" | "disable_account") {
+  return waitFor(async () => {
+    const row = await db
+      .selectFrom("outbox_task")
+      .select(["status", "result"])
+      .where("operation", "=", operation)
+      .orderBy("id", "desc")
+      .limit(1)
+      .executeTakeFirst();
+    return row?.status === "done" || row?.status === "failed" ? row : undefined;
+  });
 }
 
 function accountsOf({ db, system }: Sentry, personId: string) {
@@ -788,17 +829,6 @@ it("leaves a member linked to another person alone", async () => {
       })
       .execute();
     const refused = { status: "failed", result: { kind: "permanent", code: "email_mismatch" } };
-    const newestTask = (operation: "sync_grant" | "disable_account") =>
-      waitFor(async () => {
-        const row = await db
-          .selectFrom("outbox_task")
-          .select(["status", "result"])
-          .where("operation", "=", operation)
-          .orderBy("id", "desc")
-          .limit(1)
-          .executeTakeFirst();
-        return row?.status === "done" || row?.status === "failed" ? row : undefined;
-      });
 
     // Granting would promote the other person's member.
     expect(await syncGrant(sentry, grantId)).toMatchObject(refused);
@@ -807,11 +837,11 @@ it("leaves a member linked to another person alone", async () => {
     // Revoking would demote them.
     theirs.orgRole = "admin";
     await revokeGrant(db, admin, Number(grantId), { comment: "No longer needed" }, options);
-    expect(await newestTask("sync_grant")).toMatchObject(refused);
+    expect(await newestTask(sentry, "sync_grant")).toMatchObject(refused);
 
     // Disabling would remove them.
     await offboard(sentry, personId);
-    expect(await newestTask("disable_account")).toMatchObject(refused);
+    expect(await newestTask(sentry, "disable_account")).toMatchObject(refused);
     await waitFor(async () => {
       const queued = await db
         .selectFrom("outbox_task")
@@ -970,53 +1000,226 @@ it("keeps a role protected by the old ID after the member was added again", asyn
   }
 }, 120_000);
 
+it("keeps protecting the old ID after a team grant moved the link to the new one", async () => {
+  const stub = createSentryStub();
+  const sentry = await startSentry(stub, { ...stub.connection, protectedAccounts: ["12"] });
+  const { db, admin, options } = sentry;
+  const refused = { status: "failed", result: { kind: "permanent", code: "protected_account" } };
+
+  try {
+    const { personId } = await linkAlice(sentry);
+    const teamGrantId = await grantTeam(sentry, personId);
+    const roleGrantId = await grantRole(sentry, personId);
+    addAgain(stub);
+    expect(await syncGrant(sentry, teamGrantId)).toMatchObject({ status: "done" });
+    expect(await accountsOf(sentry, personId)).toMatchObject([{ external_id: "41" }]);
+    const writes = writesOf(stub);
+
+    expect(await syncGrant(sentry, roleGrantId)).toMatchObject(refused);
+    await revokeGrant(db, admin, Number(roleGrantId), { comment: "No longer needed" }, options);
+    expect(await newestTask(sentry, "sync_grant")).toMatchObject(refused);
+    expect(writesOf(stub)).toEqual(writes);
+
+    // Offboarding still takes the team away.
+    await offboard(sentry, personId);
+    expect(await newestTask(sentry, "disable_account")).toMatchObject(refused);
+    expect(memberOf(stub, "41")?.orgRole).toBe("member");
+    expect(writesOf(stub).filter((request) => !request.includes("/teams/"))).toEqual([]);
+  } finally {
+    await sentry.stop();
+  }
+}, 120_000);
+
+// Keeps every role change in flight until it is let through.
+function holdRoleChange(stub: SentryStub) {
+  let enter = () => {};
+  let release = () => {};
+  const entered = new Promise<void>((resolve) => {
+    enter = resolve;
+  });
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const { fetch } = stub;
+  stub.fetch = async (url, init) => {
+    if (init.method === "PUT") {
+      enter();
+      await released;
+    }
+    return fetch(url, init);
+  };
+  return { entered, release };
+}
+
+it("refuses to link an account to another person while its role is being changed", async () => {
+  const stub = createSentryStub();
+  const roleChange = holdRoleChange(stub);
+  const sentry = await startSentry(stub, stub.connection);
+  const { clock, db, system, admin } = sentry;
+
+  try {
+    const { personId } = await linkAlice(sentry);
+    const grantId = await grantRole(sentry, personId);
+    const other = await sentry.person("alicia");
+    addAgain(stub);
+    await sentry.refresh();
+    const { id: accountId } = await db
+      .selectFrom("external_account")
+      .select("id")
+      .where("system_id", "=", system.id)
+      .where("external_id", "=", "41")
+      .where("person_id", "is", null)
+      .executeTakeFirstOrThrow();
+
+    const synced = syncGrant(sentry, grantId);
+    await Promise.race([roleChange.entered, synced]);
+    await expect(
+      changeManualAccountLink(db, admin, Number(accountId), Number(other), "link", {
+        identitySystem: IDP,
+        clock,
+      }),
+    ).rejects.toMatchObject({ code: "conflict", details: { reason: "account_linked" } });
+    expect(await accountsOf(sentry, other)).toEqual([]);
+
+    roleChange.release();
+    expect(await synced).toMatchObject({ status: "done" });
+    expect(await accountsOf(sentry, personId)).toEqual([{ id: accountId, external_id: "41" }]);
+  } finally {
+    roleChange.release();
+    await sentry.stop();
+  }
+}, 120_000);
+
+it("does not disable a member while their role is being changed for another person", async () => {
+  const stub = createSentryStub();
+  const roleChange = holdRoleChange(stub);
+  const sentry = await startSentry(stub, stub.connection);
+  const { db, system } = sentry;
+
+  try {
+    const { personId } = await linkAlice(sentry);
+    // Both accounts are gone, and their address leads to the same new member.
+    const other = await sentry.person("alicia");
+    await db
+      .insertInto("external_account")
+      .values({
+        system_id: system.id,
+        external_id: "77",
+        login: "alice@example.com",
+        person_id: other,
+      })
+      .execute();
+    const grantId = await grantRole(sentry, other);
+    addAgain(stub);
+
+    const synced = syncGrant(sentry, grantId);
+    await Promise.race([roleChange.entered, synced]);
+    await offboard(sentry, personId);
+    const refused = await waitFor(async () => {
+      const row = await db
+        .selectFrom("outbox_task")
+        .select(["status", "result"])
+        .where("operation", "=", "disable_account")
+        .executeTakeFirst();
+      return row?.result ? row : undefined;
+    });
+    expect(refused).toMatchObject({
+      status: "queued",
+      result: { kind: "retryable", code: "system_unavailable" },
+    });
+
+    roleChange.release();
+    expect(await synced).toMatchObject({ status: "done" });
+    expect(await newestTask(sentry, "disable_account")).toMatchObject({
+      status: "failed",
+      result: { kind: "permanent", code: "email_mismatch" },
+    });
+    expect(memberOf(stub, "41")?.orgRole).toBe("admin");
+    expect(await accountsOf(sentry, other)).toMatchObject([{ external_id: "41" }]);
+    expect(writesOf(stub)).toEqual(["PUT /api/0/organizations/example-org/members/41/"]);
+  } finally {
+    roleChange.release();
+    await sentry.stop();
+  }
+}, 120_000);
+
+async function auditDetails({ db }: Sentry, action: string, objectId: string) {
+  const events = await db
+    .selectFrom("audit_event")
+    .select("details")
+    .where("action", "=", action)
+    .where("object_id", "=", objectId)
+    .orderBy("id")
+    .execute();
+  return events.map(({ details }) => details);
+}
+
+// Disabled account 12 and an open drift for the team it holds without a grant.
+async function seedExtraTeam({ clock, db, system }: Sentry) {
+  const { id: accountId } = await db
+    .updateTable("external_account")
+    .set({ disabled_at: clock.now() })
+    .where("system_id", "=", system.id)
+    .where("external_id", "=", "12")
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const { id: entitlementId } = await db
+    .insertInto("entitlement")
+    .values({
+      system_id: system.id,
+      code: "team-backend-core",
+      name: "Backend Core",
+      external_ref: JSON.stringify({ object: BACKEND }),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const { id: runId } = await db
+    .insertInto("reconcile_run")
+    .values({
+      system_id: system.id,
+      status: "done",
+      ceiling: "observe",
+      started_at: clock.now(),
+      finished_at: clock.now(),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const { id: driftId } = await db
+    .insertInto("drift_event")
+    .values({
+      run_id: runId,
+      entitlement_id: entitlementId,
+      kind: "extra",
+      external_account_id: accountId,
+      detected_at: clock.now(),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  return { accountId, driftId };
+}
+
+async function expectDisappeared(sentry: Sentry, driftId: string): Promise<void> {
+  expect(
+    await sentry.db
+      .selectFrom("drift_event")
+      .select(["resolution", "last_error"])
+      .where("id", "=", driftId)
+      .executeTakeFirstOrThrow(),
+  ).toEqual({ resolution: "disappeared", last_error: null });
+  const events = await auditDetails(sentry, AUDIT_ACTION.DRIFT_RESOLVED, driftId);
+  expect(events).toEqual([expect.objectContaining({ reason: "disappeared", externalId: "12" })]);
+  expect(events[0]).not.toHaveProperty("result");
+}
+
 it("reports the access of a removed account that is gone as disappeared", async () => {
   const stub = createSentryStub();
   const sentry = await startSentry(stub, stub.connection);
-  const { clock, db, system, administrator, outbox, waitTask } = sentry;
+  const { db, system, administrator, outbox, waitTask } = sentry;
 
   try {
     // The snapshot reads member 12 and its memberships while they still exist.
     await sentry.refresh();
-    const { id: accountId } = await db
-      .updateTable("external_account")
-      .set({ disabled_at: clock.now() })
-      .where("system_id", "=", system.id)
-      .where("external_id", "=", "12")
-      .returning("id")
-      .executeTakeFirstOrThrow();
-    const { id: entitlementId } = await db
-      .insertInto("entitlement")
-      .values({
-        system_id: system.id,
-        code: "team-backend-core",
-        name: "Backend Core",
-        external_ref: JSON.stringify({ object: BACKEND }),
-      })
-      .returning("id")
-      .executeTakeFirstOrThrow();
-    const { id: runId } = await db
-      .insertInto("reconcile_run")
-      .values({
-        system_id: system.id,
-        status: "done",
-        ceiling: "observe",
-        started_at: clock.now(),
-        finished_at: clock.now(),
-      })
-      .returning("id")
-      .executeTakeFirstOrThrow();
-    const { id: driftId } = await db
-      .insertInto("drift_event")
-      .values({
-        run_id: runId,
-        entitlement_id: entitlementId,
-        kind: "extra",
-        external_account_id: accountId,
-        detected_at: clock.now(),
-      })
-      .returning("id")
-      .executeTakeFirstOrThrow();
+    const { accountId, driftId } = await seedExtraTeam(sentry);
     addAgain(stub);
     const added = memberOf(stub, "41");
     if (!added) throw new Error("The stub lost the added member");
@@ -1032,14 +1235,97 @@ it("reports the access of a removed account that is gone as disappeared", async 
     );
     expect(await waitTask(Number(task.id))).toMatchObject({ status: "done" });
 
-    expect(
-      await db
-        .selectFrom("drift_event")
-        .select(["resolution", "last_error"])
-        .where("id", "=", driftId)
-        .executeTakeFirstOrThrow(),
-    ).toEqual({ resolution: "disappeared", last_error: null });
+    await expectDisappeared(sentry, driftId);
+    expect(await auditDetails(sentry, ACCOUNT_OPERATION, accountId)).toEqual([
+      expect.objectContaining({
+        operation: "remove_account_access",
+        result: "already",
+        accountMissing: true,
+      }),
+    ]);
     expect(memberOf(stub, "41")).toMatchObject({ orgRole: "member", teams: ["backend-core"] });
+    expect(writesOf(stub)).toEqual([]);
+  } finally {
+    await sentry.stop();
+  }
+}, 120_000);
+
+// Member 12 leaves after the first read of it, before the call that read was made for.
+function leaveAfterLookup(stub: SentryStub): void {
+  const { fetch } = stub;
+  let reads = 0;
+  stub.fetch = async (url, init) => {
+    if (url.pathname.endsWith("/members/12/")) {
+      reads += 1;
+      if (reads === 2) {
+        stub.members.splice(
+          stub.members.findIndex((entry) => entry.id === "12"),
+          1,
+        );
+      }
+    }
+    return fetch(url, init);
+  };
+}
+
+it.each(["remove_account_access", "resolve_drift"] as const)(
+  "reports the access of a member who leaves during %s as disappeared",
+  async (operation) => {
+    const stub = createSentryStub();
+    leaveAfterLookup(stub);
+    const sentry = await startSentry(stub, stub.connection);
+    const { db, system, administrator, outbox, waitTask } = sentry;
+
+    try {
+      await sentry.refresh();
+      const { accountId, driftId } = await seedExtraTeam(sentry);
+      const task = await db.transaction().execute((trx) =>
+        outbox.enqueue(
+          trx,
+          operation === "resolve_drift"
+            ? { operation, driftEventId: driftId, requestedBy: administrator }
+            : {
+                operation,
+                systemId: system.id,
+                externalAccountId: accountId,
+                requestedBy: administrator,
+              },
+        ),
+      );
+      expect(await waitTask(Number(task.id))).toMatchObject({ status: "done" });
+
+      expect(memberOf(stub, "12")).toBeUndefined();
+      await expectDisappeared(sentry, driftId);
+      if (operation === "remove_account_access") {
+        expect(await auditDetails(sentry, ACCOUNT_OPERATION, accountId)).toEqual([
+          expect.objectContaining({ operation, result: "already", accountMissing: true }),
+        ]);
+      }
+      expect(writesOf(stub)).toEqual([]);
+    } finally {
+      await sentry.stop();
+    }
+  },
+  120_000,
+);
+
+it("records that a member left before the offboarding could disable them", async () => {
+  const stub = createSentryStub();
+  leaveAfterLookup(stub);
+  const sentry = await startSentry(stub, stub.connection);
+
+  try {
+    const { personId, accountId } = await linkAlice(sentry);
+    await completeOffboarding(sentry, personId);
+
+    expect(memberOf(stub, "12")).toBeUndefined();
+    expect(await auditDetails(sentry, ACCOUNT_OPERATION, accountId)).toEqual([
+      expect.objectContaining({
+        operation: "disable_account",
+        result: "already",
+        accountMissing: true,
+      }),
+    ]);
     expect(writesOf(stub)).toEqual([]);
   } finally {
     await sentry.stop();

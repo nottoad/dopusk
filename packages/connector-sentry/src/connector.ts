@@ -32,6 +32,7 @@ const CHECK_PERMISSIONS = {
   teams: "groups_view",
   members: "users_view",
 } as const satisfies Record<string, ConnectionCheckPermission>;
+const MEMBER_GONE: MutationResult = { result: "already", accountMissing: true };
 
 function accountOf(member: SentryMember): ConnectorAccount {
   return { externalId: member.id, ...(member.email ? { login: member.email } : {}) };
@@ -80,7 +81,7 @@ export function createSentryConnector(
   function assertUnprotected(account: ConnectorAccount, member: SentryMember | undefined): void {
     const identifiers = [
       account.externalId,
-      account.previousExternalId,
+      ...(account.previousExternalIds ?? []),
       account.login,
       member?.id,
       member?.email,
@@ -318,7 +319,7 @@ export function createSentryConnector(
       }
       const object = target(parsed.data.object);
       const member = await existingMemberFor(account);
-      if (!member) return { result: "already" };
+      if (!member) return MEMBER_GONE;
       assertManagedRole(member);
       if (object.kind === "team") {
         return {
@@ -332,7 +333,7 @@ export function createSentryConnector(
         await client.setOrgRole(member.id, BASE_ROLE);
         return { result: "changed" };
       }
-      return { result: (await client.removeMember(member.id)) ? "changed" : "already" };
+      return (await client.removeMember(member.id)) ? { result: "changed" } : MEMBER_GONE;
     },
 
     ...(createAccounts
@@ -358,11 +359,11 @@ export function createSentryConnector(
 
     async disableAccount(account): Promise<MutationResult> {
       const member = await existingMemberFor(account);
-      if (!member) return { result: "already" };
+      if (!member) return MEMBER_GONE;
       assertUnprotected(account, member);
       assertManagedRole(member);
       await assertKeepsOwner(member);
-      return { result: (await client.removeMember(member.id)) ? "changed" : "already" };
+      return (await client.removeMember(member.id)) ? { result: "changed" } : MEMBER_GONE;
     },
   };
 }

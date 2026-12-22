@@ -41,6 +41,8 @@ export interface RemoveAccountSnapshotMembershipsInput {
 
 export interface RemoveAccountSnapshotMembershipsResult extends OffboardingMembershipSummary {
   readonly hasRetryableFailure: boolean;
+  // The system no longer has the account; the memberships not listed as removed went with it.
+  readonly accountMissing: boolean;
 }
 
 function isPlainRecord(value: Json | null | undefined): value is Record<string, Json | undefined> {
@@ -164,6 +166,13 @@ export async function removeAccountSnapshotMemberships(
       const outcome = await input.connector.revoke(input.account, ref);
       if (outcome.result === "changed") {
         removed.add(membership.object);
+      } else if (outcome.accountMissing) {
+        return {
+          removedMemberships: [...removed].sort(),
+          remainingMemberships: [],
+          hasRetryableFailure: false,
+          accountMissing: true,
+        };
       }
     } catch (error) {
       await input.onError?.(error);
@@ -183,6 +192,7 @@ export async function removeAccountSnapshotMemberships(
     removedMemberships: [...removed].sort(),
     remainingMemberships: remaining.sort((a, b) => a.object.localeCompare(b.object)),
     hasRetryableFailure,
+    accountMissing: false,
   };
 }
 

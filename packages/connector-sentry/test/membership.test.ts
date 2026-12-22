@@ -8,6 +8,7 @@ const NOW = () => Date.parse("2026-12-09T10:00:00Z");
 const ALICE: ConnectorAccount = { externalId: "12", login: "alice@example.com" };
 const DAVE: ConnectorAccount = { externalId: "15", login: "dave@example.com" };
 const ORG_ROLE: SentryExternalRef = { object: "orgRole", level: "admin" };
+const MEMBER_GONE = { result: "already", accountMissing: true } as const;
 
 function fixture(
   connection: Record<string, unknown> = {},
@@ -87,8 +88,8 @@ it("removes a member without teams from the organization when the organization r
 
   expect(await connector.revoke(DAVE, ORG_ROLE)).toEqual({ result: "changed" });
   expect(member(stub, "15")).toBeUndefined();
-  expect(await connector.revoke(DAVE, ORG_ROLE)).toEqual({ result: "already" });
-  expect(await connector.revoke(DAVE, { object: "team:frontend" })).toEqual({ result: "already" });
+  expect(await connector.revoke(DAVE, ORG_ROLE)).toEqual(MEMBER_GONE);
+  expect(await connector.revoke(DAVE, { object: "team:frontend" })).toEqual(MEMBER_GONE);
 });
 
 it("invites a member with the granted role in one request", async () => {
@@ -336,8 +337,8 @@ it("revokes from the member found by email when the requested ID is gone", async
   expect(member(stub, "41")?.teams).toEqual([]);
   expect(await connector.revoke(ALICE, ORG_ROLE)).toEqual({ result: "changed" });
   expect(member(stub, "41")).toBeUndefined();
-  expect(await connector.revoke(ALICE, ORG_ROLE)).toEqual({ result: "already" });
-  expect(await connector.revoke(ALICE, team)).toEqual({ result: "already" });
+  expect(await connector.revoke(ALICE, ORG_ROLE)).toEqual(MEMBER_GONE);
+  expect(await connector.revoke(ALICE, team)).toEqual(MEMBER_GONE);
 });
 
 it("protects the member found by email under a protected ID", async () => {
@@ -383,8 +384,8 @@ it("lists no members for a login that is not an address", async () => {
   for (const login of ["   ", "not-an-email"]) {
     const account: ConnectorAccount = { externalId: "999", login };
     expect(await connector.resolveAccount?.(account)).toBeNull();
-    expect(await connector.revoke(account, ORG_ROLE)).toEqual({ result: "already" });
-    expect(await connector.disableAccount?.(account)).toEqual({ result: "already" });
+    expect(await connector.revoke(account, ORG_ROLE)).toEqual(MEMBER_GONE);
+    expect(await connector.disableAccount?.(account)).toEqual(MEMBER_GONE);
   }
   expect([...new Set(stub.requests)]).toEqual([
     "GET /api/0/organizations/example-org/members/999/",
@@ -396,8 +397,9 @@ it("never looks up an address for a call held to its exact ID", async () => {
   addedAgain(stub);
   const pinned: ConnectorAccount = { ...ALICE, exactIdOnly: true };
 
-  expect(await connector.revoke(pinned, ORG_ROLE)).toEqual({ result: "already" });
-  expect(await connector.disableAccount?.(pinned)).toEqual({ result: "already" });
+  expect(await connector.resolveAccount?.(pinned)).toBeNull();
+  expect(await connector.revoke(pinned, ORG_ROLE)).toEqual(MEMBER_GONE);
+  expect(await connector.disableAccount?.(pinned)).toEqual(MEMBER_GONE);
   await expect(connector.grant(pinned, ORG_ROLE)).rejects.toMatchObject({
     kind: "permanent",
     reason: "account_missing",
@@ -422,6 +424,43 @@ it("never looks up an address for a call held to its exact ID", async () => {
   ]);
 });
 
+it("reports a member who disappears between the read and the removal as gone", async () => {
+  const { stub, connector } = fixture({}, async (url, init) => {
+    if (init.method === "DELETE") {
+      stub.members.splice(
+        stub.members.findIndex((entry) => entry.id === "15"),
+        1,
+      );
+    }
+    return await stub.fetch(url, init);
+  });
+  const dave = member(stub, "15");
+  if (!dave) throw new Error("The stub has no member without teams");
+
+  expect(await connector.revoke(DAVE, ORG_ROLE)).toEqual(MEMBER_GONE);
+  stub.members.push(dave);
+  expect(await connector.disableAccount?.(DAVE)).toEqual(MEMBER_GONE);
+  expect(stub.requests.filter((request) => request.startsWith("DELETE "))).toHaveLength(2);
+});
+
+it("refuses a member answered under another ID than the requested one", async () => {
+  const { stub, connector } = fixture({}, async (url, init) => {
+    const response = await stub.fetch(url, init);
+    return url.pathname === "/api/0/organizations/example-org/members/12/"
+      ? Response.json({ ...(await response.json()), id: "15" })
+      : response;
+  });
+  const mismatch = { kind: "permanent", reason: "email_mismatch" };
+
+  await expect(connector.resolveAccount?.(ALICE)).rejects.toMatchObject(mismatch);
+  await expect(connector.grant(ALICE, { object: "orgRole", level: "owner" })).rejects.toMatchObject(
+    mismatch,
+  );
+  await expect(connector.revoke(ALICE, ORG_ROLE)).rejects.toMatchObject(mismatch);
+  await expect(connector.disableAccount?.(ALICE)).rejects.toMatchObject(mismatch);
+  expect(stub.requests.filter((request) => /^(DELETE|POST|PUT) /.test(request))).toEqual([]);
+});
+
 it("protects the member reached under another ID than a protected stored one", async () => {
   const { stub, connector } = fixture({ protectedAccounts: ["12"] });
   addedAgain(stub);
@@ -429,7 +468,7 @@ it("protects the member reached under another ID than a protected stored one", a
     externalId: "41",
     login: "alice@example.com",
     exactIdOnly: true,
-    previousExternalId: "12",
+    previousExternalIds: ["7", "12"],
   };
   const protection = { kind: "permanent", reason: "protected_account" };
 

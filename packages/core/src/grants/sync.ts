@@ -32,6 +32,13 @@ import { closePasswordOrdersForGrants } from "../database-password/close";
 import type { ExtensionNotifier } from "../extension";
 import { hasManualAccountLink } from "../external-accounts/manual-link";
 import { setExternalAccountPerson, unlinkExternalAccount } from "../external-accounts/set-person";
+import {
+  claimExternalAccountTarget,
+  loadPreviousExternalIds,
+  readExternalIds,
+  releaseExternalAccountTarget,
+  withPreviousExternalIds,
+} from "../external-accounts/target-claim";
 import { withDeadlockRetry } from "../offboarding/service";
 import {
   type OutboxFailureInfo,
@@ -528,43 +535,16 @@ async function lockGrantHierarchy(trx: Transaction<DB>, grantId: string) {
   return ancestors;
 }
 
-// What an account is known by, without what a single call adds to it.
-function plainAccount({ externalId, login }: ConnectorAccount): ConnectorAccount {
-  return { externalId, ...(login !== undefined ? { login } : {}) };
-}
-
-// The account a call for `account` reaches, or null when the system has none; the call is then held
-// to that exact ID. An address says whom the system holds now, not whose account it is: a call for
-// an account linked to another person is refused before it is made.
-async function resolveOwnedAccount(
-  db: DopuskDatabase,
-  connector: Connector,
-  account: ConnectorAccount,
-  owner: AccountOwner,
-): Promise<ConnectorAccount | null> {
-  if (!connector.resolveAccount) return account;
-  const resolved = await connector.resolveAccount(plainAccount(account));
-  const holder = await db
-    .selectFrom("external_account")
-    .select("person_id")
-    .where("system_id", "=", owner.systemId)
-    .where("external_id", "=", resolved?.externalId ?? account.externalId)
-    .executeTakeFirst();
-  if (holder?.person_id && holder.person_id !== owner.personId) {
-    throw new ConnectorError(
-      "permanent",
-      "email_mismatch",
-      "The account the call would reach is linked to another person",
-    );
-  }
-  if (!resolved) return null;
-  // Under its own ID the stored login stays part of the connector's protection check.
-  if (resolved.externalId === account.externalId) return { ...account, exactIdOnly: true };
-  return {
-    ...resolved,
-    exactIdOnly: true,
-    previousExternalId: account.previousExternalId ?? account.externalId,
-  };
+// The account a call for `requested` reached, held to its exact ID: the next call for it must not
+// pick another one. The IDs it was requested under stay part of the connector's protection check.
+function heldAccount(
+  requested: ConnectorAccount,
+  reached: ConnectorAccount = requested,
+): ConnectorAccount {
+  return withPreviousExternalIds({ ...reached, exactIdOnly: true }, [
+    ...(requested.previousExternalIds ?? []),
+    requested.externalId,
+  ]);
 }
 
 // Set when a grant reached another account than the one the person is linked to.
@@ -622,7 +602,7 @@ async function writeReboundAccount(
 async function rebindResolvedAccount(
   trx: Transaction<DB>,
   rebinding: Rebinding,
-  options: { clock: Clock; secretValues: readonly string[] },
+  options: { clock: Clock; secretValues: readonly string[]; signal: AbortSignal },
 ): Promise<void> {
   const { resolved, systemId, personId } = rebinding;
   // Snapshot and reconciliation hold the system row while they store accounts and drift.
@@ -698,6 +678,9 @@ async function rebindResolvedAccount(
     .select(hasManualAccountLink.as("manual"))
     .where("id", "=", current.id)
     .executeTakeFirstOrThrow();
+  const priorIds = await loadPreviousExternalIds(trx, current.id);
+  // Waiting for the locks above can outlast the attempt, and the queue then drops its result.
+  if (options.signal.aborted) return;
   const now = options.clock.now();
   const next = other ?? current;
   const login = resolved.login ?? next.login;
@@ -727,6 +710,9 @@ async function rebindResolvedAccount(
       .execute();
   }
 
+  const previousExternalIds = [...new Set([...priorIds, current.external_id])].filter(
+    (id) => id !== resolved.externalId,
+  );
   const details = {
     method: "connector_resolved",
     systemCode: system.code,
@@ -763,6 +749,7 @@ async function rebindResolvedAccount(
         ...details,
         externalId: resolved.externalId,
         previousExternalId: current.external_id,
+        previousExternalIds,
         accountLogin: login ?? undefined,
         ...(manual ? { preservedManualLink: true } : {}),
       },
@@ -1184,7 +1171,8 @@ export async function executeSyncGrant(
         compensation: true,
         externalId: externalAccount.externalId,
         login: externalAccount.login ?? null,
-        previousExternalId: externalAccount.previousExternalId,
+        exactIdOnly: externalAccount.exactIdOnly === true,
+        previousExternalIds: [...(externalAccount.previousExternalIds ?? [])],
         externalRef: finished.plan.target.entitlement.external_ref,
         service: finished.plan.kind === "service",
       },
@@ -1416,13 +1404,14 @@ export async function executeSyncGrant(
           return { status: grant.status as SyncGrantResult["status"], result: "noop" };
         }
         if (!finished && !liveServiceAccount) {
-          const compensationAccount: ConnectorAccount = {
-            externalId: task.payload.externalId,
-            ...(typeof task.payload.login === "string" ? { login: task.payload.login } : {}),
-            ...(typeof task.payload.previousExternalId === "string"
-              ? { previousExternalId: task.payload.previousExternalId }
-              : {}),
-          };
+          const compensationAccount = withPreviousExternalIds(
+            {
+              externalId: task.payload.externalId,
+              ...(typeof task.payload.login === "string" ? { login: task.payload.login } : {}),
+              exactIdOnly: task.payload.exactIdOnly === true ? true : undefined,
+            },
+            readExternalIds(task.payload.previousExternalIds),
+          );
           return {
             plan: {
               kind: "revoke",
@@ -1443,10 +1432,14 @@ export async function executeSyncGrant(
       const givenUp =
         finished !== undefined &&
         (ctx.signal.aborted || superseded || storedTask?.status !== "queued");
-      // The account link follows only a result this pass accepts, and only once it has committed.
+      let termsCurrent = true;
+      // The account link follows only a result this pass accepts, and only once it has committed. A
+      // call with outdated terms is repeated, and the link then follows the repeated one.
       const accepted = (result: MutationResult["result"]): SyncPhaseOutcome => {
         const rebind =
-          finished && !givenUp && !ctx.signal.aborted ? findRebinding(finished) : undefined;
+          finished && termsCurrent && !givenUp && !ctx.signal.aborted
+            ? findRebinding(finished)
+            : undefined;
         return rebind ? { status: "active", result, rebind } : { status: "active", result };
       };
       if (levelItemId !== undefined && (grant.status !== "active" || !levelItem || givenUp)) {
@@ -1782,6 +1775,7 @@ export async function executeSyncGrant(
             JSON.stringify(finished.plan.options?.devices ?? null) !==
               JSON.stringify(devices ?? null))
         ) {
+          termsCurrent = false;
           await enqueueSyncRaceReconcile(trx, deps.outbox, grant.id, task.id, ctx.attempt);
         }
         if (finished.plan.kind === "grant" && !levelItem) {
@@ -1981,7 +1975,7 @@ export async function executeSyncGrant(
   // and the next one takes the current set again in order. The result is committed by now, so a
   // link that cannot follow it is reported and does not fail the task.
   async function followRebinding(db: DopuskDatabase, rebinding: Rebinding): Promise<void> {
-    const options = { clock: ctx.clock, secretValues };
+    const options = { clock: ctx.clock, secretValues, signal: ctx.signal };
     try {
       for (let attempt = 1; ; attempt += 1) {
         try {
@@ -2008,10 +2002,37 @@ export async function executeSyncGrant(
     }
   }
 
-  async function runPlan(
+  // The account a call for `account` reaches, or null when the system has none; the call is then
+  // held to that exact ID. An address says whom the system holds now, not whose account it is: a
+  // call for an account of another person is refused, and the claim keeps the owner until it ends.
+  async function claimOwnedAccount(
+    db: DopuskDatabase,
+    connector: Connector,
+    account: ConnectorAccount,
+    owner: AccountOwner,
+  ): Promise<ConnectorAccount | null> {
+    if (!connector.resolveAccount) return account;
+    const resolved = await connector.resolveAccount(account);
+    const externalId = resolved?.externalId ?? account.externalId;
+    const claim = { taskId: task.id, attempt: ctx.attempt, externalId, ...owner };
+    await claimExternalAccountTarget(db, claim, ctx.clock);
+    if (!resolved) return null;
+    // Under its own ID the stored login stays part of the connector's protection check.
+    return heldAccount(account, externalId === account.externalId ? account : resolved);
+  }
+
+  async function releaseClaim(db: DopuskDatabase): Promise<void> {
+    try {
+      await releaseExternalAccountTarget(db, task.id, ctx.attempt);
+    } catch {
+      // The claim ends with the task or its term, and the result of the call matters more.
+    }
+  }
+
+  async function settlePlan(
     plan: ConnectorPlan,
     db: DopuskDatabase,
-    onSecretRejected: SyncGrantDeps["onSecretRejected"] = deps.onSecretRejected,
+    onSecretRejected: SyncGrantDeps["onSecretRejected"],
   ): Promise<SyncPhaseOutcome> {
     let mutation: MutationResult;
     let provisioned: ServiceAccountResult | undefined;
@@ -2030,7 +2051,7 @@ export async function executeSyncGrant(
     } else {
       let account: ConnectorAccount | null;
       try {
-        account = await resolveOwnedAccount(db, plan.connector, plan.account, {
+        account = await claimOwnedAccount(db, plan.connector, plan.account, {
           systemId: plan.target.entitlement.system_id,
           personId: plan.target.grant.person_id,
         });
@@ -2048,11 +2069,9 @@ export async function executeSyncGrant(
           // A lookup that found nobody is not repeated by the grant itself.
           const requested: ConnectorAccount = account ?? { ...plan.account, exactIdOnly: true };
           mutation = await plan.connector.grant(requested, plan.externalRef, plan.options);
-          // A call for the resolved ID does not report it again.
-          if (requested.externalId !== plan.account.externalId) {
-            const resolvedAccount = mutation.resolvedAccount ?? plainAccount(requested);
-            mutation = { ...mutation, resolvedAccount };
-          }
+          // A call for an exact ID names the account only when it reached another one.
+          const resolvedAccount = heldAccount(requested, mutation.resolvedAccount);
+          mutation = { ...mutation, resolvedAccount };
         }
       } catch (error) {
         await onSecretRejected?.(plan.target.entitlement.system_code, error);
@@ -2089,6 +2108,8 @@ export async function executeSyncGrant(
               target,
               {
                 plan,
+                // Without an account the lost call may have invited one under an unknown ID, which
+                // the compensation has to look up again.
                 mutation: { result: "changed", ...(account ? { resolvedAccount: account } : {}) },
               },
               target.grant.status,
@@ -2113,8 +2134,28 @@ export async function executeSyncGrant(
     const outcome = await phase({ plan, mutation, provisioned }, db, true);
     if (!("rebind" in outcome)) return outcome;
     const { rebind, ...settled } = outcome;
-    await followRebinding(db, rebind);
+    // The attempt can time out while its Phase 2 commits, and the queue then drops its result.
+    if (!ctx.signal.aborted) await followRebinding(db, rebind);
     return settled;
+  }
+
+  async function runPlan(
+    plan: ConnectorPlan,
+    db: DopuskDatabase,
+    onSecretRejected: SyncGrantDeps["onSecretRejected"] = deps.onSecretRejected,
+  ): Promise<SyncPhaseOutcome> {
+    if (plan.kind === "service" || !plan.connector.resolveAccount) {
+      return settlePlan(plan, db, onSecretRejected);
+    }
+    const linked = plan.target.account;
+    const previousIds = linked ? await loadPreviousExternalIds(db, linked.id) : [];
+    const account = withPreviousExternalIds(plan.account, previousIds);
+    try {
+      return await settlePlan({ ...plan, account }, db, onSecretRejected);
+    } finally {
+      // Not before the link has followed the grant: until then the account it reached is free.
+      await releaseClaim(db);
+    }
   }
 
   async function finishCompensation(
@@ -2125,11 +2166,13 @@ export async function executeSyncGrant(
     if (!("compensation" in outcome)) return outcome;
     const { connector, account, externalRef, systemCode, owner } = outcome.compensation;
     try {
-      const reached = await resolveOwnedAccount(db, connector, account, owner);
+      const reached = await claimOwnedAccount(db, connector, account, owner);
       if (reached) await connector.revoke(reached, externalRef);
     } catch (error) {
       await onSecretRejected?.(systemCode, error);
       convertToTaskError(error, secretValues);
+    } finally {
+      if (connector.resolveAccount) await releaseClaim(db);
     }
     await runTransaction(db, async (trx) => {
       await lockSyncGrant(trx, task.grantId);

@@ -130,13 +130,22 @@ export class SentryClient {
     );
   }
 
-  member(memberId: string): Promise<SentryMember | undefined> {
-    if (!/^[1-9]\d{0,18}$/.test(memberId)) return Promise.resolve(undefined);
-    return this.optional(
+  async member(memberId: string): Promise<SentryMember | undefined> {
+    if (!/^[1-9]\d{0,18}$/.test(memberId)) return undefined;
+    const member = await this.optional(
       this.path(["organizations", this.org, "members", memberId]),
       memberSchema,
       "account_missing",
     );
+    // The ID goes into the calls that follow, so another member's must not take its place.
+    if (member && member.id !== memberId) {
+      throw new ConnectorError(
+        "permanent",
+        "email_mismatch",
+        `Sentry returned member ${member.id} instead of requested ${memberId}`,
+      );
+    }
+    return member;
   }
 
   // Members are matched by their lowercased address; a duplicate invite does not hide the accepted one.

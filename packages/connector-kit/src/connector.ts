@@ -63,8 +63,8 @@ export interface ConnectorAccount {
   readonly login?: string;
   // Caller already resolved the exact ID; the connector must not fall back to another lookup.
   readonly exactIdOnly?: true;
-  // Original stored external ID before resolution so protectedAccounts still matches it.
-  readonly previousExternalId?: string;
+  // Every ID the account was stored under before, so protectedAccounts still matches them.
+  readonly previousExternalIds?: readonly string[];
 }
 
 export interface ConnectorPerson {
@@ -192,6 +192,7 @@ export interface GrantOptions {
 }
 
 // `resolvedAccount` names the account a `grant` reached when the requested ID no longer exists.
+// `accountMissing` tells an account the system no longer has from one that lacks the access.
 export type MutationResult =
   | {
       readonly result: "changed";
@@ -201,6 +202,7 @@ export type MutationResult =
   | {
       readonly result: "already";
       readonly resolvedAccount?: ConnectorAccount;
+      readonly accountMissing?: true;
     };
 
 export interface DirectRoleRemovalRemaining {
@@ -263,8 +265,9 @@ export interface Connector<TRef extends ExternalRef = ExternalRef> {
   listMembers(object: string): Promise<readonly ExternalMember[]>;
   grant(account: ConnectorAccount, ref: TRef, options?: GrantOptions): Promise<MutationResult>;
   revoke(account: ConnectorAccount, ref: TRef): Promise<MutationResult>;
-  // Read only: the account a call for `account` would reach, by its ID or by the connector's own
-  // fallback. Null when there is none; an ambiguous fallback throws `email_mismatch`.
+  // Read only: the account a call for `account` would reach, by its ID or, unless `exactIdOnly` is
+  // set, by the connector's own fallback. Null when there is none; an ambiguous fallback throws
+  // `email_mismatch`.
   resolveAccount?(account: ConnectorAccount): Promise<ConnectorAccount | null>;
   ensureAccount?(person: ConnectorPerson): Promise<AccountResult>;
   disableAccount?(account: ConnectorAccount): Promise<MutationResult>;
