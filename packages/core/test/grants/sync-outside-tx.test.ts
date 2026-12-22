@@ -24,6 +24,7 @@ import {
   revokeGrant,
   type SyncGrantDeps,
 } from "../../src/grants";
+import { reconcileFailedSync } from "../../src/grants/sync";
 import { recalculateOffboardingStatus } from "../../src/offboarding";
 import { createOutbox, enqueueOutboxTask, type OutboxTaskFor, TaskError } from "../../src/outbox";
 import { grantLocksHeldBy, holdTransaction, openNamedDb, waitForLockWait } from "../locks";
@@ -5165,5 +5166,267 @@ it("restores a descendant when the same parent revocation task is delivered agai
     first.release.open();
     second.release.open();
     await Promise.allSettled([earlier, later]);
+  }
+}, 20_000);
+
+it("repairs a level change call that lands after a newer level change", async () => {
+  const slug = "sync-level-late";
+  const holder = await seedHolder(slug);
+  const grant = await holder.seedGrant(slug, `group:${slug}`, "active");
+  const entered = gate();
+  const mayApply = gate();
+  let externalLevel: string | undefined;
+  class LateLevelConnector extends FakeConnector {
+    override async grant(_account: ConnectorAccount, _ref: ExternalRef, options?: GrantOptions) {
+      if (options?.level === "guest") {
+        entered.open();
+        await mayApply.opened;
+        externalLevel = options.level;
+        throw new ConnectorError("retryable", "system_unavailable", "lost response");
+      }
+      externalLevel = options?.level;
+      return { result: "changed" as const };
+    }
+  }
+  const connector = new LateLevelConnector();
+  const deps: SyncGrantDeps = {
+    resolveConnector: () => connector,
+    outbox: createOutbox({ boss }),
+    notify: async () => {},
+    reconcileConfig: { systems: [] },
+  };
+  const ran = new Set<string>();
+  const oldTask = await approveLevelChange(holder.personId, grant, "guest");
+  const old = executeSyncGrant(directContext(), oldTask, deps).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  try {
+    await Promise.race([entered.opened, old]);
+    // The attempt timed out: the queue fails the task and its handler closes the change.
+    await tdb.appDb
+      .updateTable("outbox_task")
+      .set({ status: "failed", finished_at: clock.now() })
+      .where("id", "=", oldTask.id)
+      .execute();
+    await tdb.appDb.transaction().execute(async (trx) => {
+      await reconcileFailedSync(trx, oldTask, deps.outbox);
+      await failSyncGrant(
+        trx,
+        oldTask,
+        { kind: "retryable", message: "Task attempt aborted after timeout" },
+        { notify: async () => {} },
+        { clock },
+      );
+    });
+    const newTask = await approveLevelChange(holder.personId, grant, "reporter");
+    await executeSyncGrant(directContext(), newTask, deps);
+    await runQueuedTasks(oldTask, grant.grantId, "reconcile-sync", deps, ran);
+    expect(externalLevel).toBe("reporter");
+
+    mayApply.open();
+    expect(await old).toBeInstanceOf(TaskError);
+    expect(externalLevel).toBe("guest");
+    const repairs = await runQueuedTasks(oldTask, grant.grantId, "reconcile-sync", deps, ran);
+    expect(repairs).toEqual([`sync_grant:${grant.grantId}:reconcile-sync:${oldTask.id}:1`]);
+    expect(externalLevel).toBe("reporter");
+    expect(await levelOf(grant.grantId)).toBe("reporter");
+  } finally {
+    mayApply.open();
+    await Promise.allSettled([old]);
+  }
+}, 20_000);
+
+it.each(["timed out", "delivered again"] as const)(
+  "does not store a level change from an attempt the queue discarded, %s",
+  async (loss) => {
+    const slug = `sync-level-${loss.replaceAll(" ", "-")}`;
+    const holder = await seedHolder(slug);
+    const grant = await holder.seedGrant(slug, `group:${slug}`, "active");
+    const task = await approveLevelChange(holder.personId, grant, "reporter");
+    const attempt = new AbortController();
+    class DiscardedConnector extends FakeConnector {
+      override async grant() {
+        if (loss === "timed out") {
+          attempt.abort();
+        } else {
+          // A redelivery claims the row with the next attempt number while this call is in flight.
+          await tdb.appDb
+            .updateTable("outbox_task")
+            .set({ attempts: 2 })
+            .where("id", "=", task.id)
+            .execute();
+        }
+        return { result: "changed" as const };
+      }
+    }
+    const connector = new DiscardedConnector();
+    const deps: SyncGrantDeps = {
+      resolveConnector: () => connector,
+      outbox: createOutbox({ boss }),
+      notify: async () => {},
+      reconcileConfig: { systems: [] },
+    };
+
+    expect(
+      await executeSyncGrant({ ...directContext(), signal: attempt.signal }, task, deps),
+    ).toEqual({ status: "active", result: "noop" });
+
+    expect(await levelOf(grant.grantId)).toBe("developer");
+    const item = await tdb.appDb
+      .selectFrom("request_item")
+      .select("status")
+      .where("grant_id", "=", grant.grantId)
+      .executeTakeFirstOrThrow();
+    expect(item.status).toBe("approved");
+    const repairs = await queuedTasks(grant.grantId, "reconcile-sync");
+    expect(repairs.map((row) => row.idempotency_key)).toEqual([
+      `sync_grant:${grant.grantId}:reconcile-sync:${task.id}:1`,
+    ]);
+    const stored = await tdb.appDb
+      .selectFrom("outbox_task")
+      .select("payload")
+      .where("id", "=", task.id)
+      .executeTakeFirstOrThrow();
+    // The intent now belongs to the newer delivery, whose call may still be in flight.
+    expect(stored.payload).toEqual(
+      loss === "delivered again" ? { syncGrantIntent: expect.anything() } : {},
+    );
+  },
+  20_000,
+);
+
+it("queues one repair for a level change the system keeps refusing", async () => {
+  const slug = "sync-level-down";
+  const holder = await seedHolder(slug);
+  const grant = await holder.seedGrant(slug, `group:${slug}`, "active");
+  const task = await approveLevelChange(holder.personId, grant, "reporter");
+  class DownConnector extends FakeConnector {
+    override async grant(): Promise<never> {
+      throw new ConnectorError("retryable", "system_unavailable", "unavailable");
+    }
+  }
+  const connector = new DownConnector();
+  const deps: SyncGrantDeps = {
+    resolveConnector: () => connector,
+    outbox: createOutbox({ boss }),
+    notify: async () => {},
+    reconcileConfig: { systems: [] },
+  };
+
+  await expect(executeSyncGrant(directContext(), task, deps)).rejects.toBeInstanceOf(TaskError);
+  expect(await queuedTasks(grant.grantId, "reconcile-sync")).toEqual([]);
+
+  const lastAttempt = directContext({ attempt: 4, retryCount: 3 });
+  await expect(executeSyncGrant(lastAttempt, task, deps)).rejects.toBeInstanceOf(TaskError);
+  const [repair] = await queuedTasks(grant.grantId, "reconcile-sync");
+  if (!repair) throw new Error("Missing repair task");
+  expect(repair.idempotency_key).toBe(`sync_grant:${grant.grantId}:reconcile-sync:${task.id}:4`);
+
+  // The repair sends what the grant holds, so its own failure queues nothing more.
+  await expect(
+    executeSyncGrant(
+      lastAttempt,
+      { ...task, id: repair.id, idempotencyKey: repair.idempotency_key, payload: repair.payload },
+      deps,
+    ),
+  ).rejects.toBeInstanceOf(TaskError);
+  expect(await queuedTasks(grant.grantId, "reconcile-sync")).toHaveLength(1);
+}, 20_000);
+
+it("lets the failure handler and a late error of one sync finish without a deadlock", async () => {
+  const slug = "sync-order-lock";
+  const holder = await seedHolder(slug);
+  const grant = await holder.seedGrant(slug, `group:${slug}`, "active");
+  const task = await enqueueSyncTask(grant.grantId, `sync_grant:${grant.grantId}:update:old`);
+  const entered = gate();
+  const mayFail = gate();
+  class LostConnector extends FakeConnector {
+    override async grant(): Promise<never> {
+      entered.open();
+      await mayFail.opened;
+      throw new ConnectorError("retryable", "system_unavailable", "lost response");
+    }
+  }
+  const connector = new LostConnector();
+  const outbox = createOutbox({ boss });
+  const deps: SyncGrantDeps = {
+    resolveConnector: () => connector,
+    outbox,
+    notify: async () => {},
+    reconcileConfig: { systems: [] },
+  };
+  const syncDb = openNamedDb(tdb.appUrl, "sync-order-sync");
+  const handlerDb = openNamedDb(tdb.appUrl, "sync-order-handler");
+  const lastAttempt = { ...directContext({ attempt: 4, retryCount: 3 }), db: syncDb };
+  const sync = executeSyncGrant(lastAttempt, task, deps).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  const rowLocked = gate();
+  const mayHandle = gate();
+  let handled: Promise<void> | undefined;
+  try {
+    await Promise.race([entered.opened, sync]);
+    // The terms move on, and the queue times the attempt out while its call is still in flight.
+    await tdb.appDb
+      .updateTable("access_grant")
+      .set({ level: "reporter" })
+      .where("id", "=", grant.grantId)
+      .execute();
+    await tdb.appDb
+      .updateTable("outbox_task")
+      .set({ status: "failed", finished_at: clock.now() })
+      .where("id", "=", task.id)
+      .execute();
+    // As the queue's failure handler does: the task row first, then the grant.
+    handled = handlerDb.transaction().execute(async (trx) => {
+      await trx
+        .selectFrom("outbox_task")
+        .select("id")
+        .where("id", "=", task.id)
+        .forUpdate()
+        .skipLocked()
+        .executeTakeFirstOrThrow();
+      rowLocked.open();
+      await mayHandle.opened;
+      await reconcileFailedSync(trx, task, outbox);
+    });
+    await Promise.race([rowLocked.opened, handled]);
+    mayFail.open();
+    let settled = false;
+    void sync.then(() => {
+      settled = true;
+    });
+    expect(
+      await waitForLockWait({
+        observer: tdb.ownerDb,
+        waiter: "sync-order-sync",
+        blocker: "sync-order-handler",
+        settled: () => settled,
+      }),
+    ).toBe("waited");
+    mayHandle.open();
+    await handled;
+    const error = await sync;
+    expect(error).toBeInstanceOf(TaskError);
+    expect(error).toMatchObject({ kind: "retryable" });
+    // One repair from each side: the handler ran before the call landed, the error path after.
+    const repairs = await queuedTasks(grant.grantId, "reconcile-sync");
+    expect(repairs.map((row) => row.idempotency_key)).toEqual([
+      `sync_grant:${grant.grantId}:reconcile-sync:${task.id}:0`,
+      `sync_grant:${grant.grantId}:reconcile-sync:${task.id}:4`,
+    ]);
+    const stored = await tdb.appDb
+      .selectFrom("outbox_task")
+      .select("payload")
+      .where("id", "=", task.id)
+      .executeTakeFirstOrThrow();
+    expect(stored.payload).toEqual({});
+  } finally {
+    mayHandle.open();
+    mayFail.open();
+    await Promise.allSettled([sync, handled]);
+    await Promise.all([syncDb.destroy(), handlerDb.destroy()]);
   }
 }, 20_000);

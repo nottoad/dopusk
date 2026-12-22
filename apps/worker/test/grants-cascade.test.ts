@@ -27,7 +27,13 @@ class CascadingConnector extends FakeConnector {
 }
 
 // One database for the file; each test keeps to its own system.
-const systemCodes = ["gitlab", "gitlab-late", "gitlab-repair", "gitlab-replaced"] as const;
+const systemCodes = [
+  "gitlab",
+  "gitlab-late",
+  "gitlab-repair",
+  "gitlab-replaced",
+  "gitlab-skipped",
+] as const;
 const clock = new ManualClock("2026-10-01T10:00:00.000Z");
 let tdb: TestDatabase;
 let boss: PgBoss;
@@ -69,6 +75,10 @@ beforeAll(async () => {
           reconcileCeiling: "observe",
           connection: { baseUrl: `https://${code}.example.com` },
         })),
+        notify: {
+          channels: [{ name: "test-log", adapter: "log" }],
+          routes: { "drift.regrant_failed": "test-log" },
+        },
       }),
     },
   );
@@ -449,4 +459,88 @@ it("leaves the reconcile of a replacement grant within the ceiling", async () =>
     reason: "system_ceiling",
   });
   expect(connector.memberships.get(childPath)?.has(externalId)).toBe(false);
+}, 60_000);
+
+it("records the final failure of a repair although a newer sync was skipped", async () => {
+  const connector = treeConnector({});
+  connector.grant = async () => {
+    throw new ConnectorError("retryable", "system_unavailable", "unavailable");
+  };
+  const stand = await createStand("gitlab-skipped", connector);
+  const { db, ctx, handler, outbox, readTask } = stand;
+  const child = await stand.seedGrant(childPath, "active");
+  const enqueueKeyed = (idempotencyKey: string) =>
+    db
+      .transaction()
+      .execute((trx) =>
+        outbox.enqueue(trx, { operation: "sync_grant", grantId: child.id, idempotencyKey }),
+      );
+  const repair = await enqueueKeyed(`sync_grant:${child.id}:reconcile-sync:1:1`);
+  const newer = await enqueueKeyed(`sync_grant:${child.id}:reconcile:${repair.id}`);
+  await stand.findMissingMembership();
+
+  const readDrift = () =>
+    db
+      .selectFrom("drift_event")
+      .select(["id", "last_error"])
+      .where("grant_id", "=", child.id)
+      .where("kind", "=", "missing")
+      .executeTakeFirstOrThrow();
+  const failures = () =>
+    db
+      .selectFrom("audit_event")
+      .select("details")
+      .where("action", "=", "grant.failed")
+      .where("object_id", "=", child.id)
+      .execute();
+  const settleNewer = (result: unknown) =>
+    db
+      .updateTable("outbox_task")
+      .set({ status: "done", result: JSON.stringify(result), finished_at: clock.now() })
+      .where("id", "=", newer.id)
+      .execute();
+  const runFailureHandler = async () => {
+    const failed = await readTask(repair.id);
+    await db.transaction().execute(async (trx) => {
+      await handler.onFailure?.(
+        trx,
+        failed,
+        { kind: "retryable", message: "unavailable" },
+        { clock },
+      );
+    });
+  };
+
+  await expect(
+    handler.execute(await readTask(repair.id), { ...ctx, retryCount: 3 }),
+  ).rejects.toMatchObject({ kind: "retryable" });
+  await db
+    .updateTable("outbox_task")
+    .set({ status: "failed", finished_at: clock.now() })
+    .where("id", "=", repair.id)
+    .execute();
+
+  // A newer sync that is still queued, or has run, stands in for the failed repair.
+  await runFailureHandler();
+  await settleNewer({ status: "active", result: "already" });
+  await runFailureHandler();
+  expect(await failures()).toEqual([]);
+  expect((await readDrift()).last_error).toBeNull();
+
+  const skipped = await handler.execute(await readTask(newer.id), ctx);
+  expect(skipped).toEqual({ status: "skipped", result: "noop", reason: "system_ceiling" });
+  await settleNewer(skipped);
+  await runFailureHandler();
+
+  expect((await failures()).map((row) => row.details)).toEqual([
+    expect.objectContaining({ operation: "regrant", reason: "system_unavailable" }),
+  ]);
+  const drift = await readDrift();
+  expect(drift.last_error).toBe("system_unavailable");
+  const notices = await db
+    .selectFrom("notification")
+    .select("event")
+    .where("dedupe_key", "=", `drift.regrant_failed:${drift.id}`)
+    .execute();
+  expect(notices).toEqual([{ event: "drift.regrant_failed" }]);
 }, 60_000);
