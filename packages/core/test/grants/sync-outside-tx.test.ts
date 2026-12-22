@@ -6784,7 +6784,7 @@ it("compensates a lost call when the grant is withdrawn before the next one", as
   }
 }, 20_000);
 
-async function setStatus(grantId: string, status: "revoking" | "revoked") {
+async function setStatus(grantId: string, status: "revoking" | "revoked" | "failed") {
   await tdb.ownerDb
     .updateTable("access_grant")
     .set({ status, revoked_at: status === "revoked" ? clock.now() : null })
@@ -7031,6 +7031,252 @@ it.each(["cascade:1", "reconcile-sync:1:1"] as const)(
         `sync_grant:${grantId}:compensate:${task.id}:2:1`,
       ]);
       expect(revoked).toEqual([{ externalId: slug, exactIdOnly: true }]);
+    } finally {
+      await lossy.finish();
+    }
+  },
+  20_000,
+);
+
+async function passTerm(grantId: string) {
+  await tdb.ownerDb
+    .updateTable("access_grant")
+    .set({
+      valid_from: new Date(clock.now().getTime() - 172_800_000),
+      expires_at: new Date(clock.now().getTime() - 86_400_000),
+    })
+    .where("id", "=", grantId)
+    .execute();
+}
+
+// What an expiry outside enforce leaves of a grant: closed in the database, its access untouched.
+async function expireLocally(slug: string, grantId: string, mode: "observe" | "off") {
+  await tdb.ownerDb
+    .updateTable("entitlement")
+    .set({ reconcile_mode: mode })
+    .where("code", "=", slug)
+    .execute();
+  await tdb.ownerDb
+    .updateTable("access_grant")
+    .set({ status: "revoked", revoke_reason: "expired", revoked_at: clock.now() })
+    .where("id", "=", grantId)
+    .execute();
+}
+
+function queueCompensation(grantId: string, slug: string, externalId: string) {
+  return tdb.appDb.transaction().execute((trx) =>
+    enqueueOutboxTask(trx, boss, {
+      operation: "sync_grant",
+      grantId,
+      idempotencyKey: `sync_grant:${grantId}:compensate:1:1:1`,
+      payload: {
+        compensation: true,
+        externalId,
+        exactIdOnly: true,
+        previousExternalIds: [],
+        externalRef: { object: `group:${slug}` },
+        service: false,
+      },
+    }),
+  );
+}
+
+it.each(["observe", "off"] as const)(
+  "revokes the account the person left, and not the linked one, after a local expiry, %s",
+  async (mode) => {
+    const slug = `sync-lost-expired-${mode}`;
+    const linkedId = `${slug}-linked`;
+    const lossy = await seedLossyGrant(slug, new Set([slug, linkedId]), "cascade:1");
+    const { grantId, task, revoked } = lossy;
+    try {
+      await lossy.loseWorker(1);
+      await lossy.relink(linkedId);
+      await passTerm(grantId);
+      expect(await lossy.deliver(2)).toEqual({ status: "active", result: "noop" });
+      await queueCompensation(grantId, slug, linkedId);
+      // The expiry comes before either compensation has run.
+      await expireLocally(slug, grantId, mode);
+      expect(await lossy.runCompensations()).toEqual([
+        `sync_grant:${grantId}:compensate:${task.id}:2:1`,
+        `sync_grant:${grantId}:compensate:1:1:1`,
+      ]);
+      expect(revoked).toEqual([{ externalId: slug, exactIdOnly: true }]);
+      expect(await statusOf(grantId)).toBe("revoked");
+    } finally {
+      await lossy.finish();
+    }
+  },
+  20_000,
+);
+
+it.each(["before the retry", "during the call", "noticed after the call"] as const)(
+  "compensates the account the person left when a local expiry ends the task, %s",
+  async (moment) => {
+    const slug = `sync-expired-${moment.replaceAll(" ", "-")}`;
+    const linkedId = `${slug}-linked`;
+    const lossy = await seedLossyGrant(slug, new Set([slug, linkedId]));
+    const { grantId, task, revoked } = lossy;
+    const retried = moment === "before the retry";
+    const expire = async () => {
+      await lossy.relink(linkedId);
+      if (moment === "noticed after the call") await passTerm(grantId);
+      else await expireLocally(slug, grantId, "observe");
+    };
+    try {
+      if (retried) {
+        await lossy.loseWorker(1);
+        await expire();
+      }
+      const outcome = await (retried ? lossy.deliver(2) : lossy.deliverDuring(1, expire));
+      expect(outcome).toEqual({ status: "revoked", result: "noop" });
+      expect(await payloadOf(task.id)).not.toHaveProperty("syncGrantIntent");
+      expect(await lossy.runCompensations()).toEqual([
+        `sync_grant:${grantId}:compensate:${task.id}:${retried ? 2 : 1}:1`,
+      ]);
+      expect(revoked).toEqual([{ externalId: slug, exactIdOnly: true }]);
+      expect(await statusOf(grantId)).toBe("revoked");
+    } finally {
+      await lossy.finish();
+    }
+  },
+  20_000,
+);
+
+it.each([
+  ["recovery", "present"],
+  ["recovery", "gone"],
+  ["compensation", "present"],
+  ["compensation", "gone"],
+] as const)(
+  "leaves a withdrawal open when the person has no linked account any more, %s, %s",
+  async (path, member) => {
+    const slug = `sync-unlinked-${path}-${member}`;
+    const members = new Set([slug]);
+    const lossy = await seedLossyGrant(slug, members);
+    const { grantId, revoked } = lossy;
+    const held = { externalId: slug, exactIdOnly: true };
+    const revocations = () =>
+      tdb.appDb
+        .selectFrom("audit_event")
+        .select("id")
+        .where("action", "=", "grant.revoked")
+        .where("object_id", "=", grantId)
+        .execute();
+    try {
+      await lossy.loseWorker(1);
+      await tdb.ownerDb
+        .updateTable("external_account")
+        .set({ person_id: null })
+        .where("external_id", "=", slug)
+        .execute();
+      if (member === "gone") members.delete(slug);
+      await setStatus(grantId, "revoking");
+      if (path === "recovery") {
+        expect(await lossy.deliver(2)).toEqual({ status: "revoking", result: "noop" });
+      } else {
+        await queueCompensation(grantId, slug, slug);
+        expect(await lossy.runCompensations()).toHaveLength(1);
+      }
+      expect(revoked).toEqual(member === "present" ? [held] : []);
+      expect(await statusOf(grantId)).toBe("revoking");
+      expect(await revocations()).toEqual([]);
+
+      expect(await lossy.runRevocation()).toEqual({ status: "revoked", result: "already" });
+      expect(await revocations()).toHaveLength(1);
+    } finally {
+      await lossy.finish();
+    }
+  },
+  20_000,
+);
+
+it.each([
+  ["invitation", "email_mismatch"],
+  ["invitation", "protected_account"],
+  ["grant", "system_denied"],
+  ["grant", "role_missing"],
+] as const)(
+  "compensates after a permanent error only a call that may have written, %s, %s",
+  async (call, code) => {
+    const slug = `sync-permanent-${code.replaceAll("_", "-")}`;
+    const linkedId = `${slug}-linked`;
+    const invites = call === "invitation";
+    const written = code === "email_mismatch" || code === "system_denied";
+    const lossy = await seedLossyGrant(slug, new Set(invites ? [linkedId] : [slug, linkedId]));
+    const { grantId, task, revoked, deps } = lossy;
+    try {
+      await expect(
+        lossy.deliverDuring(1, async () => {
+          throw new ConnectorError("permanent", code, "Refused");
+        }),
+      ).rejects.toMatchObject({ kind: "permanent", code });
+      const target = invites
+        ? { externalId: slug, login: `${slug}@example.com`, exactIdOnly: false }
+        : { externalId: slug, exactIdOnly: true };
+      const payload = await payloadOf(task.id);
+      if (written) expect(payload).toMatchObject({ syncGrantIntent: { account: target } });
+      else expect(payload).not.toHaveProperty("syncGrantIntent.account");
+
+      await lossy.relink(linkedId);
+      await tdb.appDb.transaction().execute(async (trx) => {
+        await reconcileFailedSync(trx, task, deps.outbox);
+        const failure = { kind: "permanent" as const, code, message: "Refused" };
+        await failSyncGrant(trx, task, failure, deps, { clock });
+      });
+      expect(await statusOf(grantId)).toBe("failed");
+      expect(await lossy.runCompensations()).toHaveLength(written ? 1 : 0);
+      const reached = invites ? `${slug}-invited` : slug;
+      expect(revoked.map(({ externalId }) => externalId)).toEqual(written ? [reached] : []);
+    } finally {
+      await lossy.finish();
+    }
+  },
+  20_000,
+);
+
+it.each([
+  ["answer", "linked"],
+  ["answer", "linked by address"],
+  ["answer", "left"],
+  ["error", "linked"],
+  ["error", "left"],
+  ["lost worker", "linked"],
+  ["lost worker", "left"],
+] as const)(
+  "takes back from a failed grant only an account the link does not lead to, %s, %s",
+  async (end, account) => {
+    const slug = `sync-late-failed-${end}-${account}`.replaceAll(" ", "-");
+    const linkedId = `${slug}-linked`;
+    const byAddress = account === "linked by address";
+    const lossy = await seedLossyGrant(slug, new Set(byAddress ? [] : [slug, linkedId]));
+    const { grantId, revoked } = lossy;
+    const held = { externalId: slug, exactIdOnly: true };
+    // Another attempt has failed for good meanwhile.
+    const fail = async () => {
+      if (account === "left") await lossy.relink(linkedId);
+      await setStatus(grantId, "failed");
+    };
+    try {
+      if (byAddress) await lossy.readdress();
+      if (end === "error") {
+        await expect(
+          lossy.deliverDuring(1, async () => {
+            await fail();
+            throw new ConnectorError("retryable", "system_unavailable", "Response lost");
+          }),
+        ).rejects.toMatchObject({ kind: "retryable" });
+      } else {
+        if (end === "lost worker") {
+          await lossy.loseWorker(1);
+          await fail();
+        }
+        const outcome = await (end === "answer" ? lossy.deliverDuring(1, fail) : lossy.deliver(2));
+        expect(outcome).toEqual({ status: "failed", result: "noop" });
+      }
+      // That the link leads to an account by its address shows only in the system.
+      expect(await lossy.runCompensations()).toHaveLength(account === "linked" ? 0 : 1);
+      expect(revoked).toEqual(account === "left" ? [held] : []);
+      expect(await statusOf(grantId)).toBe("failed");
     } finally {
       await lossy.finish();
     }

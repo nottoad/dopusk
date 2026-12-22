@@ -80,6 +80,13 @@ import { cancelUndeliveredItems, type UndeliveredCancelReason } from "./undelive
 const SYSTEM_ACTOR: Actor = { kind: "system", login: "system" };
 const CONNECTOR_ERROR_REASON_SET: ReadonlySet<string> = new Set(connectorErrorReasonSchema.options);
 const EXPIRED_REVOKE_BUCKET_BOUNDARIES_SECONDS = [0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600];
+// The refusals a connector gives before it writes anything. Any other error may follow a write.
+const UNWRITTEN_REASONS: ReadonlySet<ConnectorErrorReason> = new Set([
+  "account_missing",
+  "email_missing",
+  "protected_account",
+  "role_missing",
+]);
 const MAX_REBIND_ATTEMPTS = 3;
 // A claimed call ends this long before its claim does, so that it sends nothing without one.
 const CLAIM_MARGIN_MS = 30_000;
@@ -313,8 +320,11 @@ type ConnectorPlan = {
   | {
       kind: "revoke";
       account: ConnectorAccount;
-      // Set while a live grant keeps the linked account: the IDs that account may have.
+      // Set while the linked account is not to be revoked: the IDs that account may have.
       keptIds?: readonly string[];
+      // Whether a live grant keeps it. When the link has no address, a grant goes to the one of the
+      // person, and a revocation does not.
+      keptByLiveGrant?: boolean;
     }
   | {
       kind: "grant";
@@ -1319,17 +1329,40 @@ export async function executeSyncGrant(
     );
   }
 
+  // Outside enforce an expiry closes the grant in the database and revokes nothing by the link.
+  function expiresLocally({ grant, entitlement }: SyncTarget): boolean {
+    return (
+      (grant.status === "revoking" || grant.status === "revoked") &&
+      grant.revoke_reason === "expired" &&
+      getGrantExpiryMode(entitlement, deps.reconcileConfig) !== "enforce"
+    );
+  }
+
+  // Whether the linked account keeps its access although the grant is not live. A failed grant has
+  // it until it is retried or closed.
+  function leavesLinkedAccount(target: SyncTarget): boolean {
+    return target.grant.status === "failed" || expiresLocally(target);
+  }
+
   async function compensate(
     trx: Transaction<DB>,
     target: SyncTarget,
     finished: ConnectorFinished,
     status: "revoking" | "revoked" | "failed",
   ): Promise<SyncPhaseOutcome> {
+    const local = expiresLocally(target);
     if (
-      status !== "failed" &&
-      target.grant.revoke_reason === "expired" &&
-      getGrantExpiryMode(target.entitlement, deps.reconcileConfig) !== "enforce"
+      finished.plan.kind === "grant" &&
+      (local || (await reconcileReplacement(trx, target)) || status === "failed")
     ) {
+      const reached = finished.mutation.resolvedAccount ?? finished.plan.account;
+      if (!isReachedByLink(target, reached)) {
+        const { external_ref: externalRef } = finished.plan.target.entitlement;
+        await compensateAccounts(trx, [reached], externalRef);
+      }
+      if (!local) return { status, result: "noop" };
+    }
+    if (local) {
       if (status === "revoking") {
         await transitionExpiredGrant(
           trx,
@@ -1344,14 +1377,6 @@ export async function executeSyncGrant(
         );
       }
       return { status: "revoked", result: "noop" };
-    }
-    if (finished.plan.kind === "grant" && (await reconcileReplacement(trx, target))) {
-      const reached = finished.mutation.resolvedAccount ?? finished.plan.account;
-      if (!isReachedByLink(target, reached)) {
-        const { external_ref: externalRef } = finished.plan.target.entitlement;
-        await compensateAccounts(trx, [reached], externalRef);
-      }
-      return { status, result: "noop" };
     }
     const externalAccount =
       finished.plan.kind === "service"
@@ -1497,9 +1522,14 @@ export async function executeSyncGrant(
             // The last account on record is the one this call was made for.
             const others = (readPendingAccounts(intent) ?? []).slice(0, -1);
             const reached = finished.mutation.resolvedAccount ?? finished.plan.account;
+            const keepsLinked = leavesLinkedAccount(loaded);
             await compensateAccounts(
               trx,
-              others.filter((candidate) => !isReachedBy(candidate, reached)),
+              others.filter(
+                (candidate) =>
+                  !isReachedBy(candidate, reached) &&
+                  !(keepsLinked && isReachedByLink(loaded, candidate)),
+              ),
               intent.externalRef as Json,
               reached.externalId,
             );
@@ -1524,11 +1554,8 @@ export async function executeSyncGrant(
             .execute();
           if (grant.status !== "revoking") return { status: grant.status, result: "noop" };
         } else {
-          if (
-            grant.status !== "failed" &&
-            grant.revoke_reason === "expired" &&
-            getGrantExpiryMode(entitlement, deps.reconcileConfig) !== "enforce"
-          ) {
+          if (expiresLocally(loaded)) {
+            await handOverAccounts();
             if (grant.status === "revoking") {
               await transitionExpiredGrant(
                 trx,
@@ -1542,11 +1569,6 @@ export async function executeSyncGrant(
                 },
               );
             }
-            await trx
-              .updateTable("outbox_task")
-              .set({ payload: sql<Json>`payload - 'syncGrantIntent'` })
-              .where("id", "=", task.id)
-              .execute();
             return { status: "revoked", result: "noop" };
           }
           const pending = readPendingAccounts(intent);
@@ -1554,14 +1576,15 @@ export async function executeSyncGrant(
             throw new TaskError("permanent", "Invalid grant synchronization intent");
           }
           // This task revokes one account and queues a task for each other one. It takes the linked
-          // one, whose revocation settles the grant, unless a live grant of the person keeps it.
-          const replaced = await reconcileReplacement(trx, loaded);
+          // one, whose revocation settles the grant, unless a live grant of the person keeps it or
+          // this one has failed.
+          const kept = (await reconcileReplacement(trx, loaded)) || grant.status === "failed";
           const linkedId = currentAccount(loaded)?.externalId;
-          const own = replaced
+          const own = kept
             ? undefined
             : (pending.find(({ externalId }) => externalId === linkedId) ?? pending[0]);
           const others = pending.filter(
-            (candidate) => candidate !== own && (!replaced || !isReachedByLink(loaded, candidate)),
+            (candidate) => candidate !== own && (!kept || !isReachedByLink(loaded, candidate)),
           );
           await compensateAccounts(trx, others, intent.externalRef as Json);
           await updateIntent(trx, compensated, own && intentWithAccounts(intent, [own]));
@@ -1577,7 +1600,7 @@ export async function executeSyncGrant(
             };
           }
           // Without a call on record a revocation is still this task's to carry out.
-          if (replaced || grant.status !== "revoking") {
+          if (kept || grant.status !== "revoking") {
             return { status: grant.status as SyncGrantResult["status"], result: "noop" };
           }
         }
@@ -1615,10 +1638,9 @@ export async function executeSyncGrant(
         const compensationAccount = readStoredAccount(task.payload);
         if (!compensationAccount)
           throw new TaskError("permanent", "Invalid grant compensation account");
-        if (
-          grant.revoke_reason === "expired" &&
-          getGrantExpiryMode(entitlement, deps.reconcileConfig) !== "enforce"
-        ) {
+        const service = task.payload.service === true;
+        const linked = isReachedByLink(loaded, compensationAccount);
+        if (service ? expiresLocally(loaded) : linked && leavesLinkedAccount(loaded)) {
           if (grant.status === "revoking") {
             await transitionExpiredGrant(
               trx,
@@ -1633,15 +1655,17 @@ export async function executeSyncGrant(
             result: "noop",
           };
         }
-        // A live grant, be it this one, keeps the account it is on and no other. Which one that is
-        // may show only after the lookup. An active grant past its term leaves it to the expiry.
+        // A live grant, be it this one, keeps the account it is on and no other. So does one that
+        // leaves the linked account alone. Which one that is may show only after the lookup. An
+        // active grant past its term leaves it to the expiry.
         const { reachedExternalId } = task.payload;
         const elsewhere =
-          !finished &&
-          task.payload.service !== true &&
-          (typeof reachedExternalId === "string" || !isReachedByLink(loaded, compensationAccount));
+          !finished && !service && (typeof reachedExternalId === "string" || !linked);
+        const keptByLiveGrant =
+          elsewhere &&
+          (grant.status === "active" || (await findReplacement(trx, loaded)) !== undefined);
         const keptIds =
-          elsewhere && (grant.status === "active" || (await findReplacement(trx, loaded)))
+          keptByLiveGrant || (elsewhere && leavesLinkedAccount(loaded))
             ? [reachedExternalId, currentAccount(loaded)?.externalId].filter(
                 (id): id is string => typeof id === "string",
               )
@@ -1651,13 +1675,16 @@ export async function executeSyncGrant(
           (finished ? finished.revoked !== undefined : !elsewhere) &&
           (await reconcileReplacement(trx, loaded));
         const liveServiceAccount =
-          task.payload.service === true &&
+          service &&
           (await preserveLiveServiceAccount(trx, loaded, compensationAccount.externalId));
-        const settlesRevoking = finished?.plan.kind === "revoke" && grant.status === "revoking";
-        if (
-          !settlesRevoking &&
-          (finished || liveServiceAccount || (replacement && task.payload.service !== true))
-        ) {
+        // Only a revocation carried out on the linked account settles the grant. After any other
+        // end that is left to the task that was queued together with the revocation.
+        const settlesRevoking =
+          finished?.plan.kind === "revoke" &&
+          grant.status === "revoking" &&
+          (service ||
+            (finished.revoked !== undefined && isReachedByLink(loaded, finished.revoked)));
+        if (!settlesRevoking && (finished || liveServiceAccount || (replacement && !service))) {
           return { status: grant.status as SyncGrantResult["status"], result: "noop" };
         }
         if (!finished && !liveServiceAccount) {
@@ -1668,6 +1695,7 @@ export async function executeSyncGrant(
               externalRef: parseExternalRef(task.payload.externalRef as Json, entitlement.id),
               account: compensationAccount,
               keptIds,
+              keptByLiveGrant,
               target: loaded,
             },
           };
@@ -1722,7 +1750,12 @@ export async function executeSyncGrant(
         grant.status !== "revoking" &&
         (person.status === "disabled" ||
           (overdue && (levelItem !== undefined || grant.status === "pending")));
-      if (withdraws && !finished) await handOverAccounts();
+      // An expiry outside enforce closes the grant right here, and nothing that follows takes back
+      // what a late call of this task reached.
+      const closesHere =
+        person.status !== "disabled" &&
+        getGrantExpiryMode(entitlement, deps.reconcileConfig) !== "enforce";
+      if (withdraws && (!finished || closesHere)) await handOverAccounts();
 
       if (levelItem && (person.status === "disabled" || overdue)) {
         const current = await readGrant(trx, grant.id);
@@ -1836,22 +1869,16 @@ export async function executeSyncGrant(
               },
             };
           }
-          const { plan, revoked } = finished;
-          // An account the calls of a grant may have reached is not always the linked one, and its
-          // revocation can be left out. The access of the linked one is then left to the task that
-          // was queued together with the revocation.
-          const compensates =
-            isPlainObject(task.payload) &&
-            task.payload.compensation === true &&
-            task.payload.service !== true;
-          if (
-            (intent || compensates) &&
-            plan.kind === "revoke" &&
-            !(revoked && isReachedBy(revoked, connectorAccount))
-          ) {
-            return { status: "revoking", result: "noop" };
-          }
           mutationResult = finished.mutation.result;
+        }
+        // The account a lost call may have reached is not always the linked one, and the person may
+        // have none any more. The grant is then left to the task queued with the revocation.
+        const revoked = finished?.revoked;
+        if (
+          intent?.kind === "grant" &&
+          !(revoked && connectorAccount && isReachedBy(revoked, connectorAccount))
+        ) {
+          return { status: "revoking", result: "noop" };
         }
 
         await trx
@@ -2331,15 +2358,16 @@ export async function executeSyncGrant(
     }
   }
 
-  // Whether a live grant is on this account. The link can also lead there by address, once the ID
-  // it holds is gone.
+  // Whether this is the account that is not to be revoked. The link can also lead there by address,
+  // once the ID it holds is gone.
   async function isKeptAccount(plan: RevokePlan, account: ConnectorAccount): Promise<boolean> {
-    const { keptIds, connector, target } = plan;
+    const { keptIds, keptByLiveGrant, connector, target } = plan;
     if (!keptIds) return false;
     if (keptIds.includes(account.externalId)) return true;
     const linked = currentAccount(target);
     if (!linked || !connector.resolveAccount) return false;
-    const requested = inviteeOf({ connector, account: linked, target }) ?? linked;
+    const invitee = keptByLiveGrant ? inviteeOf({ connector, account: linked, target }) : null;
+    const requested = invitee ?? linked;
     const resolved = await connector.resolveAccount(requested, { signal: ctx.signal });
     return resolved?.externalId === account.externalId;
   }
@@ -2435,10 +2463,14 @@ export async function executeSyncGrant(
           (touched || sought !== plan.account || plan.pendingAccounts.length > 0)
         ) {
           const resolvedAccount = touched;
-          // A refused call leaves nothing behind, and a member it was made for keeps the access it
-          // had. An invitation that came before it does leave an account.
+          // A call refused before it wrote anything leaves nothing behind, and a member it was made
+          // for keeps the access it had. An invitation that came before it does leave an account.
           const refused =
-            !touched || (!invited && error instanceof ConnectorError && error.kind === "permanent");
+            !touched ||
+            (!invited &&
+              error instanceof ConnectorError &&
+              error.kind === "permanent" &&
+              UNWRITTEN_REASONS.has(error.reason));
           const others = touched
             ? withPendingAccount(plan.pendingAccounts, touched, sought).slice(0, -1)
             : plan.pendingAccounts;
@@ -2475,15 +2507,25 @@ export async function executeSyncGrant(
             )
               return undefined;
             const { external_ref: externalRef } = plan.target.entitlement;
-            await compensateAccounts(trx, others, externalRef);
+            // A failed grant takes back only what may have been written for it.
+            const unwritten = refused && target.grant.status === "failed";
+            const left = unwritten ? plan.pendingAccounts : others;
+            await compensateAccounts(
+              trx,
+              leavesLinkedAccount(target)
+                ? left.filter((candidate) => !isReachedByLink(target, candidate))
+                : left,
+              externalRef,
+            );
             const outcome =
-              resolvedAccount &&
-              (await compensate(
-                trx,
-                target,
-                { plan, mutation: { result: "changed", resolvedAccount } },
-                target.grant.status,
-              ));
+              resolvedAccount && !unwritten
+                ? await compensate(
+                    trx,
+                    target,
+                    { plan, mutation: { result: "changed", resolvedAccount } },
+                    target.grant.status,
+                  )
+                : undefined;
             // Every account has been dealt with by now, whatever a retry of this task meets.
             const ends = !outcome || "compensation" in outcome;
             await updateIntent(trx, compensated, ends ? undefined : grantIntent(plan, []));
