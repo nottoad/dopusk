@@ -30,6 +30,7 @@ import {
 import { discardTransactionAuditLogs, flushTransactionAuditLogs } from "./audit";
 import type { Clock } from "./clock";
 import { AppError } from "./errors";
+import { lockPersonSystemAccess } from "./external-accounts/snapshot-presence";
 
 export { OUTBOX_OPERATIONS, type OutboxOperation };
 
@@ -686,6 +687,19 @@ export async function enqueueOutboxTask(
     task.deleteAfterSeconds ?? options.defaultDeleteAfterSeconds ?? DEFAULT_DELETE_AFTER_SECONDS;
   const retentionSeconds =
     task.retentionSeconds ?? options.defaultRetentionSeconds ?? DEFAULT_RETENTION_SECONDS;
+
+  if (
+    task.operation === "ensure_account" ||
+    task.operation === "disable_account" ||
+    task.operation === "enable_account"
+  ) {
+    await lockPersonSystemAccess(trx, String(task.personId), String(task.systemId), {
+      personIds:
+        task.requestedBy !== undefined && task.requestedBy !== null
+          ? [String(task.requestedBy)]
+          : [],
+    });
+  }
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const inserted = await trx

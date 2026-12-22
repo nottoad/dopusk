@@ -8,6 +8,10 @@ import { requireAdmin } from "../auth";
 import { recalculateRequestStatuses } from "../catalog/request-status";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
+import {
+  lockPersonSystemAccess,
+  lockReferencedPeople,
+} from "../external-accounts/snapshot-presence";
 import type { OutboxService } from "../outbox";
 import { liveSourceItemIds, type RecomputeResult, releaseSources } from "./sources";
 
@@ -40,6 +44,23 @@ function isOpenGrantUniqueViolation(error: unknown): boolean {
     "constraint" in error &&
     error.constraint === OPEN_GRANT_UNIQUE_CONSTRAINT
   );
+}
+
+// The holder and the acting admin are locked before the grant row, because person locks come first
+// in the lock order and the later locks and foreign key checks take them.
+async function lockGrantPeople(
+  trx: Transaction<DB>,
+  grantId: string,
+  adminPersonId: number,
+): Promise<void> {
+  const grant = await trx
+    .selectFrom("access_grant")
+    .select("person_id")
+    .where("id", "=", grantId)
+    .executeTakeFirst();
+  if (grant) {
+    await lockReferencedPeople(trx, [grant.person_id, String(adminPersonId)]);
+  }
 }
 
 async function loadGrantAuditSubjects(
@@ -96,6 +117,7 @@ export async function retryGrant(
       secretValues: options.secretValues,
     },
     async ({ trx, audit: record }) => {
+      await lockGrantPeople(trx, id, admin.personId);
       const grant = await trx
         .selectFrom("access_grant")
         .selectAll()
@@ -115,6 +137,14 @@ export async function retryGrant(
       const previousStatus = grant.status;
       const nextStatus = grant.status === "failed" ? "pending" : "revoking";
       if (grant.status === "failed") {
+        const { system_id: systemId } = await trx
+          .selectFrom("entitlement")
+          .select("system_id")
+          .where("id", "=", grant.entitlement_id)
+          .executeTakeFirstOrThrow();
+        await lockPersonSystemAccess(trx, grant.person_id, systemId, {
+          personIds: [String(admin.personId)],
+        });
         try {
           await trx
             .updateTable("access_grant")
@@ -211,6 +241,7 @@ export async function closeGrant(
       secretValues: options.secretValues,
     },
     async ({ trx, audit: record }) => {
+      await lockGrantPeople(trx, id, admin.personId);
       const grant = await trx
         .selectFrom("access_grant")
         .selectAll()

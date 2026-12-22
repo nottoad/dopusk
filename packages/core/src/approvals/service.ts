@@ -30,6 +30,7 @@ import { recalculateRequestStatuses } from "../catalog/request-status";
 import { asApprovalClass, asApprovals } from "../catalog/service";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
+import { lockPersonSystemAccess } from "../external-accounts/snapshot-presence";
 import { enqueueLevelChange } from "../grants/change";
 import { insertDirectSource, releaseSources } from "../grants/sources";
 import type { OutboxService } from "../outbox";
@@ -705,9 +706,14 @@ async function approveGrant(
   trx: Transaction<DB>,
   request: RequestRow,
   item: Selectable<RequestItem>,
+  systemId: string,
   approval: { step: 1 | 2; personId: number; now: Date; comment?: string },
   outbox: OutboxService,
 ) {
+  await lockPersonSystemAccess(trx, request.beneficiary_id, systemId, {
+    personIds: [request.author_id, String(approval.personId)],
+    entitlementIds: [item.entitlement_id],
+  });
   const grant = await trx
     .insertInto("access_grant")
     .values({
@@ -845,6 +851,7 @@ export async function autoApproveOwnerRequest(
         trx,
         request,
         item,
+        entitlement.system_id,
         { step: 1, personId: actor.personId, now },
         outbox,
       );
@@ -1359,10 +1366,25 @@ export async function decideRequestItem(
           now,
         });
       } else {
+        if (
+          principal.kind === "user" &&
+          request.kind === "onboarding" &&
+          options.onOnboardingFirstItemApproved
+        ) {
+          // onOnboardingFirstItemApproved locks the person FOR UPDATE: take that lock before the
+          // advisory lock of approveGrant.
+          await trx
+            .selectFrom("person")
+            .select("id")
+            .where("id", "=", request.beneficiary_id)
+            .forUpdate()
+            .executeTakeFirst();
+        }
         const insertedGrant = await approveGrant(
           trx,
           request,
           item,
+          entitlement.system_id,
           {
             step,
             personId: principal.personId,

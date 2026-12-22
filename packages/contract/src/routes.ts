@@ -979,7 +979,7 @@ export const ROUTES = {
     method: "DELETE",
     path: "/api/admin/external-accounts/:id/link",
     access: "admin",
-    caller: "admin (not self)",
+    caller: "admin",
   },
 
   "settings.effective": {
