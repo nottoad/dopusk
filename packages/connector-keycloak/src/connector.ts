@@ -8,6 +8,7 @@ import {
   type ConnectorAccount,
   type ConnectorContext,
   ConnectorError,
+  type ConnectorErrorKind,
   type ConnectorErrorReason,
   type ConnectorPerson,
   type ConnectorSchema,
@@ -49,6 +50,8 @@ import {
 } from "./schema";
 
 const DEFAULT_PAGE_SIZE = 100;
+// Consecutive non-empty pages without new items before pagination is treated as stuck.
+const MAX_STALE_PAGES = 3;
 // How far the connection check looks for an account the service client may manage.
 const USER_SAMPLE_SIZE = 20;
 const USER_SCAN_LIMIT = 1000;
@@ -848,12 +851,25 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
         targets.push({ kind: "client", client, name: role });
       }
       const parentId: string | undefined = current.parentId;
-      current = parentId
-        ? await this.realmRequestJson<KeycloakGroupRep>(
-            `/groups/${encodeURIComponent(parentId)}?briefRepresentation=false`,
-            { method: "GET", notFoundReason: "unknown" },
-          )
-        : undefined;
+      if (parentId) {
+        current = await this.realmRequestJson<KeycloakGroupRep>(
+          `/groups/${encodeURIComponent(parentId)}?briefRepresentation=false`,
+          { method: "GET", notFoundReason: "unknown", notFoundKind: "retryable" },
+        );
+      } else {
+        // A group without parentId must be top-level; its path is its name, with slashes in the
+        // name possibly escaped as "~/" by Keycloak.
+        const rootPath = `/${current.name}`;
+        const escapedRootPath = `/${current.name.replaceAll("/", "~/")}`;
+        if (current.path !== rootPath && current.path !== escapedRootPath) {
+          throw new ConnectorError(
+            "retryable",
+            "unknown",
+            this.scrub(`Keycloak group "${groupPath}" is nested but reports no parentId`),
+          );
+        }
+        current = undefined;
+      }
     }
     if (targets.length === 0) return;
     const deny = () => {
@@ -2256,30 +2272,51 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
     });
   }
 
+  private async readPage<T>(
+    path: string,
+    options: {
+      readonly notFoundReason?: ConnectorErrorReason;
+      readonly errorMessage: string;
+    },
+  ): Promise<T[]> {
+    const page = await this.realmRequestJson<T[]>(path, {
+      method: "GET",
+      ...(options.notFoundReason ? { notFoundReason: options.notFoundReason } : {}),
+    });
+    if (!Array.isArray(page)) {
+      throw new ConnectorError("retryable", "unknown", this.scrub(options.errorMessage));
+    }
+    return page;
+  }
+
   private async isUserMemberOfGroup(userId: string, groupId: string): Promise<boolean> {
     let first = 0;
+    let consecutiveNoNewPages = 0;
     const encodedUserId = encodeURIComponent(userId);
     const seen = new Set<string>();
-    while (true) {
-      const page = await this.realmRequestJson<KeycloakGroupRep[]>(
+    const readPage = () =>
+      this.readPage<KeycloakGroupRep>(
         `/users/${encodedUserId}/groups?briefRepresentation=true&first=${first}&max=${this.pageSize}`,
         {
-          method: "GET",
           notFoundReason: "account_missing",
+          errorMessage: "Unexpected non-array response from Keycloak user groups endpoint",
         },
       );
-      if (!Array.isArray(page)) {
-        throw new ConnectorError(
-          "retryable",
-          "unknown",
-          "Unexpected non-array response from Keycloak user groups endpoint",
-        );
-      }
+    while (true) {
+      let page = await readPage();
       if (page.some((group) => group.id === groupId)) {
         return true;
       }
       if (page.length === 0) {
-        return false;
+        // Keycloak may delete invalid rows while reading a page, shifting live ones into the same
+        // offset; re-read it once before treating an empty page as the end.
+        page = await readPage();
+        if (page.some((group) => group.id === groupId)) {
+          return true;
+        }
+        if (page.length === 0) {
+          return false;
+        }
       }
       let added = 0;
       for (const group of page) {
@@ -2289,10 +2326,15 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
           added += 1;
         }
       }
-      if (added === 0) {
-        return false;
+      consecutiveNoNewPages = added === 0 ? consecutiveNoNewPages + 1 : 0;
+      if (consecutiveNoNewPages > MAX_STALE_PAGES) {
+        throw new ConnectorError(
+          "retryable",
+          "unknown",
+          "Keycloak pagination returned repeated pages without progress",
+        );
       }
-      first += this.pageSize;
+      first += page.length;
     }
   }
 
@@ -2300,19 +2342,20 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
     const all: T[] = [];
     const seen = new Set<string>();
     let first = 0;
-    while (true) {
-      const page = await this.realmRequestJson<T[]>(withPagination(path, first, this.pageSize), {
-        method: "GET",
+    let consecutiveNoNewPages = 0;
+    const readPage = () =>
+      this.readPage<T>(withPagination(path, first, this.pageSize), {
+        errorMessage: `Unexpected non-array response from Keycloak for ${path}`,
       });
-      if (!Array.isArray(page)) {
-        throw new ConnectorError(
-          "retryable",
-          "unknown",
-          this.scrub(`Unexpected non-array response from Keycloak for ${path}`),
-        );
-      }
+    while (true) {
+      let page = await readPage();
       if (page.length === 0) {
-        return all;
+        // Keycloak may delete invalid rows while reading a page, shifting live ones into the same
+        // offset; re-read it once before treating an empty page as the end.
+        page = await readPage();
+        if (page.length === 0) {
+          return all;
+        }
       }
       let added = 0;
       for (const item of page) {
@@ -2323,10 +2366,15 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
           added += 1;
         }
       }
-      if (added === 0) {
-        return all;
+      consecutiveNoNewPages = added === 0 ? consecutiveNoNewPages + 1 : 0;
+      if (consecutiveNoNewPages > MAX_STALE_PAGES) {
+        throw new ConnectorError(
+          "retryable",
+          "unknown",
+          "Keycloak pagination returned repeated pages without progress",
+        );
       }
-      first += this.pageSize;
+      first += page.length;
     }
   }
 
@@ -2485,7 +2533,12 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
 
   private async realmRequestRaw(
     path: string,
-    options: { method: string; body?: unknown; notFoundReason?: ConnectorErrorReason },
+    options: {
+      method: string;
+      body?: unknown;
+      notFoundReason?: ConnectorErrorReason;
+      notFoundKind?: ConnectorErrorKind;
+    },
   ): Promise<string> {
     const init: RequestInit = { method: options.method };
     if (options.body !== undefined) {
@@ -2498,7 +2551,14 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
       return rawBody;
     }
 
-    this.throwForHttpError(options.method, path, res.status, rawBody, options.notFoundReason);
+    this.throwForHttpError(
+      options.method,
+      path,
+      res.status,
+      rawBody,
+      options.notFoundReason,
+      options.notFoundKind,
+    );
   }
 
   private throwForHttpError(
@@ -2507,6 +2567,7 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
     status: number,
     rawBody: string,
     notFoundReason?: ConnectorErrorReason,
+    notFoundKind: ConnectorErrorKind = "permanent",
   ): never {
     const safeBody = this.scrub(rawBody);
     const technical = `Keycloak ${method} ${path} denied with HTTP ${status}: ${safeBody}`;
@@ -2517,7 +2578,7 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
     if (status === 404) {
       const reason = notFoundReason ?? inferNotFoundReason(safeBody);
       throw new ConnectorError(
-        "permanent",
+        notFoundKind,
         reason,
         `Keycloak ${method} ${path} returned HTTP 404: ${safeBody}`,
       );
@@ -2538,7 +2599,12 @@ export class KeycloakConnector implements Connector<KeycloakExternalRef> {
 
   private async realmRequestJson<T>(
     path: string,
-    options: { method: string; body?: unknown; notFoundReason?: ConnectorErrorReason },
+    options: {
+      method: string;
+      body?: unknown;
+      notFoundReason?: ConnectorErrorReason;
+      notFoundKind?: ConnectorErrorKind;
+    },
   ): Promise<T> {
     const text = await this.realmRequestRaw(path, options);
     try {
