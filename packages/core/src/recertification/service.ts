@@ -793,14 +793,14 @@ async function decideOnce(
     // task gets the same refusal whether it is pending, decided or skipped.
     const task = await authorize();
 
-    // The holder is locked before the campaign, item and grant, as offboarding locks a person
-    // before grants. An ownership transfer or a merge of the holder waits for this decision.
-    await trx
-      .selectFrom("person")
-      .select("id")
-      .where("id", "=", task.holder_id)
-      .forShare()
-      .execute();
+    // The holder and the decider, whose row decided_by and requested_by reference, are locked in id
+    // order, as an ownership transfer and a merge lock people, and before the campaign, item and
+    // grant, as offboarding locks a person before grants.
+    const deciderId = String(user.personId);
+    for (const id of [deciderId, task.holder_id].sort((a, b) => Number(a) - Number(b))) {
+      const person = trx.selectFrom("person").select("id").where("id", "=", id);
+      await (id === task.holder_id ? person.forShare() : person.forKeyShare()).execute();
+    }
     // The campaign lock serializes decisions with a cancellation, which skips the pending items.
     const campaign = await trx
       .selectFrom("recertification_campaign")

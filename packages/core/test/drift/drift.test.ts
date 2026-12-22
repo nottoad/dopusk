@@ -22,7 +22,7 @@ import {
   removeDisabledUnlinkedAccountAccess,
 } from "../../src/drift";
 import { AppError } from "../../src/errors";
-import { applyMemberImport, applySystemSnapshot } from "../../src/index";
+import { applyMemberImport, applySystemSnapshot, setServiceIdentityOwner } from "../../src/index";
 import { createOutbox, type OutboxService } from "../../src/outbox";
 import { runSystemReconcile } from "../../src/reconcile";
 import { holdTransaction, openNamedDb, waitForLockWait } from "../locks";
@@ -4512,6 +4512,144 @@ describe("core drift read, accept, and account linking", () => {
           transfer.release();
           await Promise.allSettled([transfer.done, pending]);
           await Promise.all([writerDb.destroy(), enforceDb.destroy()]);
+        }
+      }
+    } finally {
+      await apiBoss.stop().catch(() => {});
+    }
+  }, 30_000);
+
+  it("enforces drift without a deadlock while the admin takes over the identity", async () => {
+    const config = makeConfig();
+    const db = tdb.ownerDb;
+    // Created after the administrator, so the transfer locks the administrator's row first.
+    const serviceId = (
+      await db
+        .insertInto("person")
+        .values({
+          login: "drift.takeover",
+          full_name: "Drift Takeover",
+          kind: "service",
+          owner_id: bobPersonId,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const accountId = (
+      await db
+        .insertInto("external_account")
+        .values({
+          system_id: glSystemId,
+          external_id: "gl-takeover",
+          login: "gl-takeover",
+          person_id: serviceId,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const entitlementId = (
+      await db
+        .insertInto("entitlement")
+        .values({
+          system_id: glSystemId,
+          code: "gl-takeover",
+          name: "gl-takeover",
+          external_ref: JSON.stringify({ object: "group:platform/gl-takeover" }),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const driftId = (
+      await db
+        .insertInto("drift_event")
+        .values({
+          run_id: glRunId,
+          entitlement_id: entitlementId,
+          kind: "extra",
+          external_account_id: accountId,
+          details: "{}",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+
+    const apiBoss = createApiBoss(tdb.appUrl);
+    apiBoss.on("error", () => {});
+    await apiBoss.start();
+    try {
+      const options = { config, outbox: createOutbox({ boss: apiBoss }), clock };
+      const paths: ((caller: DopuskDatabase) => Promise<unknown>)[] = [
+        (caller) => enforceDrift(caller, adminActor(), Number(driftId), options),
+        (caller) => enforceAccountDrift(caller, adminActor(), Number(accountId), options),
+      ];
+      for (const enforce of paths) {
+        await db
+          .updateTable("person")
+          .set({ owner_id: bobPersonId })
+          .where("id", "=", serviceId)
+          .execute();
+        const blockerDb = openNamedDb(tdb.appUrl, "drift-takeover-blocker");
+        const transferDb = openNamedDb(tdb.appUrl, "drift-takeover", { lockTimeoutMs: 5_000 });
+        const enforceDb = openNamedDb(tdb.appUrl, "drift-late-enforce", { lockTimeoutMs: 5_000 });
+        // Stops the transfer at the identity, after it has locked the new owner.
+        const blocker = holdTransaction(blockerDb, async (trx) => {
+          await trx
+            .selectFrom("person")
+            .select("id")
+            .where("id", "=", serviceId)
+            .forKeyShare()
+            .execute();
+        });
+        blocker.done.catch(() => {});
+        let transferSettled = false;
+        let enforceSettled = false;
+        let transfer: ReturnType<typeof setServiceIdentityOwner> | undefined;
+        let pending: Promise<unknown> | undefined;
+        try {
+          await blocker.held;
+          transfer = setServiceIdentityOwner(
+            transferDb,
+            adminActor(),
+            Number(serviceId),
+            { ownerId: Number(adminPersonId) },
+            { clock },
+          ).finally(() => {
+            transferSettled = true;
+          });
+          transfer.catch(() => {});
+          expect(
+            await waitForLockWait({
+              observer: tdb.ownerDb,
+              waiter: "drift-takeover",
+              blocker: "drift-takeover-blocker",
+              settled: () => transferSettled,
+            }),
+          ).toBe("waited");
+          pending = enforce(enforceDb).finally(() => {
+            enforceSettled = true;
+          });
+          pending.catch(() => {});
+          expect(
+            await waitForLockWait({
+              observer: tdb.ownerDb,
+              waiter: "drift-late-enforce",
+              blocker: "drift-takeover",
+              settled: () => enforceSettled,
+            }),
+          ).toBe("waited");
+          blocker.release();
+          await blocker.done;
+          expect(await Promise.allSettled([transfer, pending])).toMatchObject([
+            { status: "fulfilled", value: { owner: { id: Number(adminPersonId) } } },
+            {
+              status: "rejected",
+              reason: { code: "forbidden", details: { reason: "own_account" } },
+            },
+          ]);
+        } finally {
+          blocker.release();
+          await Promise.allSettled([blocker.done, transfer, pending]);
+          await Promise.all([blockerDb.destroy(), transferDb.destroy(), enforceDb.destroy()]);
         }
       }
     } finally {

@@ -171,6 +171,40 @@ async function isSelfOrOwnedServiceIdentity(
   return row?.owner_id === String(actorPersonId);
 }
 
+// An enforce task references the administrator in requested_by, so that row is locked together with
+// the subject's, in id order, as an ownership transfer locks them.
+async function lockEnforcePeople(
+  trx: Transaction<DB>,
+  adminPersonId: number,
+  subjectPersonId: string | null,
+  subjectLock: "share" | "no_key_update",
+) {
+  const lockAdmin = () =>
+    trx
+      .selectFrom("person")
+      .select("id")
+      .where("id", "=", String(adminPersonId))
+      .forKeyShare()
+      .execute();
+  if (subjectPersonId === null) {
+    await lockAdmin();
+    return undefined;
+  }
+  if (adminPersonId < Number(subjectPersonId)) {
+    await lockAdmin();
+  }
+  const subject = await trx
+    .selectFrom("person")
+    .select(["id", "status", "email"])
+    .where("id", "=", subjectPersonId)
+    .$call((query) => (subjectLock === "share" ? query.forShare() : query.forNoKeyUpdate()))
+    .executeTakeFirst();
+  if (adminPersonId > Number(subjectPersonId)) {
+    await lockAdmin();
+  }
+  return subject;
+}
+
 function isSnapshotAccountFlag(
   attrs: Json | null | undefined,
   flag: "bot" | "tokenAccount",
@@ -689,17 +723,12 @@ async function enforceDriftAttempt(
       // For account drift, FOR NO KEY UPDATE serializes against offboarding, member import, account
       // workers, and reconcile without blocking FK FOR KEY SHARE checks from non-identity
       // snapshots. Other kinds only need the subject's ownership to stay put.
-      const lockedPerson =
-        candidatePersonId !== null
-          ? await trx
-              .selectFrom("person")
-              .select(["id", "status", "email"])
-              .where("id", "=", candidatePersonId)
-              .$call((query) =>
-                preview?.kind === "account" ? query.forNoKeyUpdate() : query.forShare(),
-              )
-              .executeTakeFirst()
-          : undefined;
+      const lockedPerson = await lockEnforcePeople(
+        trx,
+        admin.personId,
+        candidatePersonId,
+        preview?.kind === "account" ? "no_key_update" : "share",
+      );
 
       // Catalog deletion and apply_entitlement lock the entitlement before object drift.
       const objectEntitlement = await trx
@@ -1071,14 +1100,7 @@ async function enforceAccountDriftAttempt(
         .where("id", "=", id)
         .executeTakeFirst();
       const candidatePersonId = preview?.person_id ?? null;
-      if (candidatePersonId !== null) {
-        await trx
-          .selectFrom("person")
-          .select("id")
-          .where("id", "=", candidatePersonId)
-          .forShare()
-          .execute();
-      }
+      await lockEnforcePeople(trx, admin.personId, candidatePersonId, "share");
 
       // Lock open extra and direct_role drift rows before external_account to match enforceDrift's lock order.
       const openDrifts = await trx
