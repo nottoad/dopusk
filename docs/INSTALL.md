@@ -1216,6 +1216,14 @@ networkPolicy:
 
 `api` compresses text static assets of the web panel (`br` and `gzip`) according to `Accept-Encoding`. A reverse proxy, Ingress, or Gateway in front of `api` does not need to configure static compression.
 
+### Client address behind a proxy
+
+`api` uses one client address for the rate limits of sign-in, sign-in links and `/mcp`, and records it on sessions and sign-in audit events. When the connection comes from a loopback, private or link-local address, it takes that address from the rightmost entry of `X-Forwarded-For`, else from `X-Real-IP`, else from the connection itself. From any other connection it ignores both headers. A peer on a private network that can reach `api` can therefore claim any client address:
+
+- Only the designated nearest reverse proxy should reach `api`. In Kubernetes, enforce the NetworkPolicy of `api` and admit only that proxy in `networkPolicy.api.ingress.from`. In Compose, bind the port of `api` to loopback.
+- The nearest proxy must overwrite `X-Forwarded-For` with the single verified client address, or make sure that address is the rightmost entry. It must also overwrite or strip any incoming `X-Real-IP`.
+- In a chain of proxies, the nearest one must derive the client address from a trusted upstream hop. If it appends the address of the upstream proxy to the right instead, all users behind that proxy share one sign-in rate limit and that address is recorded on their sessions.
+
 ## Notification channels
 
 Channels are values (`notify.channels`, `notify.routes`): the chart renders them into the `notify` section of the config and adds, for every channel with `webhookUrlEnv`, that variable to `worker` only. By default there are no channels: nothing is sent, and the Secret of `worker` needs no webhook.

@@ -14,12 +14,13 @@ import { createOutbox, offboardPerson, requireAdmin, requireOwnerOf } from "@dop
 import {
   createKysely,
   createServicePool,
+  type DB,
   type DopuskDatabase,
   migrateToLatest,
   syncTargetSystems,
 } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
-import { sql } from "kysely";
+import { sql, type Transaction } from "kysely";
 import { FileMigrationProvider, Migrator } from "kysely/migration";
 import { z } from "zod";
 import { assertUserActor, createApiAuth, createApp, createAuthSessionResolver } from "../src/index";
@@ -3788,6 +3789,49 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
       .execute();
   }
 
+  function postBlockAction(
+    baseUrl: string,
+    adminCookie: string,
+    userId: string,
+    action: "ban" | "unban",
+  ) {
+    return fetch(`${baseUrl}/api/admin/users/${userId}/${action}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: adminCookie, origin: baseUrl },
+      body: JSON.stringify(action === "ban" ? { reason: "policy" } : {}),
+    });
+  }
+
+  // Holds what `take` locks in a transaction of its own until the returned release is called.
+  async function holdLock(take: (trx: Transaction<DB>) => Promise<unknown>) {
+    const locked = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const holder = ownerDb.transaction().execute(async (trx) => {
+      await take(trx);
+      locked.resolve();
+      await release.promise;
+    });
+    await locked.promise;
+    return async () => {
+      release.resolve();
+      await holder;
+    };
+  }
+
+  async function lockWaiters(count: number) {
+    let waiting = 0;
+    for (let attempt = 0; attempt < 500 && waiting < count; attempt += 1) {
+      await Bun.sleep(20);
+      const row = await sql<{ count: number }>`
+        select count(*)::int as count
+        from pg_stat_activity
+        where datname = current_database() and wait_event_type = 'Lock'
+      `.execute(ownerDb);
+      waiting = Number(row.rows[0]?.count ?? 0);
+    }
+    return waiting;
+  }
+
   it("ends every session on Block sign-in and keeps the old cookie dead after unblocking", async () => {
     const srv = await startTestServer({ registration: "open" });
     try {
@@ -3796,28 +3840,22 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
       await makeAdmin(admin.userId);
       const get = (path: string) =>
         fetch(`${srv.baseUrl}${path}`, { headers: { cookie: blocked.cookieHeader } });
-      const change = async (action: "ban" | "unban", body: Record<string, string>) => {
-        const res = await fetch(`${srv.baseUrl}/api/admin/users/${blocked.userId}/${action}`, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            cookie: admin.cookieHeader,
-            origin: srv.baseUrl,
-          },
-          body: JSON.stringify(body),
-        });
+      const change = async (action: "ban" | "unban") => {
+        const res = await postBlockAction(srv.baseUrl, admin.cookieHeader, blocked.userId, action);
         expect(res.status).toBe(200);
       };
       const expectSignedOut = async () => {
-        expect(await (await get("/api/auth/get-session")).json()).toBeNull();
+        const session = await get("/api/auth/get-session");
+        expect(session.status).toBe(200);
+        expect(await session.json()).toBeNull();
         expect((await get("/api/me")).status).toBe(401);
       };
 
       expect((await get("/api/me")).status).toBe(200);
-      await change("ban", { reason: "policy" });
+      await change("ban");
       expect(await sessionsOf(blocked.userId)).toHaveLength(0);
       await expectSignedOut();
-      await change("unban", {});
+      await change("unban");
       await expectSignedOut();
     } finally {
       await srv.stop();
@@ -3848,18 +3886,16 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
     }
   }, 60_000);
 
-  it("closes the unused profile update and user list routes of better-auth", async () => {
+  it("closes the unused profile update route of better-auth", async () => {
     const srv = await startTestServer({ registration: "open" });
     try {
-      const admin = await signInNewUser(srv.baseUrl, "closedroutes");
-      // The user list answers only an administrator while it is open.
-      await makeAdmin(admin.userId);
+      const user = await signInNewUser(srv.baseUrl, "closedupdate");
       const userName = async () =>
         (
           await ownerDb
             .selectFrom("auth_user")
             .select("name")
-            .where("id", "=", admin.userId)
+            .where("id", "=", user.userId)
             .executeTakeFirstOrThrow()
         ).name;
       const nameBefore = await userName();
@@ -3868,63 +3904,184 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          cookie: admin.cookieHeader,
+          cookie: user.cookieHeader,
           origin: srv.baseUrl,
         },
         body: JSON.stringify({ name: "Renamed By Self" }),
       });
       expect(renamed.status).toBe(404);
       expect(await userName()).toBe(nameBefore);
-
-      const listed = await fetch(`${srv.baseUrl}/api/auth/admin/list-users`, {
-        headers: { cookie: admin.cookieHeader },
-      });
-      expect(listed.status).toBe(404);
     } finally {
       await srv.stop();
     }
   }, 60_000);
 
-  it("gives better-auth the client address dopusk trusts, for sessions and the sign-in limit", async () => {
+  it.each(["GET", "POST"])(
+    "closes %s on the unused user list route of better-auth",
+    async (method) => {
+      const srv = await startTestServer({ registration: "open" });
+      try {
+        const admin = await signInNewUser(srv.baseUrl, `closedlist-${method.toLowerCase()}`);
+        // The user list answers only an administrator while it is open.
+        await makeAdmin(admin.userId);
+        const listed = await fetch(`${srv.baseUrl}/api/auth/admin/list-users`, {
+          method,
+          headers: { cookie: admin.cookieHeader, origin: srv.baseUrl },
+        });
+        expect(listed.status).toBe(404);
+      } finally {
+        await srv.stop();
+      }
+    },
+    60_000,
+  );
+
+  it("refuses a sign-in already admitted when Block sign-in lands before its session", async () => {
     const srv = await startTestServer({ registration: "open" });
     try {
-      // The library turns its limit on only under NODE_ENV=production.
-      (await srv.auth.$context).rateLimit.enabled = true;
-
-      let spoofed = 0;
-      const spoof = () => {
-        spoofed += 1;
-        return `203.0.113.${spoofed}`;
-      };
-      // The proxy appends the address it saw; whatever the client sent stays to the left of it.
-      const viaProxy = (client: string) => ({
-        "x-forwarded-for": `198.51.100.9, ${client}`,
-        "x-dopusk-client-ip": spoof(),
+      const admin = await signInNewUser(srv.baseUrl, "lateadmin");
+      const target = await signInNewUser(srv.baseUrl, "latesignin");
+      await makeAdmin(admin.userId);
+      // The block queues first for the user row. The callback is admitted by plain reads and
+      // then queues behind it, so it reaches the session insert only after the block.
+      const release = await holdLock((trx) =>
+        trx
+          .selectFrom("auth_user")
+          .select("id")
+          .where("id", "=", target.userId)
+          .forUpdate()
+          .execute(),
+      );
+      const blocking = postBlockAction(srv.baseUrl, admin.cookieHeader, target.userId, "ban");
+      const blockWaits = await lockWaiters(1);
+      const signingIn = signInViaKeycloak({
+        appBaseUrl: srv.baseUrl,
+        username: "latesignin",
+        password: TEST_USER_PASSWORD,
       });
-      const startRequest = (headers: Record<string, string>) =>
-        new Request(`${srv.baseUrl}/api/auth/sign-in/social`, {
-          method: "POST",
-          headers: { ...headers, "content-type": "application/json", origin: srv.baseUrl },
-          body: JSON.stringify({ provider: "keycloak", callbackURL: "/" }),
-        });
-      const attempts = async (send: () => Promise<Response>) => {
-        const statuses: number[] = [];
-        for (let i = 0; i < 4; i += 1) statuses.push((await send()).status);
-        return statuses;
+      const bothWait = await lockWaiters(2);
+      await release();
+      expect([blockWaits, bothWait]).toEqual([1, 2]);
+
+      expect((await blocking).status).toBe(200);
+      const refused = await signingIn;
+      expect(refused.callbackStatus).toBe(302);
+      const location = new URL(refused.redirectLocation ?? "", srv.baseUrl);
+      expect(location.searchParams.get("error")).toBe("sign_in_blocked");
+      expect(refused.hasSessionCookie).toBe(false);
+      expect(await sessionsOf(target.userId)).toHaveLength(0);
+    } finally {
+      await srv.stop();
+    }
+  }, 60_000);
+
+  it("makes Block sign-in wait for a session being written and then delete it", async () => {
+    const srv = await startTestServer({ registration: "open" });
+    try {
+      const admin = await signInNewUser(srv.baseUrl, "waitadmin");
+      const target = await signInNewUser(srv.baseUrl, "waitsignin");
+      await makeAdmin(admin.userId);
+      // SHARE mode stops the session insert itself and leaves every read of the table alone.
+      const release = await holdLock((trx) =>
+        sql`LOCK TABLE auth_session IN SHARE MODE`.execute(trx),
+      );
+      const signingIn = signInViaKeycloak({
+        appBaseUrl: srv.baseUrl,
+        username: "waitsignin",
+        password: TEST_USER_PASSWORD,
+      });
+      const insertWaits = await lockWaiters(1);
+      const blocking = postBlockAction(srv.baseUrl, admin.cookieHeader, target.userId, "ban");
+      const bothWait = await lockWaiters(2);
+      await release();
+      expect([insertWaits, bothWait]).toEqual([1, 2]);
+
+      expect((await blocking).status).toBe(200);
+      await signingIn;
+      expect(await sessionsOf(target.userId)).toHaveLength(0);
+    } finally {
+      await srv.stop();
+    }
+  }, 60_000);
+
+  // NODE_ENV=production turns the library's limit on by default. The long window keeps a slow
+  // runner from resetting the count between requests; the threshold stays the library's.
+  async function limitSignIns(auth: ReturnType<typeof createApiAuth>) {
+    const { rateLimit } = await auth.$context;
+    rateLimit.enabled = true;
+    rateLimit.customRules = {
+      "/sign-in/social": (_request, { max }) => ({ window: 600, max }),
+    };
+  }
+
+  function signInStart(baseUrl: string, headers: Record<string, string>) {
+    return new Request(`${baseUrl}/api/auth/sign-in/social`, {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json", origin: baseUrl },
+      body: JSON.stringify({ provider: "keycloak", callbackURL: "/" }),
+    });
+  }
+
+  async function statusesOfFour(send: () => Promise<Response>) {
+    const statuses: number[] = [];
+    for (let i = 0; i < 4; i += 1) statuses.push((await send()).status);
+    return statuses;
+  }
+
+  it("stores the client address the proxy reported on the session", async () => {
+    const srv = await startTestServer({ registration: "open" });
+    try {
+      // The proxy appends the address it saw; whatever the client sent stays to the left of it.
+      const user = await signInNewUser(srv.baseUrl, "behindproxy", {
+        "x-forwarded-for": "198.51.100.9, 192.0.2.1",
+      });
+      expect((await sessionsOf(user.userId)).map((row) => row.ip_address)).toEqual(["192.0.2.1"]);
+    } finally {
+      await srv.stop();
+    }
+  }, 60_000);
+
+  it("counts the sign-in limit per client address behind a proxy", async () => {
+    const srv = await startTestServer({ registration: "open" });
+    try {
+      await limitSignIns(srv.auth);
+      // Both clients claim the same address to the left of the one the proxy appended.
+      const from = (client: string) => () =>
+        fetch(signInStart(srv.baseUrl, { "x-forwarded-for": `198.51.100.9, ${client}` }));
+
+      expect(await statusesOfFour(from("192.0.2.2"))).toEqual([200, 200, 200, 429]);
+      expect((await from("192.0.2.3")()).status).toBe(200);
+    } finally {
+      await srv.stop();
+    }
+  }, 60_000);
+
+  it("replaces a caller's internal address header with the resolved address", async () => {
+    const srv = await startTestServer({ registration: "open" });
+    try {
+      const user = await signInNewUser(srv.baseUrl, "spoofedheader", {
+        "x-forwarded-for": "192.0.2.4",
+        "x-dopusk-client-ip": "203.0.113.7",
+      });
+      expect((await sessionsOf(user.userId)).map((row) => row.ip_address)).toEqual(["192.0.2.4"]);
+    } finally {
+      await srv.stop();
+    }
+  }, 60_000);
+
+  it("drops a caller's internal address header when no client address is known", async () => {
+    const srv = await startTestServer({ registration: "open" });
+    try {
+      await limitSignIns(srv.auth);
+      let spoofed = 0;
+      // `handle` has no connection, so without a proxy header there is no client address.
+      const send = () => {
+        spoofed += 1;
+        const headers = { "x-dopusk-client-ip": `203.0.113.${spoofed}` };
+        return srv.handle(signInStart(srv.baseUrl, headers));
       };
 
-      const user = await signInNewUser(srv.baseUrl, "behindproxy", viaProxy("192.0.2.1"));
-      expect((await sessionsOf(user.userId)).map((row) => row.ip_address)).toEqual(["192.0.2.1"]);
-
-      expect(await attempts(() => fetch(startRequest(viaProxy("192.0.2.2"))))).toEqual([
-        200, 200, 200, 429,
-      ]);
-      expect((await fetch(startRequest(viaProxy("192.0.2.3")))).status).toBe(200);
-
-      // Without a connection or proxy address the client's own copy of the header must not count.
-      expect(
-        await attempts(() => srv.handle(startRequest({ "x-dopusk-client-ip": spoof() }))),
-      ).toEqual([200, 200, 200, 429]);
+      expect(await statusesOfFour(send)).toEqual([200, 200, 200, 429]);
     } finally {
       await srv.stop();
     }

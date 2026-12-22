@@ -17,6 +17,7 @@ import {
   evaluateOidcSignInWithBootstrap,
   evaluateSignInMethodLink,
   getActorForSession,
+  isUserBanned,
   normalizeEmail,
   type PersonNameFormat,
   pickLocaleFromAcceptLanguage,
@@ -58,6 +59,11 @@ const SESSION_DENIED_MESSAGES = {
   person_disabled: "Account is disabled",
   service_identity: "A service identity cannot sign in",
 } as const;
+
+// The sign-in callback turns this into `error=<reason>` and sets no cookie.
+function sessionDeniedError(reason: keyof typeof SESSION_DENIED_MESSAGES): APIError {
+  return new APIError("FORBIDDEN", { code: reason, message: SESSION_DENIED_MESSAGES[reason] });
+}
 
 const GITHUB_API_VERSION = "2026-03-10";
 const GITHUB_HTTP_TIMEOUT_MS = 10_000;
@@ -521,6 +527,39 @@ export function createApiAuth(options: CreateApiAuthOptions) {
       ctx.adapter.create = (args) => persistWithLinkAudit(args, () => baseCreate(args));
     },
   };
+  // better-auth inserts the session after `session.create.before` has returned, so a block can
+  // commit in between. The lock on the user row makes a later block wait for the insert and then
+  // delete the session, and makes the insert see an earlier block.
+  const createUnlessBlocked = async <TResult>(
+    data: Record<string, unknown>,
+    runBaseCreate: () => Promise<TResult>,
+  ): Promise<TResult> => {
+    const userId = typeof data.userId === "string" ? data.userId : "";
+    const insertUnderUserLock = async (trx: Transaction<DB>) => {
+      const user = await trx
+        .selectFrom("auth_user")
+        .select(["banned", "ban_expires"])
+        .where("id", "=", userId)
+        .forShare()
+        .executeTakeFirst();
+      if (!user || isUserBanned(user.banned, user.ban_expires, clock.now())) {
+        throw sessionDeniedError("sign_in_blocked");
+      }
+      return activeAuthTrx.run(trx, runBaseCreate);
+    };
+    const active = activeAuthTrx.getStore();
+    return active ? insertUnderUserLock(active) : db.transaction().execute(insertUnderUserLock);
+  };
+  const blockedSessionGuardPlugin: BetterAuthPlugin = {
+    id: "blocked-session-guard",
+    init(ctx) {
+      const baseCreate = ctx.adapter.create.bind(ctx.adapter);
+      ctx.adapter.create = (args) =>
+        args.model === "session"
+          ? createUnlessBlocked(args.data, () => baseCreate(args))
+          : baseCreate(args);
+    },
+  };
   const sessionExpiresInSeconds = Math.max(1, Math.floor(config.auth.sessionLifetime / 1000));
   const resolveCorrelationId = (context: unknown): string => {
     const rawCorrelation =
@@ -832,6 +871,7 @@ export function createApiAuth(options: CreateApiAuthOptions) {
         },
       }),
       atomicAccountLinkPlugin,
+      blockedSessionGuardPlugin,
     ],
     databaseHooks: {
       user: {
@@ -976,10 +1016,7 @@ export function createApiAuth(options: CreateApiAuthOptions) {
           async before(session, context) {
             const check = await checkSessionAllowed(db, session.userId, clock);
             if (!check.ok) {
-              throw new APIError("FORBIDDEN", {
-                code: check.reason,
-                message: SESSION_DENIED_MESSAGES[check.reason],
-              });
+              throw sessionDeniedError(check.reason);
             }
 
             const pending =
