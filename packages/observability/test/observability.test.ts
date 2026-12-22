@@ -309,19 +309,19 @@ describe("@dopusk/observability", () => {
   });
 
   it("scrubs URL credentials while preserving schemes and unredacted URLs", () => {
-    expect(scrubString("postgres://alice:s3cr3t@db.example.com:5432/dopusk", [])).toBe(
-      "postgres://alice:***@db.example.com:5432/dopusk",
+    expect(scrubString("postgres://alice:s3cr3t@example.com:5432/dopusk", [])).toBe(
+      "postgres://alice:***@example.com:5432/dopusk",
     );
-    expect(scrubString("POSTGRES+SSL://alice:s3cr3t@db.example.com/dopusk", [])).toBe(
-      "POSTGRES+SSL://alice:***@db.example.com/dopusk",
+    expect(scrubString("POSTGRES+SSL://alice:s3cr3t@example.com/dopusk", [])).toBe(
+      "POSTGRES+SSL://alice:***@example.com/dopusk",
     );
-    expect(scrubString("postgresql+ssl://alice:s3cr3t@db.example.com/dopusk", [])).toBe(
-      "postgresql+ssl://alice:***@db.example.com/dopusk",
+    expect(scrubString("postgresql+ssl://alice:s3cr3t@example.com/dopusk", [])).toBe(
+      "postgresql+ssl://alice:***@example.com/dopusk",
     );
     expect(scrubString("a.b+c-d://user:pass@host/path", [])).toBe("a.b+c-d://user:***@host/path");
     expect(
-      scrubString("one http://alice:one@a.example/p two https://bob:two@b.example/", []),
-    ).toBe("one http://alice:***@a.example/p two https://bob:***@b.example/");
+      scrubString("one http://alice:one@example.com/p two https://bob:two@example.org/", []),
+    ).toBe("one http://alice:***@example.com/p two https://bob:***@example.org/");
     expect(scrubString("https://dopusk.example.com/path?q=1", [])).toBe(
       "https://dopusk.example.com/path?q=1",
     );
@@ -337,8 +337,15 @@ describe("@dopusk/observability", () => {
     const longSchemeRuns = "a.".repeat(15_000);
     const repeatedCredentials = "http://user:pass/".repeat(900);
     const repeatedWithoutAt = "a://x:y".repeat(1_500);
+    const longSchemeBeforeUrl = "a.".repeat(7_500) + "://host/path";
 
-    for (const input of [longPath, longSchemeRuns, repeatedCredentials, repeatedWithoutAt]) {
+    for (const input of [
+      longPath,
+      longSchemeRuns,
+      repeatedCredentials,
+      repeatedWithoutAt,
+      longSchemeBeforeUrl,
+    ]) {
       const started = performance.now();
       expect(scrubString(input, [])).toBe(input);
       expect(performance.now() - started).toBeLessThan(50);

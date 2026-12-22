@@ -83,7 +83,7 @@ function scrubUrlCredentials(value: string): string {
       }
       colonIndex += 1;
     }
-    if (colonIndex <= credentialsStart || colonIndex < 0 || colonIndex >= value.length) {
+    if (colonIndex <= credentialsStart || colonIndex >= value.length) {
       searchFrom = sep + 3;
       continue;
     }
@@ -100,7 +100,7 @@ function scrubUrlCredentials(value: string): string {
       }
       atIndex += 1;
     }
-    if (atIndex <= colonIndex + 1 || atIndex < 0 || atIndex >= value.length) {
+    if (atIndex <= colonIndex + 1 || atIndex >= value.length) {
       searchFrom = sep + 3;
       continue;
     }
