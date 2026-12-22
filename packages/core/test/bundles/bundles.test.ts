@@ -164,13 +164,14 @@ describe("access packages", () => {
   async function createEntitlement(
     object: string,
     term: { defaultDays: number; maxDays: number },
+    system = systemId,
   ): Promise<string> {
     seq += 1;
     return (
       await tdb.ownerDb
         .insertInto("entitlement")
         .values({
-          system_id: systemId,
+          system_id: system,
           code: `pkg-ent-${seq}`,
           name: `Package ${seq}`,
           reconcile_mode: "enforce",
@@ -1627,6 +1628,127 @@ describe("access packages", () => {
       .where("external_account_id", "=", account.id)
       .executeTakeFirstOrThrow();
     expect(state.deferred_entitlement_ids).toHaveLength(1);
+    await assertInvariants();
+  }, 60_000);
+
+  it("expires packages that cross two systems in opposite orders, with no deadlock", async () => {
+    const start = clock.now().getTime();
+    const otherSystemId = (
+      await tdb.ownerDb
+        .insertInto("target_system")
+        .values({
+          code: "pkg-gl-two",
+          name: "Second package GitLab",
+          connector_type: "gitlab",
+          mark: 1,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const term = { defaultDays: 30, maxDays: 90 };
+    // Grants are released in ID order, which follows the entitlement IDs of a package.
+    const firstHere = await createEntitlement("group:pkg-order-1", term);
+    const firstThere = await createEntitlement("group:pkg-order-2", term, otherSystemId);
+    const secondThere = await createEntitlement("group:pkg-order-3", term, otherSystemId);
+    const secondHere = await createEntitlement("group:pkg-order-4", term);
+    const personId = String((await createPerson("crossing")).personId);
+    const packages = [];
+    for (const items of [
+      [firstHere, firstThere],
+      [secondThere, secondHere],
+    ]) {
+      const bundle = await newBundle(items.map((id) => ({ entitlementId: Number(id) })));
+      packages.push(await grantBundle(personId, bundle, new Date(start + DAY)));
+    }
+    await tdb.ownerDb
+      .updateTable("access_grant")
+      .set({ status: "active" })
+      .where("person_id", "=", personId)
+      .execute();
+    const passwordAccount = async (system: string) => {
+      const name = `order-${system}-${personId}`;
+      const account = await tdb.appDb
+        .insertInto("external_account")
+        .values({ system_id: system, person_id: personId, external_id: name })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await tdb.appDb
+        .insertInto("yandex_mdb_password_state")
+        .values({
+          external_account_id: account.id,
+          cluster_id: "pkg-order-cluster",
+          name,
+          role_oid: 12345,
+          access_period: 1,
+        })
+        .execute();
+      return account.id;
+    };
+    // Created first, so its state row is the first one in account order.
+    const lower = await passwordAccount(systemId);
+    const higher = await passwordAccount(otherSystemId);
+    const observedConfig = {
+      systems: [
+        { code: "pkg-gl", reconcileCeiling: "observe" },
+        { code: "pkg-gl-two", reconcileCeiling: "observe" },
+      ],
+    } as const;
+    const holderDb = openNamedDb(tdb.appUrl, "pkg-state-holder");
+    const firstDb = openNamedDb(tdb.appUrl, "pkg-first-expirer");
+    const secondDb = openNamedDb(tdb.appUrl, "pkg-second-expirer");
+    const holder = holdTransaction(holderDb, async (trx) => {
+      await trx
+        .selectFrom("yandex_mdb_password_state")
+        .select("external_account_id")
+        .where("external_account_id", "=", lower)
+        .forUpdate()
+        .execute();
+    });
+    try {
+      await holder.held;
+      clock.set(new Date(start + 2 * DAY).toISOString());
+      const options = { clock, outbox, reconcileConfig: observedConfig };
+      const first = track(expireGrants(firstDb, options));
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "pkg-first-expirer",
+          blocker: "pkg-state-holder",
+          settled: first.settled,
+        }),
+      ).toBe("waited");
+      // The first run holds its package, so the second one skips it and takes the other.
+      const second = track(expireGrants(secondDb, options));
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "pkg-second-expirer",
+          blocker: "pkg-first-expirer",
+          settled: second.settled,
+        }),
+      ).toBe("waited");
+      holder.release();
+      await holder.done;
+      expect(await first.outcome).toMatchObject({ status: "fulfilled" });
+      expect(await second.outcome).toMatchObject({ status: "fulfilled" });
+    } finally {
+      holder.release();
+      await holder.done.catch(() => {});
+      await Promise.all([holderDb.destroy(), firstDb.destroy(), secondDb.destroy()]);
+      clock.set(new Date(start).toISOString());
+    }
+    for (const granted of packages) {
+      expect(await bundleGrantRow(granted.bundleGrantId)).toMatchObject({
+        status: "revoked",
+        revoke_reason: "expired",
+      });
+    }
+    const states = await tdb.appDb
+      .selectFrom("yandex_mdb_password_state")
+      .select("deferred_entitlement_ids")
+      .where("external_account_id", "in", [lower, higher])
+      .execute();
+    expect(states.map((state) => state.deferred_entitlement_ids.length)).toEqual([2, 2]);
     await assertInvariants();
   }, 60_000);
 });

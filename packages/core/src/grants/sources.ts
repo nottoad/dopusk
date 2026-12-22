@@ -373,6 +373,41 @@ async function lockUndeliveredItems(
     .execute();
 }
 
+// Expiry writes the password state row that the grants of a holder in one system share, and
+// packages meet their systems in different orders, so the rows are locked at once, in account
+// order. Open orders go first, as on the password path. Call with the grant rows held and before
+// the first audit record of the transaction.
+async function lockPasswordStates(
+  trx: Transaction<DB>,
+  grantIds: readonly string[],
+): Promise<void> {
+  if (grantIds.length === 0) return;
+  await trx
+    .selectFrom("database_password_order")
+    .select("id")
+    .where("grant_id", "in", grantIds)
+    .where("closed_at", "is", null)
+    .where("delivered_at", "is", null)
+    .orderBy("id", "asc")
+    .forUpdate()
+    .execute();
+  await trx
+    .selectFrom("yandex_mdb_password_state as state")
+    .innerJoin("external_account as account", "account.id", "state.external_account_id")
+    .innerJoin("entitlement", "entitlement.system_id", "account.system_id")
+    .innerJoin("access_grant as grant", (join) =>
+      join
+        .onRef("grant.entitlement_id", "=", "entitlement.id")
+        .onRef("grant.person_id", "=", "account.person_id"),
+    )
+    .select("state.external_account_id")
+    .where("grant.id", "in", grantIds)
+    .orderBy("state.external_account_id", "asc")
+    // The state rows only: the password path takes an account before its grant.
+    .forUpdate("state")
+    .execute();
+}
+
 // Closes what waited on a grant that ends; the returned function records that and the revocation.
 async function settleRevocation(
   trx: Transaction<DB>,
@@ -857,6 +892,8 @@ export async function prepareReleases(
   inputs: readonly ReleaseInput[],
   ctx: SourcesContext,
 ): Promise<() => Promise<(RecomputeResult & { grantId: string })[]>> {
+  const expiring = inputs.filter((input) => input.cause.reason === "expired");
+  await lockPasswordStates(trx, expiring.map((input) => input.grantId));
   const releases: (PreparedRelease & { grantId: string })[] = [];
   for (const input of inputs) {
     releases.push({ grantId: input.grantId, ...(await prepareRelease(trx, input, ctx)) });
