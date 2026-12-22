@@ -677,9 +677,15 @@ describe("dopusk roles, bootstrap admin, plugin restrictions, and metrics", () =
         headers: { cookie: carolSignIn.cookieHeader },
       });
       expect(carolBlocked.status).toBe(401);
-      expect(errorEnvelopeSchema.parse(await carolBlocked.json()).details).toEqual({
-        reason: "sign_in_blocked",
+      const carolRefused = await signInViaKeycloak({
+        appBaseUrl: srv.baseUrl,
+        username: "roles-carol",
+        password: TEST_USER_PASSWORD,
       });
+      expect(carolRefused.callbackStatus).toBe(302);
+      const refusedAt = new URL(carolRefused.redirectLocation ?? "", srv.baseUrl);
+      expect(refusedAt.searchParams.get("error")).toBe("sign_in_blocked");
+      expect(carolRefused.hasSessionCookie).toBe(false);
 
       const unbanRes = await fetch(`${srv.baseUrl}/api/admin/users/${carolUser.id}/unban`, {
         method: "POST",
@@ -692,8 +698,18 @@ describe("dopusk roles, bootstrap admin, plugin restrictions, and metrics", () =
       expect(unbanRes.status).toBe(200);
       expect(adminUserSchema.parse(await unbanRes.json()).banned).toBe(false);
 
-      const carolRestored = await fetch(`${srv.baseUrl}/api/me`, {
+      // The block ended the old session for good; only a new sign-in restores access.
+      const carolStale = await fetch(`${srv.baseUrl}/api/me`, {
         headers: { cookie: carolSignIn.cookieHeader },
+      });
+      expect(carolStale.status).toBe(401);
+      const carolNewSignIn = await signInViaKeycloak({
+        appBaseUrl: srv.baseUrl,
+        username: "roles-carol",
+        password: TEST_USER_PASSWORD,
+      });
+      const carolRestored = await fetch(`${srv.baseUrl}/api/me`, {
+        headers: { cookie: carolNewSignIn.cookieHeader },
       });
       expect(carolRestored.status).toBe(200);
 
@@ -727,7 +743,7 @@ describe("dopusk roles, bootstrap admin, plugin restrictions, and metrics", () =
       expect(sessionsAfter.items).toHaveLength(0);
 
       const carolLoggedOut = await fetch(`${srv.baseUrl}/api/me`, {
-        headers: { cookie: carolSignIn.cookieHeader },
+        headers: { cookie: carolNewSignIn.cookieHeader },
       });
       expect(carolLoggedOut.status).toBe(401);
 
@@ -745,16 +761,13 @@ describe("dopusk roles, bootstrap admin, plugin restrictions, and metrics", () =
         expect(res.status).toBe(404);
       }
 
-      // The admin user list remains available to admins (and forbidden to users).
-      const pluginListUsers = await fetch(`${srv.baseUrl}/api/auth/admin/list-users`, {
-        headers: { cookie: adminSignIn.cookieHeader },
-      });
-      expect(pluginListUsers.status).toBe(200);
-
-      const pluginListUsersAsUser = await fetch(`${srv.baseUrl}/api/auth/admin/list-users`, {
-        headers: { cookie: bobSignIn.cookieHeader },
-      });
-      expect(pluginListUsersAsUser.status).toBe(403);
+      // The plugin user list is closed for every role: the panel has its own user routes.
+      for (const cookie of [adminSignIn.cookieHeader, bobSignIn.cookieHeader]) {
+        const res = await fetch(`${srv.baseUrl}/api/auth/admin/list-users`, {
+          headers: { cookie },
+        });
+        expect(res.status).toBe(404);
+      }
 
       for (const [method, path] of [
         ["GET", "/list-sessions"],
