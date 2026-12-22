@@ -977,20 +977,22 @@ class PostgresConnector implements Connector {
   }
 
   // A recorded creation that cannot have left a user must not block the next attempt.
+  // Returns the user that keeps the operation recorded, or null once it is released.
   private async releaseCreationOperation(
     yandexMdb: YandexMdbClient,
     lockClient: Client,
     input: PasswordAccountCreation,
     operationId: string,
     requireLock: () => void,
-  ): Promise<boolean> {
-    if (await yandexMdb.getUser(input.name)) return false;
+  ): Promise<YandexMdbUser | null> {
+    const user = await yandexMdb.getUser(input.name);
+    if (user) return user;
     requireLock();
     await lockClient.query(
       "UPDATE yandex_mdb_creation_claim SET operation_id = NULL WHERE system_id = $1 AND person_id = $2 AND name = $3 AND operation_id = $4",
       [input.systemId, input.personId, input.name, operationId],
     );
-    return true;
+    return null;
   }
 
   private async writePassword(
@@ -1702,15 +1704,17 @@ class PostgresConnector implements Connector {
           );
         const onTerminal = async (operation: YandexMdbOperation) => {
           // A failed operation confirms nothing about a user of that name.
-          if (operation.error && !(await release(operation.id))) throw unconfirmed();
+          if (operation.error && (await release(operation.id))) throw unconfirmed();
         };
         let claimKey = input.claimKey;
         let recordedId = claim.operation_id;
+        let confirmedUser: YandexMdbUser | null = null;
         try {
           if (claim.operation_id !== null) {
             await yandexMdb.waitCreateUserOperation(claim.operation_id, { onTerminal });
             // This attempt sends no request: the next one creates the user under a new key.
-            if (await release(claim.operation_id)) throw retryCreation();
+            confirmedUser = await release(claim.operation_id);
+            if (!confirmedUser) throw retryCreation();
           } else {
             // Without a recorded operation nothing shows that dopusk created this user.
             if (await yandexMdb.getUser(input.name)) throw unconfirmed();
@@ -1764,12 +1768,12 @@ class PostgresConnector implements Connector {
         } catch (error) {
           if (error instanceof YandexMdbUserAlreadyExistsError) throw unconfirmed();
           if (error instanceof YandexMdbOperationNotFoundError && recordedId !== null) {
-            throw (await release(recordedId)) ? retryCreation() : unconfirmed();
+            throw (await release(recordedId)) ? unconfirmed() : retryCreation();
           }
           throw error;
         }
         requireLock();
-        const user = await yandexMdb.getUser(input.name);
+        const user = confirmedUser ?? (await yandexMdb.getUser(input.name));
         const allowedRoles = new Set(this.accountRoles);
         const allowedDatabases = new Set(
           this.mdbPermissions.map((permission) => permission.databaseName),

@@ -236,6 +236,7 @@ async function claimFixture(login: string) {
     .execute();
   const cluster: {
     user: boolean;
+    userReads: number;
     operation: StubOperation;
     // Given in order to the next operation reads, before `operation` applies.
     answers: StubOperation[];
@@ -244,6 +245,7 @@ async function claimFixture(login: string) {
     createKeys: (string | null)[];
   } = {
     user: false,
+    userReads: 0,
     operation: { done: false },
     answers: [],
     createsUser: true,
@@ -286,7 +288,8 @@ async function claimFixture(login: string) {
             ? Response.json({ id: operationId, ...answer })
             : Response.json({}, { status: 404 });
         }
-        if (init?.method === "GET" && url.endsWith(`/users/${name}`))
+        if (init?.method === "GET" && url.endsWith(`/users/${name}`)) {
+          cluster.userReads += 1;
           return cluster.user
             ? Response.json({
                 name,
@@ -296,6 +299,7 @@ async function claimFixture(login: string) {
                 authMethod: "AUTH_METHOD_PASSWORD",
               })
             : Response.json({}, { status: 404 });
+        }
         if (init?.method === "POST" && url.endsWith("/users")) {
           const key = new Headers(init.headers).get("Idempotency-Key");
           const used = cluster.createKeys.includes(key);
@@ -338,7 +342,10 @@ test("a creation that outlives polling is confirmed by its operation without a s
   await expect(fixture.ensure()).rejects.toMatchObject({ kind: "retryable" });
   fixture.cluster.operation = { done: true };
   await expect(fixture.ensure(crypto.randomUUID())).rejects.toMatchObject({ kind: "retryable" });
+  fixture.cluster.userReads = 0;
   await expect(fixture.ensure()).resolves.toMatchObject({ roleOid: expect.any(Number) });
+  // A second read could find the user gone and end the task instead of retrying it.
+  expect(fixture.cluster.userReads).toBe(1);
   expect(fixture.cluster.createKeys).toHaveLength(1);
   expect(await fixture.operationId()).toBe("op-1");
 });

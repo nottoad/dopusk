@@ -503,6 +503,7 @@ test("worker links a creation that outlived polling by its operation and removes
   const dbName = new URL(database.appUrl).pathname.slice(1);
   let created = false;
   let operationDone = false;
+  let operationReads = 0;
   const createKeys: (string | null)[] = [];
   const connector = createPostgresConnector(
     {
@@ -523,8 +524,10 @@ test("worker links a creation that outlived polling by its operation and removes
       fetch: async (url, init) => {
         if (url.endsWith("/iam/v1/tokens"))
           return Response.json({ iamToken: "fixture-token", expiresAt: "2027-01-01T00:00:00Z" });
-        if (url.endsWith("/operations/timeout-operation"))
+        if (url.endsWith("/operations/timeout-operation")) {
+          operationReads += 1;
           return Response.json({ id: "timeout-operation", done: operationDone });
+        }
         if (url.endsWith("/users/dopusk_omar") && init?.method === "GET")
           return created
             ? Response.json({
@@ -596,7 +599,12 @@ test("worker links a creation that outlived polling by its operation and removes
       .where("external_account.person_id", "=", person.id)
       .execute();
 
-  await expect(handler.execute(task, ctx)).rejects.toMatchObject({ kind: "retryable" });
+  await expect(handler.execute(task, ctx)).rejects.toMatchObject({
+    kind: "retryable",
+    code: "system_unavailable",
+  });
+  // Both polls of the limit ran.
+  expect(operationReads).toBe(2);
   expect(await claims().select("operation_id").execute()).toEqual([
     { operation_id: "timeout-operation" },
   ]);
@@ -607,6 +615,8 @@ test("worker links a creation that outlived polling by its operation and removes
     result: "changed",
     externalId: "dopusk_omar",
   });
+  // The second attempt read the recorded operation before it linked the user.
+  expect(operationReads).toBe(3);
   expect(createKeys).toHaveLength(1);
   const role = await database.ownerPool.query<{ oid: string }>(
     "SELECT oid::bigint AS oid FROM pg_roles WHERE rolname = 'dopusk_omar'",
