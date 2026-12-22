@@ -1,7 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { type AppConfig, loadConfig } from "@dopusk/config";
 import { driftListQuerySchema } from "@dopusk/contract";
-import { createApiBoss, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
+import {
+  createApiBoss,
+  type DopuskDatabase,
+  grantAppRolePrivileges,
+  migratePgBoss,
+} from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import { type KyselyPlugin, type QueryId, sql } from "kysely";
 import { AUDIT_ACTION, AUDIT_OBJECT_TYPE } from "../../src/audit";
@@ -17,10 +22,10 @@ import {
   removeDisabledUnlinkedAccountAccess,
 } from "../../src/drift";
 import { AppError } from "../../src/errors";
-import { applyMemberImport, applySystemSnapshot } from "../../src/index";
+import { applyMemberImport, applySystemSnapshot, setServiceIdentityOwner } from "../../src/index";
 import { createOutbox, type OutboxService } from "../../src/outbox";
 import { runSystemReconcile } from "../../src/reconcile";
-import { openNamedDb, waitForLockWait } from "../locks";
+import { holdTransaction, openNamedDb, waitForLockWait } from "../locks";
 
 const BASE_ENV: Record<string, string> = {
   DOPUSK_ENV: "test",
@@ -4198,4 +4203,457 @@ describe("core drift read, accept, and account linking", () => {
     const underGlobalObserve = await modes(globalObserveConfig);
     expect(underGlobalObserve.get(enforceId)).toBe("observe");
   });
+
+  it("refuses drift actions to a service identity owner but not to another admin", async () => {
+    const config = makeConfig();
+    const db = tdb.ownerDb;
+    const secondAdminId = (
+      await db
+        .insertInto("person")
+        .values({ login: "drift.second-admin", full_name: "Second Admin" })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const secondAdmin = () => ({
+      ...adminActor(),
+      userId: "core-drift-second-admin",
+      personId: Number(secondAdminId),
+      login: "drift.second-admin",
+    });
+    const serviceId = (
+      await db
+        .insertInto("person")
+        .values({
+          login: "drift.service",
+          full_name: "Drift Service",
+          email: null,
+          kind: "service",
+          owner_id: adminPersonId,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const seedAccount = async (systemId: string, externalId: string, personId: string | null) => {
+      const account = await db
+        .insertInto("external_account")
+        .values({
+          system_id: systemId,
+          external_id: externalId,
+          login: externalId,
+          person_id: personId,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto("external_object")
+        .values({
+          system_id: systemId,
+          kind: "account",
+          external_id: externalId,
+          name: externalId,
+          attrs: JSON.stringify({ email: "drift.service@example.com" }),
+          seen_at: clock.now(),
+        })
+        .execute();
+      return Number(account.id);
+    };
+    const linkedAccountId = await seedAccount(glSystemId, "gl-service", serviceId);
+    const unlinkedAccountId = await seedAccount(kcSystemId, "kc-service", null);
+    const seedExtraDrift = async (code: string) => {
+      const object = `group:platform/${code}`;
+      const entitlement = await db
+        .insertInto("entitlement")
+        .values({
+          system_id: glSystemId,
+          code,
+          name: code,
+          external_ref: JSON.stringify({ object, level: "developer", maxLevel: "maintainer" }),
+          approval_class: "standard",
+          term_policy: "class",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await db
+        .insertInto("external_object")
+        .values({
+          system_id: glSystemId,
+          kind: "membership",
+          external_id: "gl-service",
+          parent_external_id: object,
+          attrs: JSON.stringify({ level: "developer" }),
+          seen_at: clock.now(),
+        })
+        .execute();
+      const drift = await db
+        .insertInto("drift_event")
+        .values({
+          run_id: glRunId,
+          entitlement_id: entitlement.id,
+          kind: "extra",
+          external_account_id: String(linkedAccountId),
+          details: "{}",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      return Number(drift.id);
+    };
+    const acceptedDriftId = await seedExtraDrift("gl-service-accept");
+    const enforcedDriftId = await seedExtraDrift("gl-service-enforce");
+
+    const apiBoss = createApiBoss(tdb.appUrl);
+    apiBoss.on("error", () => {});
+    await apiBoss.start();
+    try {
+      const enforceOptions = { config, outbox: createOutbox({ boss: apiBoss }), clock };
+      const link = (actor: ReturnType<typeof adminActor>, accountId: number) =>
+        linkExternalAccount(
+          tdb.appDb,
+          actor,
+          accountId,
+          { personId: Number(serviceId) },
+          { clock },
+        );
+      const ownAccount = { code: "forbidden", details: { reason: "own_account" } };
+
+      for (const refused of [
+        () => acceptDrift(tdb.appDb, adminActor(), acceptedDriftId, { config, clock }),
+        () => enforceDrift(tdb.appDb, adminActor(), enforcedDriftId, enforceOptions),
+        () => enforceAccountDrift(tdb.appDb, adminActor(), linkedAccountId, enforceOptions),
+        () =>
+          removeDisabledUnlinkedAccountAccess(
+            tdb.appDb,
+            adminActor(),
+            linkedAccountId,
+            enforceOptions,
+          ),
+        () => link(adminActor(), linkedAccountId),
+        () => link(adminActor(), unlinkedAccountId),
+      ]) {
+        await expect(refused()).rejects.toMatchObject(ownAccount);
+      }
+
+      const accepted = await acceptDrift(tdb.appDb, secondAdmin(), acceptedDriftId, {
+        config,
+        clock,
+      });
+      expect(accepted.drift.resolution).toBe("accepted");
+      const enforced = await enforceDrift(
+        tdb.appDb,
+        secondAdmin(),
+        enforcedDriftId,
+        enforceOptions,
+      );
+      const bulk = await enforceAccountDrift(
+        tdb.appDb,
+        secondAdmin(),
+        linkedAccountId,
+        enforceOptions,
+      );
+      expect(bulk.tasks).toEqual([{ driftId: enforcedDriftId, taskId: enforced.taskId }]);
+      // Past the ownership check, linking stops at the address a service identity does not have.
+      await expect(link(secondAdmin(), unlinkedAccountId)).rejects.toMatchObject({
+        code: "conflict",
+        details: { reason: "email_mismatch" },
+      });
+    } finally {
+      await apiBoss.stop().catch(() => {});
+    }
+  });
+
+  it("lists drift on an owned service identity as the owner's own account", async () => {
+    const db = tdb.ownerDb;
+    const serviceId = (
+      await db
+        .insertInto("person")
+        .values({
+          login: "drift.listed",
+          full_name: "Drift Listed",
+          kind: "service",
+          owner_id: adminPersonId,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const accountId = (
+      await db
+        .insertInto("external_account")
+        .values({
+          system_id: glSystemId,
+          external_id: "gl-listed",
+          login: "gl-listed",
+          person_id: serviceId,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const driftId = (
+      await db
+        .insertInto("drift_event")
+        .values({
+          run_id: glRunId,
+          entitlement_id: null,
+          kind: "account",
+          external_account_id: accountId,
+          details: JSON.stringify({ actualEnabled: false, expectedEnabled: true }),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const isOwnAccount = async (personId: number) => {
+      const list = await listDrift(
+        tdb.appDb,
+        { ...adminActor(), personId },
+        { limit: 100, system: "gitlab", kind: "account", open: true },
+        { config: makeConfig() },
+      );
+      return list.items.find((item) => item.id === Number(driftId))?.isOwnAccount;
+    };
+
+    expect(await isOwnAccount(Number(adminPersonId))).toBe(true);
+    expect(await isOwnAccount(Number(bobPersonId))).toBe(false);
+  });
+
+  it("waits for an ownership transfer before enforcing drift on a service identity", async () => {
+    const config = makeConfig();
+    const db = tdb.ownerDb;
+    const serviceId = (
+      await db
+        .insertInto("person")
+        .values({
+          login: "drift.transfer",
+          full_name: "Drift Transfer",
+          kind: "service",
+          owner_id: bobPersonId,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const accountId = (
+      await db
+        .insertInto("external_account")
+        .values({
+          system_id: glSystemId,
+          external_id: "gl-transfer",
+          login: "gl-transfer",
+          person_id: serviceId,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const entitlementId = (
+      await db
+        .insertInto("entitlement")
+        .values({
+          system_id: glSystemId,
+          code: "gl-transfer",
+          name: "gl-transfer",
+          external_ref: JSON.stringify({ object: "group:platform/gl-transfer" }),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const driftId = (
+      await db
+        .insertInto("drift_event")
+        .values({
+          run_id: glRunId,
+          entitlement_id: entitlementId,
+          kind: "extra",
+          external_account_id: accountId,
+          details: "{}",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const setOwner = (trx: DopuskDatabase, ownerId: string) =>
+      trx.updateTable("person").set({ owner_id: ownerId }).where("id", "=", serviceId).execute();
+
+    const apiBoss = createApiBoss(tdb.appUrl);
+    apiBoss.on("error", () => {});
+    await apiBoss.start();
+    try {
+      const options = { config, outbox: createOutbox({ boss: apiBoss }), clock };
+      const paths: ((caller: DopuskDatabase) => Promise<unknown>)[] = [
+        (caller) => enforceDrift(caller, adminActor(), Number(driftId), options),
+        (caller) => enforceAccountDrift(caller, adminActor(), Number(accountId), options),
+      ];
+      for (const enforce of paths) {
+        await setOwner(db, bobPersonId);
+        const writerDb = openNamedDb(tdb.appUrl, "drift-owner-writer");
+        const enforceDb = openNamedDb(tdb.appUrl, "drift-owner-enforce", { lockTimeoutMs: 5_000 });
+        const transfer = holdTransaction(writerDb, async (trx) => {
+          await setOwner(trx, adminPersonId);
+        });
+        let settled = false;
+        let pending: Promise<unknown> | undefined;
+        try {
+          await transfer.held;
+          pending = enforce(enforceDb).finally(() => {
+            settled = true;
+          });
+          const outcome = Promise.allSettled([pending]);
+          expect(
+            await waitForLockWait({
+              observer: tdb.ownerDb,
+              waiter: "drift-owner-enforce",
+              blocker: "drift-owner-writer",
+              settled: () => settled,
+            }),
+          ).toBe("waited");
+          transfer.release();
+          await transfer.done;
+          expect(await outcome).toMatchObject([
+            {
+              status: "rejected",
+              reason: { code: "forbidden", details: { reason: "own_account" } },
+            },
+          ]);
+        } finally {
+          transfer.release();
+          await Promise.allSettled([transfer.done, pending]);
+          await Promise.all([writerDb.destroy(), enforceDb.destroy()]);
+        }
+      }
+    } finally {
+      await apiBoss.stop().catch(() => {});
+    }
+  }, 30_000);
+
+  it("enforces drift without a deadlock while the admin takes over the identity", async () => {
+    const config = makeConfig();
+    const db = tdb.ownerDb;
+    // Created after the administrator, so the transfer locks the administrator's row first.
+    const serviceId = (
+      await db
+        .insertInto("person")
+        .values({
+          login: "drift.takeover",
+          full_name: "Drift Takeover",
+          kind: "service",
+          owner_id: bobPersonId,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const accountId = (
+      await db
+        .insertInto("external_account")
+        .values({
+          system_id: glSystemId,
+          external_id: "gl-takeover",
+          login: "gl-takeover",
+          person_id: serviceId,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const entitlementId = (
+      await db
+        .insertInto("entitlement")
+        .values({
+          system_id: glSystemId,
+          code: "gl-takeover",
+          name: "gl-takeover",
+          external_ref: JSON.stringify({ object: "group:platform/gl-takeover" }),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const driftId = (
+      await db
+        .insertInto("drift_event")
+        .values({
+          run_id: glRunId,
+          entitlement_id: entitlementId,
+          kind: "extra",
+          external_account_id: accountId,
+          details: "{}",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+
+    const apiBoss = createApiBoss(tdb.appUrl);
+    apiBoss.on("error", () => {});
+    await apiBoss.start();
+    try {
+      const options = { config, outbox: createOutbox({ boss: apiBoss }), clock };
+      const paths: ((caller: DopuskDatabase) => Promise<unknown>)[] = [
+        (caller) => enforceDrift(caller, adminActor(), Number(driftId), options),
+        (caller) => enforceAccountDrift(caller, adminActor(), Number(accountId), options),
+      ];
+      for (const enforce of paths) {
+        await db
+          .updateTable("person")
+          .set({ owner_id: bobPersonId })
+          .where("id", "=", serviceId)
+          .execute();
+        const blockerDb = openNamedDb(tdb.appUrl, "drift-takeover-blocker");
+        const transferDb = openNamedDb(tdb.appUrl, "drift-takeover", { lockTimeoutMs: 5_000 });
+        const enforceDb = openNamedDb(tdb.appUrl, "drift-late-enforce", { lockTimeoutMs: 5_000 });
+        // Stops the transfer at the identity, after it has locked the new owner.
+        const blocker = holdTransaction(blockerDb, async (trx) => {
+          await trx
+            .selectFrom("person")
+            .select("id")
+            .where("id", "=", serviceId)
+            .forKeyShare()
+            .execute();
+        });
+        blocker.done.catch(() => {});
+        let transferSettled = false;
+        let enforceSettled = false;
+        let transfer: ReturnType<typeof setServiceIdentityOwner> | undefined;
+        let pending: Promise<unknown> | undefined;
+        try {
+          await blocker.held;
+          transfer = setServiceIdentityOwner(
+            transferDb,
+            adminActor(),
+            Number(serviceId),
+            { ownerId: Number(adminPersonId) },
+            { clock },
+          ).finally(() => {
+            transferSettled = true;
+          });
+          transfer.catch(() => {});
+          expect(
+            await waitForLockWait({
+              observer: tdb.ownerDb,
+              waiter: "drift-takeover",
+              blocker: "drift-takeover-blocker",
+              settled: () => transferSettled,
+            }),
+          ).toBe("waited");
+          pending = enforce(enforceDb).finally(() => {
+            enforceSettled = true;
+          });
+          pending.catch(() => {});
+          expect(
+            await waitForLockWait({
+              observer: tdb.ownerDb,
+              waiter: "drift-late-enforce",
+              blocker: "drift-takeover",
+              settled: () => enforceSettled,
+            }),
+          ).toBe("waited");
+          blocker.release();
+          await blocker.done;
+          expect(await Promise.allSettled([transfer, pending])).toMatchObject([
+            { status: "fulfilled", value: { owner: { id: Number(adminPersonId) } } },
+            {
+              status: "rejected",
+              reason: { code: "forbidden", details: { reason: "own_account" } },
+            },
+          ]);
+        } finally {
+          blocker.release();
+          await Promise.allSettled([blocker.done, transfer, pending]);
+          await Promise.all([blockerDb.destroy(), transferDb.destroy(), enforceDb.destroy()]);
+        }
+      }
+    } finally {
+      await apiBoss.stop().catch(() => {});
+    }
+  }, 30_000);
 });

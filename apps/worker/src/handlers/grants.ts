@@ -63,6 +63,16 @@ function supportsAccountCreationForSystem(
   );
 }
 
+// It takes an access back, so the limits on granting one automatically do not apply to it.
+function isCompensation({ payload }: OutboxTaskFor<"sync_grant">): boolean {
+  return (
+    payload !== null &&
+    typeof payload === "object" &&
+    !Array.isArray(payload) &&
+    payload.compensation === true
+  );
+}
+
 async function skipAutomaticMissingSyncIfNotEnforced(
   ctx: OutboxHandlerContext,
   task: OutboxTaskFor<"sync_grant">,
@@ -70,6 +80,7 @@ async function skipAutomaticMissingSyncIfNotEnforced(
   secretValues: readonly string[],
 ): Promise<{ status: "skipped"; result: "noop"; reason: string } | null> {
   if (
+    isCompensation(task) ||
     task.requestedBy !== null ||
     isCascadeGrantSyncKey(task.idempotencyKey, task.grantId) ||
     isSyncRaceReconcileKey(task.idempotencyKey, task.grantId)
@@ -224,6 +235,7 @@ function wrapGrantConnector(
         return async (
           account: Parameters<Connector["revoke"]>[0],
           ref: Parameters<Connector["revoke"]>[1],
+          options?: Parameters<Connector["revoke"]>[2],
         ) => {
           try {
             const revokeFn =
@@ -232,9 +244,12 @@ function wrapGrantConnector(
               (await endAlreadyDecided())
                 ? target.revokePasswordAfterDecision.bind(target)
                 : target.revoke.bind(target);
-            return await traceConnectorCall(systemCode, "revoke", () => revokeFn(account, ref), {
-              secretValues,
-            });
+            return await traceConnectorCall(
+              systemCode,
+              "revoke",
+              () => revokeFn(account, ref, options),
+              { secretValues },
+            );
           } catch (error) {
             recordConnectorError(systemCode, classifyConnectorFailureKind(error));
             throw error;
@@ -337,6 +352,7 @@ export function registerGrantHandlers(
         error,
         {
           notify: (t, event) => notifier.notify(t, event),
+          outbox,
           secretValues,
         },
         ctx,

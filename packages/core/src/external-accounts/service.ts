@@ -19,6 +19,7 @@ import {
   snapshotHasMembership,
   systemHasAccountSnapshot,
 } from "./snapshot-presence";
+import { hasActiveTargetClaim, lockExternalAccountTarget } from "./target-claim";
 
 interface ManualAccountLinkOptions {
   identitySystem: string;
@@ -130,16 +131,21 @@ export async function changeManualAccountLink(
     { ...options, actor: admin, clock: options.clock ?? systemClock },
     async ({ trx, audit, clock }) => {
       // Lock order: person (FOR SHARE) -> drift_event (FOR UPDATE) -> external_account
-      // (FOR UPDATE) -> advisory(person, system), exclusive. person FOR SHARE conflicts with person
-      // updates and merges but not with foreign key checks. Whatever creates a blocking grant or
-      // task takes the advisory lock shared, so self-unlink and that writer wait for each other.
+      // (FOR UPDATE) -> advisory(person, system), exclusive -> the rows the change writes ->
+      // advisory(account target). person FOR SHARE conflicts with person updates and merges but not
+      // with foreign key checks. Whatever creates a blocking grant or task takes the person lock
+      // shared, so self-unlink and that writer wait for each other.
       const person = await trx
         .selectFrom("person")
-        .select(["id", "login", "full_name", "status", "merged_into"])
+        .select(["id", "login", "full_name", "status", "merged_into", "owner_id"])
         .where("id", "=", String(personId))
         .forShare()
         .executeTakeFirst();
       if (isSelf && (person?.status !== "active" || person.merged_into !== null)) {
+        throw ownAccountError();
+      }
+      // Separation of duties extends to ownership: no exception for a missing account here.
+      if (person?.owner_id === String(admin.personId)) {
         throw ownAccountError();
       }
       if (change === "unlink") {
@@ -237,6 +243,17 @@ export async function changeManualAccountLink(
           now: clock.now(),
           missingInSnapshot,
         });
+      }
+      // Taken after the last row lock above, so nobody waits for a row while it is held. A grant
+      // synchronization relies on the owner it checked: refusing rolls the change back.
+      await lockExternalAccountTarget(trx, account.system_id, account.external_id);
+      if (await hasActiveTargetClaim(trx, account.system_id, account.external_id, clock.now())) {
+        if (isSelf) throw ownAccountError();
+        throw new AppError(
+          "conflict",
+          "External account is currently targeted by an active grant synchronization",
+          { reason: "account_linked" },
+        );
       }
       const receipt = await audit({
         action:

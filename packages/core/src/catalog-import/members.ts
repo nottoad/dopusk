@@ -740,7 +740,13 @@ function previewAccess(
       registerPerson(
         people,
         member,
-        { id: `new:${member.externalId}`, login: draft.login, kind: draft.kind, status: "active" },
+        {
+          id: `new:${member.externalId}`,
+          login: draft.login,
+          kind: draft.kind,
+          status: "active",
+          ownerId: null,
+        },
         { login: draft.login, fullName: draft.fullName },
       );
       newPeople += 1;
@@ -805,6 +811,7 @@ async function resolvePerson(
     login: draft.login,
     kind: draft.kind,
     status: "active",
+    ownerId: null,
   };
   registerPerson(people, member, person, {
     id: Number(created.id),
@@ -1030,6 +1037,7 @@ async function importOutcome(
           login: draft.login,
           kind: draft.kind,
           status: "active",
+          ownerId: null,
         };
         peopleCreated.push({
           id: person.id,
@@ -1164,10 +1172,12 @@ export async function applyMemberImportInTransaction(
     throw new RetryImportWithPeopleError(missingIds);
   }
 
+  const adminPersonId = String(admin.personId);
   const containsOwnAccount = plan.plans.some((access) =>
-    access.toImport.some(
-      (member) => matchExistingPerson(member, people)?.person.id === String(admin.personId),
-    ),
+    access.toImport.some((member) => {
+      const person = matchExistingPerson(member, people)?.person;
+      return person?.id === adminPersonId || person?.ownerId === adminPersonId;
+    }),
   );
   const importPolicy =
     approvedFingerprint === undefined ? await readMemberImportApproval(trx) : "off";

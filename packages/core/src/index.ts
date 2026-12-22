@@ -182,6 +182,12 @@ export {
 export { changeManualAccountLink, lookupExternalAccounts } from "./external-accounts/service";
 export { clearPasswordAccountInstance } from "./external-accounts/set-person";
 export {
+  hasActiveTargetClaim,
+  loadPreviousExternalIds,
+  lockExternalAccountTarget,
+  withPreviousExternalIds,
+} from "./external-accounts/target-claim";
+export {
   decideGovernanceRequest,
   type GovernanceOptions,
   listGovernanceRequests,

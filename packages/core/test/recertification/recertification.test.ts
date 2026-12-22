@@ -3,12 +3,25 @@ import type {
   CreateRecertificationCampaignBody,
   DecideRecertificationItemBody,
 } from "@dopusk/contract";
-import { createApiBoss, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
+import {
+  createApiBoss,
+  type DB,
+  type DopuskDatabase,
+  grantAppRolePrivileges,
+  migratePgBoss,
+} from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
-import { sql } from "kysely";
+import { sql, type Transaction } from "kysely";
 import type { PgBoss } from "pg-boss";
 import type { UserActor } from "../../src/auth";
-import { createOutbox, type OutboxService } from "../../src/index";
+import {
+  createOutbox,
+  type ExtensionNotifier,
+  mergePersons,
+  type OutboxService,
+  resolveNotificationMailboxes,
+  setServiceIdentityOwner,
+} from "../../src/index";
 import {
   cancelRecertificationCampaign,
   createRecertificationCampaign,
@@ -17,6 +30,13 @@ import {
   listRecertificationTasks,
   runRecertificationCheck,
 } from "../../src/recertification";
+import {
+  grantLocksHeldBy,
+  type HeldTransaction,
+  holdTransaction,
+  openNamedDb,
+  waitForLockWait,
+} from "../locks";
 
 const DAY_MS = 86_400_000;
 const NOW = "2026-12-08T10:00:00.000Z";
@@ -157,6 +177,49 @@ describe("owner recertification", () => {
     body: DecideRecertificationItemBody,
     deps: OutboxService = outbox,
   ) => decideRecertificationItem(tdb.appDb, actor, itemId, body, { clock, outbox: deps });
+
+  // Starts a confirmation while `change` holds its rows and commits the change once the decision
+  // waits for it.
+  async function confirmDuring(
+    actor: UserActor,
+    itemId: number,
+    change: (trx: Transaction<DB>) => Promise<void>,
+  ) {
+    const writerDb = openNamedDb(tdb.appUrl, "recert-holder-writer");
+    const deciderDb = openNamedDb(tdb.appUrl, "recert-decider", { lockTimeoutMs: 5_000 });
+    const writer = holdTransaction(writerDb, change);
+    let settled = false;
+    let decision: ReturnType<typeof decideRecertificationItem> | undefined;
+    try {
+      await writer.held;
+      decision = decideRecertificationItem(
+        deciderDb,
+        actor,
+        itemId,
+        { action: "confirm" },
+        { clock, outbox },
+      ).finally(() => {
+        settled = true;
+      });
+      const outcome = Promise.allSettled([decision]);
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "recert-decider",
+          blocker: "recert-holder-writer",
+          settled: () => settled,
+        }),
+      ).toBe("waited");
+      writer.release();
+      await writer.done;
+      const [result] = await outcome;
+      return result;
+    } finally {
+      writer.release();
+      await Promise.allSettled([writer.done, decision]);
+      await Promise.all([writerDb.destroy(), deciderDb.destroy()]);
+    }
+  }
 
   const tasks = (actor: UserActor, campaignId: number, query: object = {}) =>
     listRecertificationTasks(tdb.appDb, actor, { campaignId, ...query });
@@ -1040,4 +1103,640 @@ describe("owner recertification", () => {
       ["recertification.campaign_completed", 0],
     ]);
   });
+
+  it("counts the access of a service identity as its owner's own access", async () => {
+    await setSettings({ enabled: true, periodDays: 90, dueDays: 14 });
+    const owner = await createPerson("recert.service-owner", "Service Owner");
+    const secondAdmin = await createPerson("recert.second-admin", "Second Admin", "admin");
+    const entitlementId = (
+      await tdb.ownerDb
+        .insertInto("entitlement")
+        .values({
+          system_id: sysId,
+          code: "recert-service",
+          name: "Service access",
+          external_ref: JSON.stringify({ object: "group:recert-service" }),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    // The only item owner also owns one of the service identities that hold the item.
+    await tdb.ownerDb
+      .insertInto("entitlement_owner")
+      .values({ entitlement_id: entitlementId, person_id: owner.id })
+      .execute();
+    const serviceGrant = async (login: string, ownerId: string) => {
+      const identity = await tdb.ownerDb
+        .insertInto("person")
+        .values({ login, full_name: login, kind: "service", owner_id: ownerId })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      return createGrant(identity.id, entitlementId);
+    };
+    const ownedByOwner = await serviceGrant("recert.svc.item-owner", owner.id);
+    const ownedByAdmin = await serviceGrant("recert.svc.admin", adminId);
+    const campaign = await createCampaign("Service identities", {
+      kind: "entitlement",
+      entitlementId: Number(entitlementId),
+    });
+
+    expect(await grantIds(admin, campaign.id)).toEqual([ownedByOwner]);
+    expect(await grantIds(owner.actor, campaign.id)).toEqual([ownedByAdmin]);
+    expect(await grantIds(sysOwner, campaign.id)).toEqual([ownedByOwner]);
+    expect((await grantIds(secondAdmin.actor, campaign.id)).sort()).toEqual(
+      [ownedByOwner, ownedByAdmin].sort(),
+    );
+
+    const ownerItem = await itemIdOf(campaign.id, ownedByOwner);
+    const adminItem = await itemIdOf(campaign.id, ownedByAdmin);
+    const ownAccess = { code: "forbidden", details: { reason: "recertification_own_access" } };
+    await expect(decide(admin, adminItem, { action: "confirm" })).rejects.toMatchObject(ownAccess);
+    await expect(decide(owner.actor, ownerItem, { action: "confirm" })).rejects.toMatchObject(
+      ownAccess,
+    );
+    expect((await decide(sysOwner, ownerItem, { action: "confirm" })).status).toBe("confirmed");
+    expect((await decide(secondAdmin.actor, adminItem, { action: "confirm" })).status).toBe(
+      "confirmed",
+    );
+  });
+
+  it("refuses a decider who became the service identity owner before the holder lock", async () => {
+    await setSettings({ enabled: true, periodDays: 90, dueDays: 14 });
+    const decider = await createPerson("recert.race-admin", "Race Admin", "admin");
+    const identity = await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: "recert.svc.race",
+        full_name: "Race Service",
+        kind: "service",
+        owner_id: adminId,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const grantId = await createGrant(identity.id, e2);
+    const campaign = await createCampaign("Ownership race", {
+      kind: "entitlement",
+      entitlementId: Number(e2),
+    });
+    const itemId = await itemIdOf(campaign.id, grantId);
+
+    const outcome = await confirmDuring(decider.actor, itemId, async (trx) => {
+      await trx
+        .updateTable("person")
+        .set({ owner_id: decider.id })
+        .where("id", "=", identity.id)
+        .execute();
+    });
+
+    expect(outcome).toMatchObject({
+      status: "rejected",
+      reason: { code: "forbidden", details: { reason: "recertification_own_access" } },
+    });
+    expect(
+      await tdb.appDb
+        .selectFrom("recertification_item")
+        .select("status")
+        .where("id", "=", String(itemId))
+        .executeTakeFirstOrThrow(),
+    ).toEqual({ status: "pending" });
+  }, 30_000);
+
+  it("decides for the new holder when a merge moves the grant before the holder lock", async () => {
+    await setSettings({ enabled: true, periodDays: 90, dueDays: 14 });
+    const merged = await createPerson("recert.merged-from", "Merged From");
+    const kept = await createPerson("recert.merged-into", "Merged Into");
+    const grantId = await createGrant(merged.id, e2);
+    const campaign = await createCampaign("Merge race", {
+      kind: "entitlement",
+      entitlementId: Number(e2),
+    });
+    const itemId = await itemIdOf(campaign.id, grantId);
+
+    const outcome = await confirmDuring(sysOwner, itemId, async (trx) => {
+      await trx.selectFrom("person").select("id").where("id", "=", merged.id).forUpdate().execute();
+      await trx
+        .updateTable("access_grant")
+        .set({ person_id: kept.id })
+        .where("id", "=", grantId)
+        .execute();
+    });
+
+    expect(outcome).toMatchObject({
+      status: "fulfilled",
+      value: { status: "confirmed", person: { id: Number(kept.id) } },
+    });
+  }, 30_000);
+
+  it("refuses a decider who receives the identity in a transfer that commits first", async () => {
+    await setSettings({ enabled: true, periodDays: 90, dueDays: 14 });
+    // Created before the identity, so the transfer locks the decider's row first.
+    const decider = await createPerson("recert.transfer-admin", "Transfer Admin", "admin");
+    const identity = await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: "recert.svc.transfer",
+        full_name: "Transfer Service",
+        kind: "service",
+        owner_id: adminId,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const grantId = await createGrant(identity.id, e2);
+    const campaign = await createCampaign("Transfer race", {
+      kind: "entitlement",
+      entitlementId: Number(e2),
+    });
+    const itemId = await itemIdOf(campaign.id, grantId);
+
+    const blockerDb = openNamedDb(tdb.appUrl, "recert-transfer-blocker");
+    const transferDb = openNamedDb(tdb.appUrl, "recert-transfer", { lockTimeoutMs: 5_000 });
+    const deciderDb = openNamedDb(tdb.appUrl, "recert-late-decider", { lockTimeoutMs: 5_000 });
+    // Stops the transfer at the identity, after it has locked the new owner.
+    const blocker = holdTransaction(blockerDb, async (trx) => {
+      await trx
+        .selectFrom("person")
+        .select("id")
+        .where("id", "=", identity.id)
+        .forKeyShare()
+        .execute();
+    });
+    blocker.done.catch(() => {});
+    let transferSettled = false;
+    let decisionSettled = false;
+    let transfer: ReturnType<typeof setServiceIdentityOwner> | undefined;
+    let decision: ReturnType<typeof decideRecertificationItem> | undefined;
+    try {
+      await blocker.held;
+      transfer = setServiceIdentityOwner(
+        transferDb,
+        admin,
+        Number(identity.id),
+        { ownerId: Number(decider.id) },
+        { clock },
+      ).finally(() => {
+        transferSettled = true;
+      });
+      transfer.catch(() => {});
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "recert-transfer",
+          blocker: "recert-transfer-blocker",
+          settled: () => transferSettled,
+        }),
+      ).toBe("waited");
+      decision = decideRecertificationItem(
+        deciderDb,
+        decider.actor,
+        itemId,
+        { action: "confirm" },
+        { clock, outbox },
+      ).finally(() => {
+        decisionSettled = true;
+      });
+      decision.catch(() => {});
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "recert-late-decider",
+          blocker: "recert-transfer",
+          settled: () => decisionSettled,
+        }),
+      ).toBe("waited");
+      blocker.release();
+      await blocker.done;
+      expect(await Promise.allSettled([transfer, decision])).toMatchObject([
+        { status: "fulfilled", value: { owner: { id: Number(decider.id) } } },
+        {
+          status: "rejected",
+          reason: { code: "forbidden", details: { reason: "recertification_own_access" } },
+        },
+      ]);
+    } finally {
+      blocker.release();
+      await Promise.allSettled([blocker.done, transfer, decision]);
+      await Promise.all([blockerDb.destroy(), transferDb.destroy(), deciderDb.destroy()]);
+    }
+  }, 30_000);
+
+  it("locks a moved identity after the grants of a merge and before its campaigns", async () => {
+    await setSettings({ enabled: true, periodDays: 90, dueDays: 14 });
+    const decider = await createPerson("recert.merge-decider", "Merge Decider", "admin");
+    const source = await createPerson("recert.merge-source", "Merge Source", "admin");
+    const target = await createPerson("recert.merge-target", "Merge Target");
+    const identity = await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: "recert.svc.merge",
+        full_name: "Merge Service",
+        kind: "service",
+        owner_id: source.id,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const grantId = await createGrant(identity.id, e2);
+    const campaign = await createRecertificationCampaign(
+      tdb.appDb,
+      source.actor,
+      { title: "Merge order", scope: { kind: "entitlement", entitlementId: Number(e2) } },
+      { clock },
+    );
+    const itemId = await itemIdOf(campaign.id, grantId);
+
+    const blockerDb = openNamedDb(tdb.appUrl, "recert-merge-blocker");
+    const deciderDb = openNamedDb(tdb.appUrl, "recert-merge-decider", { lockTimeoutMs: 5_000 });
+    const mergeDb = openNamedDb(tdb.appUrl, "recert-merge", { lockTimeoutMs: 5_000 });
+    // Stops the merge at the identity it moves. The decision may still share that row.
+    const blocker = holdTransaction(blockerDb, async (trx) => {
+      await trx
+        .selectFrom("person")
+        .select("id")
+        .where("id", "=", identity.id)
+        .forKeyShare()
+        .execute();
+    });
+    blocker.done.catch(() => {});
+    let decisionSettled = false;
+    let mergeSettled = false;
+    let decision: ReturnType<typeof decideRecertificationItem> | undefined;
+    let merge: ReturnType<typeof mergePersons> | undefined;
+    try {
+      await blocker.held;
+      merge = mergePersons(mergeDb, admin, Number(target.id), Number(source.id), {
+        connectorSchemas: {},
+        signInSystems: ["keycloak"],
+        clock,
+      }).finally(() => {
+        mergeSettled = true;
+      });
+      merge.catch(() => {});
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "recert-merge",
+          blocker: "recert-merge-blocker",
+          settled: () => mergeSettled,
+        }),
+      ).toBe("waited");
+      // The grants have moved, and no campaign has been written yet.
+      expect(await grantLocksHeldBy(tdb.ownerDb, "recert-merge")).toContain("RowExclusiveLock");
+      const campaignWrites = await sql<{ mode: string }>`
+        SELECT l.mode
+        FROM pg_locks l
+        JOIN pg_stat_activity a ON a.pid = l.pid
+        WHERE a.application_name = 'recert-merge'
+          AND l.relation = 'recertification_campaign'::regclass
+          AND l.mode = 'RowExclusiveLock'
+      `.execute(tdb.ownerDb);
+      expect(campaignWrites.rows).toEqual([]);
+      decision = decideRecertificationItem(
+        deciderDb,
+        decider.actor,
+        itemId,
+        { action: "confirm" },
+        { clock, outbox },
+      ).finally(() => {
+        decisionSettled = true;
+      });
+      decision.catch(() => {});
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "recert-merge-decider",
+          blocker: "recert-merge",
+          settled: () => decisionSettled,
+        }),
+      ).toBe("waited");
+      blocker.release();
+      await blocker.done;
+      expect(await Promise.allSettled([decision, merge])).toMatchObject([
+        { status: "fulfilled", value: { status: "confirmed" } },
+        { status: "fulfilled", value: { canMerge: true } },
+      ]);
+    } finally {
+      blocker.release();
+      await Promise.allSettled([blocker.done, decision, merge]);
+      await Promise.all([blockerDb.destroy(), deciderDb.destroy(), mergeDb.destroy()]);
+    }
+  }, 30_000);
+
+  it("revokes an identity grant while a merge of its owner is refused", async () => {
+    await setSettings({ enabled: true, periodDays: 90, dueDays: 14 });
+    const decider = await createPerson("recert.revoke-admin", "Revoke Admin", "admin");
+    // Created before its owner, so the revocation holds the identity when it waits for the owner.
+    const identity = await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: "recert.svc.revoke",
+        full_name: "Revoke Service",
+        kind: "service",
+        owner_id: adminId,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const owner = await createPerson("recert.revoke-owner", "Revoke Owner", "admin");
+    await tdb.ownerDb
+      .updateTable("person")
+      .set({ owner_id: owner.id })
+      .where("id", "=", identity.id)
+      .execute();
+    // A kept person without an address takes the owner's, which the merge locks before its checks.
+    const kept = await tdb.ownerDb
+      .insertInto("person")
+      .values({ login: "recert.revoke-kept", full_name: "Revoke Kept" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const grantId = await createGrant(identity.id, e2);
+    const change = await tdb.ownerDb
+      .insertInto("request")
+      .values({ author_id: owner.id, beneficiary_id: identity.id, justification: "Needs more" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const item = await tdb.ownerDb
+      .insertInto("request_item")
+      .values({
+        request_id: change.id,
+        entitlement_id: e2,
+        kind: "level",
+        grant_id: grantId,
+        level: "maintainer",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const campaign = await createCampaign("Revocation race", {
+      kind: "entitlement",
+      entitlementId: Number(e2),
+    });
+    const itemId = await itemIdOf(campaign.id, grantId);
+    // The row names the author of the cancelled change, as a channel notification does.
+    const notify: ExtensionNotifier = async (trx, event) => {
+      if (!("recipientId" in event)) return;
+      await trx
+        .insertInto("notification")
+        .values({
+          event: event.event,
+          recipient_id: String(event.recipientId),
+          channel: "email",
+          dedupe_key: event.dedupeKey,
+          payload: JSON.stringify(event.payload),
+        })
+        .execute();
+    };
+
+    const blockerDb = openNamedDb(tdb.appUrl, "recert-revoke-blocker");
+    const mergeDb = openNamedDb(tdb.appUrl, "recert-revoke-merge", { lockTimeoutMs: 5_000 });
+    const deciderDb = openNamedDb(tdb.appUrl, "recert-revoke-decider", { lockTimeoutMs: 5_000 });
+    // Stops the merge after it has locked both people and before it checks any rule.
+    const blocker = holdTransaction(blockerDb, async (trx) => {
+      const addressLock = "person.email:recert.revoke-owner@example.com";
+      await sql`
+        SELECT pg_advisory_xact_lock(hashtextextended(${addressLock}::text, 0))
+      `.execute(trx);
+    });
+    blocker.done.catch(() => {});
+    let mergeSettled = false;
+    let decisionSettled = false;
+    let merge: ReturnType<typeof mergePersons> | undefined;
+    let decision: ReturnType<typeof decideRecertificationItem> | undefined;
+    try {
+      await blocker.held;
+      merge = mergePersons(mergeDb, admin, Number(kept.id), Number(owner.id), {
+        connectorSchemas: {},
+        signInSystems: ["keycloak"],
+        clock,
+      }).finally(() => {
+        mergeSettled = true;
+      });
+      merge.catch(() => {});
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "recert-revoke-merge",
+          blocker: "recert-revoke-blocker",
+          settled: () => mergeSettled,
+        }),
+      ).toBe("waited");
+      // The merge holds both people and has not locked the identity.
+      await expect(
+        tdb.ownerDb
+          .selectFrom("person")
+          .select("id")
+          .where("id", "=", identity.id)
+          .forUpdate()
+          .noWait()
+          .execute(),
+      ).resolves.toEqual([{ id: identity.id }]);
+      decision = decideRecertificationItem(
+        deciderDb,
+        decider.actor,
+        itemId,
+        { action: "revoke" },
+        { clock, outbox, notify },
+      ).finally(() => {
+        decisionSettled = true;
+      });
+      decision.catch(() => {});
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "recert-revoke-decider",
+          blocker: "recert-revoke-merge",
+          settled: () => decisionSettled,
+        }),
+      ).toBe("waited");
+      // The revocation waits for the owner before it takes the campaign and the grant.
+      await expect(
+        tdb.ownerDb
+          .selectFrom("recertification_campaign")
+          .select("id")
+          .where("id", "=", String(campaign.id))
+          .forUpdate()
+          .noWait()
+          .execute(),
+      ).resolves.toEqual([{ id: String(campaign.id) }]);
+      blocker.release();
+      await blocker.done;
+      expect(await Promise.allSettled([merge, decision])).toMatchObject([
+        {
+          status: "rejected",
+          reason: {
+            details: {
+              reason: "merge_blocked",
+              blockers: [{ reason: "merge_open_request", requestId: Number(change.id) }],
+            },
+          },
+        },
+        { status: "fulfilled", value: { status: "revoked" } },
+      ]);
+      expect(
+        await tdb.appDb
+          .selectFrom("request_item")
+          .select(["status", "cancel_reason"])
+          .where("id", "=", item.id)
+          .executeTakeFirstOrThrow(),
+      ).toEqual({ status: "cancelled", cancel_reason: "grant_revoked" });
+      expect(
+        await tdb.appDb
+          .selectFrom("notification")
+          .select(["event", "recipient_id"])
+          .where("dedupe_key", "=", `item.cancelled_grant_revoked:${item.id}`)
+          .execute(),
+      ).toEqual([{ event: "item.cancelled_grant_revoked", recipient_id: owner.id }]);
+    } finally {
+      blocker.release();
+      await Promise.allSettled([blocker.done, merge, decision]);
+      await Promise.all([blockerDb.destroy(), mergeDb.destroy(), deciderDb.destroy()]);
+    }
+  }, 30_000);
+
+  it("revokes an identity grant when a transfer changes its owner before the lock", async () => {
+    await setSettings({ enabled: true, periodDays: 90, dueDays: 14 });
+    const decider = await createPerson("recert.change-admin", "Change Admin", "admin");
+    // Created before the identity, so the decision locks the previous owner first.
+    const previous = await createPerson("recert.change-previous", "Change Previous");
+    const identity = await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: "recert.svc.change",
+        full_name: "Change Service",
+        kind: "service",
+        owner_id: previous.id,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const next = await createPerson("recert.change-next", "Change Next");
+    const grantId = await createGrant(identity.id, e2);
+    const change = await tdb.ownerDb
+      .insertInto("request")
+      .values({ author_id: previous.id, beneficiary_id: identity.id, justification: "Needs more" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const item = await tdb.ownerDb
+      .insertInto("request_item")
+      .values({
+        request_id: change.id,
+        entitlement_id: e2,
+        kind: "level",
+        grant_id: grantId,
+        level: "maintainer",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const campaign = await createCampaign("Revocation after a transfer", {
+      kind: "entitlement",
+      entitlementId: Number(e2),
+    });
+    const itemId = await itemIdOf(campaign.id, grantId);
+    // Writes one email row per mailbox, resolved as the notifier resolves it.
+    const notify: ExtensionNotifier = async (trx, event) => {
+      if (!("recipientId" in event)) return;
+      const mailboxes = await resolveNotificationMailboxes(trx, event.recipients.map(String));
+      await trx
+        .insertInto("notification")
+        .values(
+          [...mailboxes].map(([address, sharing]) => ({
+            event: event.event,
+            recipient_id: sharing[0],
+            channel: "email",
+            dedupe_key: `${event.dedupeKey}:email:${address}`,
+            payload: JSON.stringify(event.payload),
+          })),
+        )
+        .execute();
+    };
+
+    const previousDb = openNamedDb(tdb.appUrl, "recert-change-previous");
+    const nextDb = openNamedDb(tdb.appUrl, "recert-change-next");
+    const deciderDb = openNamedDb(tdb.appUrl, "recert-change-decider", { lockTimeoutMs: 5_000 });
+    const lockPerson = (db: DopuskDatabase, id: string) =>
+      holdTransaction(db, async (trx) => {
+        await trx.selectFrom("person").select("id").where("id", "=", id).forUpdate().execute();
+      });
+    // Stops the decision after it has read the owner and before it locks the identity.
+    const previousLock = lockPerson(previousDb, previous.id);
+    previousLock.done.catch(() => {});
+    let nextLock: HeldTransaction | undefined;
+    let decisionSettled = false;
+    let decision: ReturnType<typeof decideRecertificationItem> | undefined;
+    try {
+      await previousLock.held;
+      decision = decideRecertificationItem(
+        deciderDb,
+        decider.actor,
+        itemId,
+        { action: "revoke" },
+        { clock, outbox, notify },
+      ).finally(() => {
+        decisionSettled = true;
+      });
+      decision.catch(() => {});
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "recert-change-decider",
+          blocker: "recert-change-previous",
+          settled: () => decisionSettled,
+        }),
+      ).toBe("waited");
+      await setServiceIdentityOwner(
+        tdb.appDb,
+        admin,
+        Number(identity.id),
+        { ownerId: Number(next.id) },
+        { clock },
+      );
+      // Locked after the transfer, whose foreign key check shares the new owner's row.
+      nextLock = lockPerson(nextDb, next.id);
+      nextLock.done.catch(() => {});
+      await nextLock.held;
+      previousLock.release();
+      await previousLock.done;
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "recert-change-decider",
+          blocker: "recert-change-next",
+          settled: () => decisionSettled,
+        }),
+      ).toBe("waited");
+      // The revocation waits for the new owner before it takes the campaign and the grant.
+      await expect(
+        tdb.ownerDb
+          .selectFrom("recertification_campaign")
+          .select("id")
+          .where("id", "=", String(campaign.id))
+          .forUpdate()
+          .noWait()
+          .execute(),
+      ).resolves.toEqual([{ id: String(campaign.id) }]);
+      nextLock.release();
+      await nextLock.done;
+      await expect(decision).resolves.toMatchObject({ status: "revoked" });
+      expect(
+        await tdb.appDb
+          .selectFrom("request_item")
+          .select(["status", "cancel_reason"])
+          .where("id", "=", item.id)
+          .executeTakeFirstOrThrow(),
+      ).toEqual({ status: "cancelled", cancel_reason: "grant_revoked" });
+      // The identity's mail goes to its new owner, and the previous one hears as the author.
+      const mail = `item.cancelled_grant_revoked:${item.id}:email`;
+      expect(
+        await tdb.appDb
+          .selectFrom("notification")
+          .select(["dedupe_key", "recipient_id"])
+          .where("dedupe_key", "like", `${mail}:%`)
+          .orderBy("dedupe_key")
+          .execute(),
+      ).toEqual([
+        { dedupe_key: `${mail}:recert.change-next@example.com`, recipient_id: next.id },
+        { dedupe_key: `${mail}:recert.change-previous@example.com`, recipient_id: previous.id },
+      ]);
+    } finally {
+      previousLock.release();
+      nextLock?.release();
+      await Promise.allSettled([previousLock.done, nextLock?.done, decision]);
+      await Promise.all([previousDb.destroy(), nextDb.destroy(), deciderDb.destroy()]);
+    }
+  }, 30_000);
 });
