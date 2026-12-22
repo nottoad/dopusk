@@ -987,6 +987,21 @@ async function cleanupAccountSnapshotMemberships(input: {
     return NO_MEMBERSHIP_CLEANUP;
   }
 
+  const nothingRemoved = (
+    reason: OffboardingRemainingMembership["reason"],
+    retryable: boolean,
+  ): SnapshotMembershipCleanupResult => ({
+    tokenAccount: false,
+    inScopeObjects,
+    removedMemberships: [],
+    remainingMemberships: inScopeTargets.map(({ membership }) => ({
+      object: membership.object,
+      ...(membership.name !== undefined ? { name: membership.name } : {}),
+      reason,
+    })),
+    hasRetryableFailure: retryable,
+  });
+
   const tokenCheck = await checkConnectorTokenAccount({
     connector: input.connector,
     systemCode: input.systemCode,
@@ -995,17 +1010,7 @@ async function cleanupAccountSnapshotMemberships(input: {
     onSecretRejected: input.onSecretRejected,
   });
   if (tokenCheck.kind === "error") {
-    return {
-      tokenAccount: false,
-      inScopeObjects,
-      removedMemberships: [],
-      remainingMemberships: inScopeTargets.map(({ membership }) => ({
-        object: membership.object,
-        ...(membership.name !== undefined ? { name: membership.name } : {}),
-        reason: tokenCheck.reason,
-      })),
-      hasRetryableFailure: tokenCheck.retryable,
-    };
+    return nothingRemoved(tokenCheck.reason, tokenCheck.retryable);
   }
   if (tokenCheck.isTokenAccount) {
     return {
@@ -1015,6 +1020,23 @@ async function cleanupAccountSnapshotMemberships(input: {
       remainingMemberships: [],
       hasRetryableFailure: false,
     };
+  }
+
+  // Memberships seen under an ID the system no longer has went with it: a call for them would
+  // reach the member the connector finds by address instead.
+  if (input.connector.resolveAccount) {
+    let resolved: ConnectorAccount | null;
+    try {
+      resolved = await input.connector.resolveAccount(input.connectorAccount);
+    } catch (error) {
+      await input.onSecretRejected(input.systemCode, error);
+      return error instanceof ConnectorError
+        ? nothingRemoved(error.reason, error.kind === "retryable")
+        : nothingRemoved("system_unavailable", true);
+    }
+    if (resolved?.externalId !== input.connectorAccount.externalId) {
+      return { ...NO_MEMBERSHIP_CLEANUP, inScopeObjects };
+    }
   }
 
   const cleanup = await removeAccountSnapshotMemberships({
@@ -1568,7 +1590,7 @@ export function registerAccountHandlers(
 
         const account = await trx
           .selectFrom("external_account")
-          .select(["id", "external_id", "login", "disabled_at"])
+          .select(["id", "external_id", "login", "person_id", "disabled_at"])
           .where("system_id", "=", systemId)
           .where("person_id", "=", task.personId)
           .forUpdate()
@@ -1788,22 +1810,73 @@ export function registerAccountHandlers(
           });
         }
 
-        let disabled: Awaited<ReturnType<NonNullable<Connector["disableAccount"]>>>;
-        let accountMissing = false;
-        try {
-          disabled = await disableAccount(connectorAccount);
-        } catch (error) {
-          if (
-            error instanceof ConnectorError &&
-            error.kind === "permanent" &&
-            error.reason === "account_missing"
-          ) {
-            // An account that is gone cannot sign in: the goal of the step is met.
-            disabled = { result: "already" };
-            accountMissing = true;
-          } else {
+        let target: ConnectorAccount | null = connectorAccount;
+        if (connector.resolveAccount) {
+          try {
+            target = await connector.resolveAccount(connectorAccount);
+          } catch (error) {
             await deps.onSecretRejected(systemCode, error);
             toTaskError(error, secretValues, systemCode);
+          }
+        }
+        // The stored ID is gone and the connector would reach another one: that account must not
+        // belong to someone else, nor be protected.
+        if (target && target.externalId !== account.external_id) {
+          const holder = await trx
+            .selectFrom("external_account")
+            .select("person_id")
+            .where("system_id", "=", systemId)
+            .where("external_id", "=", target.externalId)
+            .executeTakeFirst();
+          if (holder?.person_id && holder.person_id !== account.person_id) {
+            throw new TaskError(
+              "permanent",
+              `The account to disable for "${accountLabel}" is linked to another person`,
+              { code: "email_mismatch" },
+            );
+          }
+          const reached = await resolveAccountProtection(
+            trx,
+            deps,
+            ctx,
+            systemId,
+            task.personId,
+            { external_id: target.externalId, login: target.login ?? null },
+            connection,
+            schema,
+            personEmail,
+          );
+          if (reached.accountProtected || (isDriftTask && reached.membershipsSkipped)) {
+            throw new TaskError("permanent", `Account "${accountLabel}" is protected`, {
+              code: "protected_account",
+            });
+          }
+        }
+
+        let disabled: Awaited<ReturnType<NonNullable<Connector["disableAccount"]>>>;
+        let accountMissing = false;
+        if (!target) {
+          disabled = { result: "already" };
+          accountMissing = true;
+        } else {
+          try {
+            // Under its own ID the stored login stays part of the connector's protection check.
+            disabled = await disableAccount(
+              target.externalId === account.external_id ? connectorAccount : target,
+            );
+          } catch (error) {
+            if (
+              error instanceof ConnectorError &&
+              error.kind === "permanent" &&
+              error.reason === "account_missing"
+            ) {
+              // An account that is gone cannot sign in: the goal of the step is met.
+              disabled = { result: "already" };
+              accountMissing = true;
+            } else {
+              await deps.onSecretRejected(systemCode, error);
+              toTaskError(error, secretValues, systemCode);
+            }
           }
         }
 

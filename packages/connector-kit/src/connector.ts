@@ -259,6 +259,9 @@ export interface Connector<TRef extends ExternalRef = ExternalRef> {
   listMembers(object: string): Promise<readonly ExternalMember[]>;
   grant(account: ConnectorAccount, ref: TRef, options?: GrantOptions): Promise<MutationResult>;
   revoke(account: ConnectorAccount, ref: TRef): Promise<MutationResult>;
+  // Read only: the account a call for `account` would reach, by its ID or by the connector's own
+  // fallback. Null when there is none; an ambiguous fallback throws `email_mismatch`.
+  resolveAccount?(account: ConnectorAccount): Promise<ConnectorAccount | null>;
   ensureAccount?(person: ConnectorPerson): Promise<AccountResult>;
   disableAccount?(account: ConnectorAccount): Promise<MutationResult>;
   enableAccount?(account: ConnectorAccount): Promise<MutationResult>;

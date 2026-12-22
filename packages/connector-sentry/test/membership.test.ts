@@ -360,3 +360,33 @@ it("fails instead of reporting an absent member when the address is ambiguous", 
   await expect(connector.disableAccount?.(ALICE)).rejects.toMatchObject(ambiguity);
   expect(stub.requests.filter((request) => /^(PUT|DELETE) /.test(request))).toEqual([]);
 });
+
+it("resolves the member by ID, then by address, without changing anything", async () => {
+  const { stub, connector } = fixture();
+  const resolve = (account: ConnectorAccount) => connector.resolveAccount?.(account);
+
+  expect(await resolve(ALICE)).toEqual({ externalId: "12", login: "alice@example.com" });
+  const alice = addedAgain(stub);
+  expect(await resolve(ALICE)).toEqual({ externalId: "41", login: "alice@example.com" });
+  expect(await resolve({ externalId: "999", login: "nobody@example.com" })).toBeNull();
+  stub.members.push({ ...alice, id: "42" });
+  await expect(resolve(ALICE)).rejects.toMatchObject({
+    kind: "permanent",
+    reason: "email_mismatch",
+  });
+  expect(stub.requests.filter((request) => !request.startsWith("GET "))).toEqual([]);
+});
+
+it("lists no members for a login that is not an address", async () => {
+  const { stub, connector } = fixture();
+
+  for (const login of ["   ", "not-an-email"]) {
+    const account: ConnectorAccount = { externalId: "999", login };
+    expect(await connector.resolveAccount?.(account)).toBeNull();
+    expect(await connector.revoke(account, ORG_ROLE)).toEqual({ result: "already" });
+    expect(await connector.disableAccount?.(account)).toEqual({ result: "already" });
+  }
+  expect([...new Set(stub.requests)]).toEqual([
+    "GET /api/0/organizations/example-org/members/999/",
+  ]);
+});

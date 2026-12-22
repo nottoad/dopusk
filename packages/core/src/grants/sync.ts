@@ -30,7 +30,9 @@ import type { Clock } from "../clock";
 import { getConnectorSchema } from "../connector-schemas";
 import { closePasswordOrdersForGrants } from "../database-password/close";
 import type { ExtensionNotifier } from "../extension";
+import { hasManualAccountLink } from "../external-accounts/manual-link";
 import { setExternalAccountPerson, unlinkExternalAccount } from "../external-accounts/set-person";
+import { withDeadlockRetry } from "../offboarding/service";
 import {
   type OutboxFailureInfo,
   type OutboxHandlerContext,
@@ -65,6 +67,7 @@ import { cancelUndeliveredItems, type UndeliveredCancelReason } from "./undelive
 const SYSTEM_ACTOR: Actor = { kind: "system", login: "system" };
 const CONNECTOR_ERROR_REASON_SET: ReadonlySet<string> = new Set(connectorErrorReasonSchema.options);
 const EXPIRED_REVOKE_BUCKET_BOUNDARIES_SECONDS = [0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600];
+const MAX_REBIND_ATTEMPTS = 3;
 
 function recordExpiredToRevokedMetric(durationSeconds: number, systemCode: string): void {
   try {
@@ -293,6 +296,11 @@ interface ConnectorFinished {
   provisioned?: ServiceAccountResult;
 }
 
+interface AccountOwner {
+  systemId: string;
+  personId: string;
+}
+
 type SyncPhaseOutcome =
   | SyncOutcome
   | { plan: ConnectorPlan }
@@ -303,6 +311,7 @@ type SyncPhaseOutcome =
         account: ConnectorAccount;
         externalRef: ExternalRef;
         systemCode: string;
+        owner: AccountOwner;
       };
       status: "revoking" | "revoked" | "failed";
     };
@@ -514,156 +523,243 @@ async function lockGrantHierarchy(trx: Transaction<DB>, grantId: string) {
   return ancestors;
 }
 
-// Set when a grant reached another account than the one the call asked for.
-function findRebinding(finished: ConnectorFinished | undefined) {
-  if (finished?.plan.kind !== "grant") return undefined;
-  const resolved = finished.mutation.resolvedAccount;
-  if (!resolved || resolved.externalId === finished.plan.account.externalId) return undefined;
+// The account a call for `account` would reach, or null when the system has none. An address says
+// whom the system holds now, not whose account it is: a call that would reach an account linked to
+// another person is refused before it is made.
+async function resolveOwnedAccount(
+  db: DopuskDatabase,
+  connector: Connector,
+  account: ConnectorAccount,
+  owner: AccountOwner,
+): Promise<ConnectorAccount | null> {
+  if (!connector.resolveAccount) return account;
+  const resolved = await connector.resolveAccount(account);
+  if (!resolved) return null;
+  if (resolved.externalId === account.externalId) return account;
+  const holder = await db
+    .selectFrom("external_account")
+    .select("person_id")
+    .where("system_id", "=", owner.systemId)
+    .where("external_id", "=", resolved.externalId)
+    .executeTakeFirst();
+  if (holder?.person_id && holder.person_id !== owner.personId) {
+    throw new ConnectorError(
+      "permanent",
+      "email_mismatch",
+      "The account the call would reach is linked to another person",
+    );
+  }
+  return resolved;
+}
+
+// Set when a grant reached another account than the one the person is linked to.
+function findRebinding({ plan, mutation }: ConnectorFinished) {
+  if (plan.kind !== "grant") return undefined;
+  const resolved = mutation.resolvedAccount;
+  const accountId = plan.target.account?.id;
+  if (!resolved || !accountId || resolved.externalId === plan.account.externalId) return undefined;
   return {
     resolved,
-    requestedId: finished.plan.account.externalId,
-    personId: finished.plan.target.grant.person_id,
-    systemId: finished.plan.target.entitlement.system_id,
+    accountId,
+    requestedId: plan.account.externalId,
+    personId: plan.target.grant.person_id,
+    systemId: plan.target.entitlement.system_id,
   };
 }
 
 type Rebinding = NonNullable<ReturnType<typeof findRebinding>>;
 
-// Snapshot and reconciliation hold account rows while their foreign keys reach grants, so a
-// rebinding takes these two locks before the grant. The order is target_system -> person ->
-// access_grant -> drift_event -> external_account.
-async function lockRebinding(trx: Transaction<DB>, rebinding: Rebinding): Promise<void> {
-  await trx
-    .selectFrom("target_system")
-    .select("id")
-    .where("id", "=", rebinding.systemId)
-    .forShare()
-    .execute();
-  await trx
-    .selectFrom("person")
-    .select("id")
-    .where("id", "=", rebinding.personId)
-    .forNoKeyUpdate()
-    .execute();
+async function writeReboundAccount(
+  trx: Transaction<DB>,
+  accountId: string,
+  values: { external_id: string; login: string | null },
+): Promise<boolean> {
+  await sql`SAVEPOINT rebind_external_id`.execute(trx);
+  try {
+    // The other ID is another account: nothing that vouched for the old one carries over.
+    await trx
+      .updateTable("external_account")
+      .set({
+        ...values,
+        disabled_at: null,
+        created_by_dopusk: false,
+        synced_email: null,
+        person_imported_at: null,
+      })
+      .where("id", "=", accountId)
+      .execute();
+    await sql`RELEASE SAVEPOINT rebind_external_id`.execute(trx);
+    return true;
+  } catch (error) {
+    const taken =
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      error.code === "23505" &&
+      "constraint" in error &&
+      error.constraint === "external_account_system_id_external_id_key";
+    if (!taken) throw error;
+    await sql`ROLLBACK TO SAVEPOINT rebind_external_id`.execute(trx);
+    await sql`RELEASE SAVEPOINT rebind_external_id`.execute(trx);
+    return false;
+  }
 }
 
-// Moves the person's link to the account the grant reached, under lockRebinding and the grant lock.
-// Call it after the other row locks: nothing may wait for one once an audit record is written.
-async function rebindAccount(
+// Moves the person's link to the account a grant reached. It runs in its own transaction and locks
+// no grant or request: approvals lock a request before its person, and drift actions lock a drift
+// row before the grant. The order is target_system -> person -> drift_event -> external_account.
+async function rebindResolvedAccount(
   trx: Transaction<DB>,
-  target: SyncTarget,
-  rebinding: Rebinding | undefined,
+  rebinding: Rebinding,
   options: { clock: Clock; secretValues: readonly string[] },
 ): Promise<void> {
-  const { account, entitlement, grant, person } = target;
-  // A merge or another link change between the phases leaves nothing the call can vouch for.
-  if (
-    !rebinding ||
-    !account ||
-    account.external_id !== rebinding.requestedId ||
-    grant.person_id !== rebinding.personId ||
-    person.status === "disabled"
-  ) {
-    return;
-  }
-  const { resolved } = rebinding;
-  const known = await trx
-    .selectFrom("external_account")
-    .select("id")
-    .where("system_id", "=", entitlement.system_id)
-    .where("external_id", "=", resolved.externalId)
-    .executeTakeFirst();
-  const ids = known ? [account.id, known.id] : [account.id];
-  // Open drift rows before their accounts, the order manual unlink and drift actions take.
-  await trx
-    .selectFrom("drift_event")
-    .select("id")
-    .where("external_account_id", "in", ids)
-    .where("resolved_at", "is", null)
-    .orderBy("id", "asc")
-    .forUpdate()
-    .execute();
-  const rows = await trx
-    .selectFrom("external_account")
-    .select(["id", "external_id", "login", "person_id"])
-    .where("id", "in", ids)
-    .orderBy("id", "asc")
-    .forUpdate()
-    .execute();
-  const current = rows.find((row) => row.id === account.id);
-  if (current?.person_id !== person.id || current.external_id !== rebinding.requestedId) return;
-  const other = rows.find((row) => row.id === known?.id);
-  // An account another person holds stays theirs.
-  if (other && other.person_id !== null) return;
+  const { resolved, systemId, personId } = rebinding;
+  // Snapshot and reconciliation hold the system row while they store accounts and drift.
+  const system = await trx
+    .selectFrom("target_system")
+    .select(["code", "name"])
+    .where("id", "=", systemId)
+    .forShare()
+    .executeTakeFirstOrThrow();
+  const person = await trx
+    .selectFrom("person")
+    .select(["login", "full_name", "status"])
+    .where("id", "=", personId)
+    .forNoKeyUpdate()
+    .executeTakeFirstOrThrow();
+  if (person.status === "disabled") return;
 
-  const now = options.clock.now();
-  const next = other ?? current;
-  const login = resolved.login ?? next.login;
-  // The old member is gone: a queued enforcement of what was seen on it would reach the new one.
-  if (other) {
-    await unlinkExternalAccount(trx, {
-      accountId: current.id,
-      personId: person.id,
-      systemId: entitlement.system_id,
-      now,
-      missingInSnapshot: true,
-    });
-    await setExternalAccountPerson(trx, other.id, person.id, now);
-  } else {
+  // A pass ends early only when another writer stored or moved the new ID meanwhile.
+  for (let attempt = 1; attempt <= MAX_REBIND_ATTEMPTS; attempt += 1) {
+    const known = await trx
+      .selectFrom("external_account")
+      .select("id")
+      .where("system_id", "=", systemId)
+      .where("external_id", "=", resolved.externalId)
+      .executeTakeFirst();
+    const ids = known ? [rebinding.accountId, known.id] : [rebinding.accountId];
+    // Open drift rows before their accounts, the order manual unlink and drift actions take. An
+    // unlink also clears the missing items of the person's grants, so those are taken here too.
     await trx
-      .updateTable("drift_event")
-      .set({ resolved_at: now, resolution: "disappeared", last_error: null })
-      .where("external_account_id", "=", current.id)
+      .selectFrom("drift_event")
+      .select("id")
       .where("resolved_at", "is", null)
+      .where((eb) =>
+        eb.or([
+          eb("external_account_id", "in", ids),
+          eb.and([
+            eb("kind", "=", "missing"),
+            eb(
+              "grant_id",
+              "in",
+              eb
+                .selectFrom("access_grant")
+                .innerJoin("entitlement", "entitlement.id", "access_grant.entitlement_id")
+                .select("access_grant.id")
+                .where("access_grant.person_id", "=", personId)
+                .where("access_grant.status", "in", ["pending", "active"])
+                .where("entitlement.system_id", "=", systemId),
+            ),
+          ]),
+        ]),
+      )
+      .orderBy("id", "asc")
+      .forUpdate()
       .execute();
-  }
-  await trx
-    .updateTable("external_account")
-    .set({ external_id: resolved.externalId, login, disabled_at: null })
-    .where("id", "=", next.id)
-    .execute();
+    const rows = await trx
+      .selectFrom("external_account")
+      .select(["id", "external_id", "login", "person_id"])
+      .where("id", "in", ids)
+      .orderBy("id", "asc")
+      .forUpdate()
+      .execute();
+    const current = rows.find((row) => row.id === rebinding.accountId);
+    // A merge or another link change since the call leaves nothing the call can vouch for.
+    if (current?.person_id !== personId || current.external_id !== rebinding.requestedId) return;
+    const other = rows.find((row) => row.id === known?.id);
+    if (known && other?.external_id !== resolved.externalId) continue;
+    // An account another person holds stays theirs.
+    if (other && other.person_id !== null) return;
 
-  const details = {
-    method: "connector_resolved",
-    systemCode: entitlement.system_code,
-    systemName: entitlement.system_name,
-    personId: Number(person.id),
-    personLogin: person.login,
-    personName: person.full_name,
-  };
-  if (other) {
+    // Read before the records below, which become the latest ones of these accounts.
+    const { manual } = await trx
+      .selectFrom("external_account")
+      .select(hasManualAccountLink.as("manual"))
+      .where("id", "=", current.id)
+      .executeTakeFirstOrThrow();
+    const now = options.clock.now();
+    const next = other ?? current;
+    const login = resolved.login ?? next.login;
+    if (other) {
+      await unlinkExternalAccount(trx, {
+        accountId: current.id,
+        personId,
+        systemId,
+        now,
+        missingInSnapshot: true,
+      });
+      await setExternalAccountPerson(trx, other.id, personId, now);
+      await trx
+        .updateTable("external_account")
+        .set({ login, disabled_at: null })
+        .where("id", "=", other.id)
+        .execute();
+    } else {
+      const values = { external_id: resolved.externalId, login };
+      if (!(await writeReboundAccount(trx, current.id, values))) continue;
+      // The old member is gone: enforcing what was seen on it would reach the new one.
+      await trx
+        .updateTable("drift_event")
+        .set({ resolved_at: now, resolution: "disappeared", last_error: null })
+        .where("external_account_id", "=", current.id)
+        .where("resolved_at", "is", null)
+        .execute();
+    }
+
+    const details = {
+      method: "connector_resolved",
+      systemCode: system.code,
+      systemName: system.name,
+      personId: Number(personId),
+      personLogin: person.login,
+      personName: person.full_name,
+    };
+    if (other) {
+      await audit(
+        trx,
+        SYSTEM_ACTOR,
+        {
+          action: AUDIT_ACTION.EXTERNAL_ACCOUNT_UNLINKED,
+          objectType: AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT,
+          objectId: Number(current.id),
+          details: {
+            ...details,
+            externalId: current.external_id,
+            accountLogin: current.login ?? undefined,
+          },
+        },
+        options,
+      );
+    }
     await audit(
       trx,
       SYSTEM_ACTOR,
       {
-        action: AUDIT_ACTION.EXTERNAL_ACCOUNT_UNLINKED,
+        action: AUDIT_ACTION.EXTERNAL_ACCOUNT_LINKED,
         objectType: AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT,
-        objectId: Number(current.id),
+        objectId: Number(next.id),
         details: {
           ...details,
-          externalId: current.external_id,
-          accountLogin: current.login ?? undefined,
+          externalId: resolved.externalId,
+          previousExternalId: current.external_id,
+          accountLogin: login ?? undefined,
+          ...(manual ? { preservedManualLink: true } : {}),
         },
       },
       options,
     );
+    return;
   }
-  await audit(
-    trx,
-    SYSTEM_ACTOR,
-    {
-      action: AUDIT_ACTION.EXTERNAL_ACCOUNT_LINKED,
-      objectType: AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT,
-      objectId: Number(next.id),
-      details: {
-        ...details,
-        externalId: resolved.externalId,
-        previousExternalId: current.external_id,
-        accountLogin: login ?? undefined,
-      },
-    },
-    options,
-  );
 }
 
 async function enqueueDescendantSyncs(
@@ -1090,6 +1186,7 @@ export async function executeSyncGrant(
         account: externalAccount,
         externalRef: finished.plan.externalRef,
         systemCode: target.entitlement.system_code,
+        owner: { systemId: target.entitlement.system_id, personId: target.grant.person_id },
       },
     };
   }
@@ -1100,13 +1197,14 @@ export async function executeSyncGrant(
     serviceLocked: boolean,
   ) =>
     runTransaction(db, async (trx): Promise<SyncPhaseOutcome> => {
+      // A repeated pass must not report what the rolled back one measured.
+      durationMetric = undefined;
+      expiredRevokeMetric = undefined;
       const levelItemId = levelChangeJobItemId(task.idempotencyKey ?? "");
       // Serialize the short state checks and writes for the same grant.
       await lockSyncGrant(trx, task.grantId);
       await shareLockTask(trx, task.id);
       const ancestors = await lockGrantHierarchy(trx, task.grantId);
-      const rebinding = findRebinding(finished);
-      if (rebinding) await lockRebinding(trx, rebinding);
       const loaded = await loadSyncTarget(trx, task.grantId);
       if (!loaded) {
         throw new TaskError("permanent", `Grant ${task.grantId} not found`, { code: "unknown" });
@@ -1704,7 +1802,6 @@ export async function executeSyncGrant(
         if (await isLevelChangeOverlapped(trx, grant.id, task.id, levelItem.id)) {
           await enqueueSyncRaceReconcile(trx, deps.outbox, grant.id, task.id, ctx.attempt);
         }
-        await rebindAccount(trx, loaded, rebinding, { clock: ctx.clock, secretValues });
         await audit(
           trx,
           SYSTEM_ACTOR,
@@ -1743,7 +1840,6 @@ export async function executeSyncGrant(
           .execute();
 
         await settleSourceItems(trx, grant, "provisioned", now);
-        await rebindAccount(trx, loaded, rebinding, { clock: ctx.clock, secretValues });
 
         await audit(
           trx,
@@ -1814,7 +1910,6 @@ export async function executeSyncGrant(
         .where("resolved_at", "is", null)
         .returning("id")
         .execute();
-      await rebindAccount(trx, loaded, rebinding, { clock: ctx.clock, secretValues });
 
       if (mutation.result !== "already" || resolvedDrifts.length > 0) {
         await audit(
@@ -1851,13 +1946,16 @@ export async function executeSyncGrant(
     db: DopuskDatabase = ctx.db,
     serviceLocked = false,
   ): Promise<SyncPhaseOutcome> {
-    try {
-      return await runPhase(finished, db, serviceLocked);
-    } catch (error) {
-      if (!(error instanceof Phase2AbortedError)) throw error;
-      // The signal stays aborted, so this run takes the given-up branch and queues the repair.
-      return runPhase(finished, db, serviceLocked);
-    }
+    // Only the database work is repeated: the connector call behind `finished` is not.
+    return withDeadlockRetry(async () => {
+      try {
+        return await runPhase(finished, db, serviceLocked);
+      } catch (error) {
+        if (!(error instanceof Phase2AbortedError)) throw error;
+        // The signal stays aborted, so this run takes the given-up branch and queues the repair.
+        return runPhase(finished, db, serviceLocked);
+      }
+    });
   }
 
   async function runPlan(
@@ -1880,11 +1978,30 @@ export async function executeSyncGrant(
       });
       mutation = { result: provisioned.result };
     } else {
+      let account: ConnectorAccount | null;
       try {
-        mutation =
-          plan.kind === "revoke"
-            ? await plan.connector.revoke(plan.account, plan.externalRef)
-            : await plan.connector.grant(plan.account, plan.externalRef, plan.options);
+        account = await resolveOwnedAccount(db, plan.connector, plan.account, {
+          systemId: plan.target.entitlement.system_id,
+          personId: plan.target.grant.person_id,
+        });
+      } catch (error) {
+        // Nothing was sent, so there is nothing to compensate or repair.
+        await onSecretRejected?.(plan.target.entitlement.system_code, error);
+        convertToTaskError(error, secretValues);
+      }
+      try {
+        if (plan.kind === "revoke") {
+          mutation = account
+            ? await plan.connector.revoke(account, plan.externalRef)
+            : { result: "already" };
+        } else {
+          const requested = account ?? plan.account;
+          mutation = await plan.connector.grant(requested, plan.externalRef, plan.options);
+          // A call for the resolved ID does not report it again.
+          if (requested.externalId !== plan.account.externalId) {
+            mutation = { ...mutation, resolvedAccount: mutation.resolvedAccount ?? requested };
+          }
+        }
       } catch (error) {
         await onSecretRejected?.(plan.target.entitlement.system_code, error);
         if (plan.kind === "grant") {
@@ -1918,7 +2035,10 @@ export async function executeSyncGrant(
             const outcome = await compensate(
               trx,
               target,
-              { plan, mutation: { result: "changed" } },
+              {
+                plan,
+                mutation: { result: "changed", ...(account ? { resolvedAccount: account } : {}) },
+              },
               target.grant.status,
             );
             if ("compensation" in outcome) {
@@ -1938,7 +2058,15 @@ export async function executeSyncGrant(
         convertToTaskError(error, secretValues);
       }
     }
-    return phase({ plan, mutation, provisioned }, db, true);
+    const finished = { plan, mutation, provisioned };
+    const rebinding = findRebinding(finished);
+    if (rebinding) {
+      const options = { clock: ctx.clock, secretValues };
+      await withDeadlockRetry(() =>
+        runTransaction(db, (trx) => rebindResolvedAccount(trx, rebinding, options)),
+      );
+    }
+    return phase(finished, db, true);
   }
 
   async function finishCompensation(
@@ -1947,9 +2075,10 @@ export async function executeSyncGrant(
     onSecretRejected: SyncGrantDeps["onSecretRejected"] = deps.onSecretRejected,
   ): Promise<SyncPhaseOutcome> {
     if (!("compensation" in outcome)) return outcome;
-    const { connector, account, externalRef, systemCode } = outcome.compensation;
+    const { connector, account, externalRef, systemCode, owner } = outcome.compensation;
     try {
-      await connector.revoke(account, externalRef);
+      const reached = await resolveOwnedAccount(db, connector, account, owner);
+      if (reached) await connector.revoke(reached, externalRef);
     } catch (error) {
       await onSecretRejected?.(systemCode, error);
       convertToTaskError(error, secretValues);

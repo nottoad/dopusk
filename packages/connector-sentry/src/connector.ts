@@ -117,7 +117,11 @@ export function createSentryConnector(
 
   // Sentry gives a member who was removed and added again a new ID; the address stays.
   async function existingMemberFor(account: ConnectorAccount): Promise<SentryMember | undefined> {
-    return (await client.member(account.externalId)) ?? client.memberByEmail(account.login);
+    const byId = await client.member(account.externalId);
+    if (byId) return byId;
+    // Anything but an address matches nobody, so it is not worth a listing of every member.
+    const email = normalizeEmail(account.login ?? "");
+    return isEmail(email) ? client.memberByEmail(email) : undefined;
   }
 
   // A grant to someone outside the organization first needs the membership a team requires.
@@ -292,7 +296,13 @@ export function createSentryConnector(
           "Sentry did not apply the requested organization role",
         );
       }
-      return reached(account, applied, invitation(applied));
+      // The ID stays the addressed one: the response body does not name whom the call reached.
+      return reached(account, member, invitation(applied));
+    },
+
+    async resolveAccount(account): Promise<ConnectorAccount | null> {
+      const member = await existingMemberFor(account);
+      return member ? accountOf(member) : null;
     },
 
     async revoke(account, ref): Promise<MutationResult> {
