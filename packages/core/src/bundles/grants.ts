@@ -22,8 +22,8 @@ import { ExtensionBusyError, type ExtensionNotifier, waitForExtensionHolders } f
 import {
   attachSource,
   lockEndingFailedGrants,
+  prepareReleases,
   type ReleaseCause,
-  releaseSources,
   type SourcesContext,
 } from "../grants/sources";
 import type { OutboxService } from "../outbox";
@@ -345,6 +345,12 @@ export async function closeBundleGrant(
 ): Promise<BundleGrantRow> {
   const grantIds = (await lockBundleGrants(trx, row.id)) ?? [];
   await lockEndingFailedGrants(trx, grantIds, ctx.requestedBy);
+  // Every release is prepared before the first audit record; cancellations and records follow.
+  const recordReleases = await prepareReleases(
+    trx,
+    grantIds.map((grantId) => ({ grantId, scope: { bundleGrantId: row.id }, cause })),
+    { ...ctx, closeRedundantFailedLocally: true },
+  );
   await cancelPendingBundleExtensions(trx, row, ctx);
   const closed = await trx
     .updateTable("bundle_grant")
@@ -352,15 +358,10 @@ export async function closeBundleGrant(
     .where("id", "=", row.id)
     .returningAll()
     .executeTakeFirstOrThrow();
-  const grants: { grantId: number; status: string }[] = [];
-  for (const grantId of grantIds) {
-    const released = await releaseSources(
-      trx,
-      { grantId, scope: { bundleGrantId: row.id }, cause },
-      { ...ctx, closeRedundantFailedLocally: true },
-    );
-    grants.push({ grantId: Number(grantId), status: released.status });
-  }
+  const grants = (await recordReleases()).map(({ grantId, status }) => ({
+    grantId: Number(grantId),
+    status,
+  }));
   const bundle = await loadBundle(trx, row.bundle_id);
   await ctx.record({
     action: AUDIT_ACTION.BUNDLE_GRANT_REVOKED,

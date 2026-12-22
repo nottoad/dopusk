@@ -8,12 +8,7 @@ import {
 import type { DB, DopuskDatabase } from "@dopusk/db";
 import { type Selectable, sql, type Transaction } from "kysely";
 import type { Actor } from "../actor";
-import {
-  AUDIT_ACTION,
-  AUDIT_OBJECT_TYPE,
-  audit,
-  flushTransactionAuditLogs,
-} from "../audit";
+import { AUDIT_ACTION, AUDIT_OBJECT_TYPE, audit, flushTransactionAuditLogs } from "../audit";
 import { closeBundleGrant, lockBundleGrants } from "../bundles/grants";
 import type { Clock } from "../clock";
 import { closePasswordOrdersForGrants } from "../database-password/close";
@@ -26,7 +21,7 @@ import type { OutboxService, WorkerLogger } from "../outbox";
 import { resolveEffectiveReconcileMode } from "../reconcile/mode";
 import { revokeGrantDevices } from "./devices";
 import { type GrantNotifier, notifyGrantRevoked } from "./notifications";
-import { releaseLiveSources, releaseSources } from "./sources";
+import { prepareReleases, type ReleaseInput, releaseLiveSources } from "./sources";
 
 const SYSTEM_ACTOR: Actor = { kind: "system", login: "system" };
 
@@ -37,7 +32,8 @@ export interface ExpiryReconcileConfig extends Pick<AppConfig, "reconcileCeiling
 export interface ExpiryRunOptions {
   clock?: Clock;
   correlationId?: string;
-  logger?: WorkerLogger;
+  // `error` reports a candidate that failed to expire.
+  logger?: Pick<WorkerLogger, "info"> & Partial<Pick<WorkerLogger, "error">>;
   secretValues?: readonly string[];
   outbox: OutboxService;
   notify?: ExtensionNotifier & GrantNotifier;
@@ -179,30 +175,25 @@ async function releaseDueSources(
     .execute();
   const clock = options.clock ?? systemClock;
   const auditOptions = { clock, correlationId, secretValues: options.secretValues };
-  for (const source of due) {
-    await releaseSources(
-      trx,
-      {
-        grantId,
-        scope:
-          source.bundle_grant_id === null ? "direct" : { bundleGrantId: source.bundle_grant_id },
-        cause: { reason: "expired" },
-      },
-      {
-        now,
-        clock,
-        record: (input) => audit(trx, SYSTEM_ACTOR, { ...input, correlationId }, auditOptions),
-        outbox: options.outbox,
-        requestedBy: null,
-        notify: options.notify,
-        systems: options.systems,
-        expiry: { reconcileConfig: options.reconcileConfig, notify: options.notify },
-        correlationId,
-        secretValues: options.secretValues,
-        closeRedundantFailedLocally: true,
-      },
-    );
-  }
+  const releases: ReleaseInput[] = due.map((source) => ({
+    grantId,
+    scope: source.bundle_grant_id === null ? "direct" : { bundleGrantId: source.bundle_grant_id },
+    cause: { reason: "expired" },
+  }));
+  const recordReleases = await prepareReleases(trx, releases, {
+    now,
+    clock,
+    record: (input) => audit(trx, SYSTEM_ACTOR, { ...input, correlationId }, auditOptions),
+    outbox: options.outbox,
+    requestedBy: null,
+    notify: options.notify,
+    systems: options.systems,
+    expiry: { reconcileConfig: options.reconcileConfig, notify: options.notify },
+    correlationId,
+    secretValues: options.secretValues,
+    closeRedundantFailedLocally: true,
+  });
+  await recordReleases();
   return due.length > 0;
 }
 
@@ -387,14 +378,18 @@ export async function expireGrants(
       }
     } catch (error) {
       failure ??= { error };
-      options.logger?.error("grant expiry failed", {
-        ...candidate,
-        correlationId,
-        error: redactSecrets(
-          error instanceof Error ? error.message : String(error),
-          options.secretValues ?? [],
-        ),
-      });
+      try {
+        options.logger?.error?.("grant expiry failed", {
+          ...candidate,
+          correlationId,
+          error: redactSecrets(
+            error instanceof Error ? error.message : String(error),
+            options.secretValues ?? [],
+          ),
+        });
+      } catch {
+        // A failing logger must not stop the run or replace the candidate's error.
+      }
     }
   };
   for (const candidate of bundleCandidates) {

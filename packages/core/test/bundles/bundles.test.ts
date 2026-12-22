@@ -3,7 +3,7 @@ import { loadConfig } from "@dopusk/config";
 import type { CreateBundleBody } from "@dopusk/contract";
 import { createApiBoss, type DB, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
-import type { Transaction } from "kysely";
+import { sql, type Transaction } from "kysely";
 import type { PgBoss } from "pg-boss";
 import { audit } from "../../src/audit";
 import { closeBundleGrant } from "../../src/bundles/grants";
@@ -12,6 +12,7 @@ import { insertDirectSource } from "../../src/grants/sources";
 import {
   type Actor,
   activateBundle,
+  archiveRequest,
   createBundle,
   createOutbox,
   createOutboxRegistry,
@@ -86,6 +87,16 @@ async function refusalOf(run: () => Promise<unknown>) {
     },
     (error: unknown) => error,
   );
+}
+
+// Records how a call ends while the test still holds what the call may wait for.
+function track(call: Promise<unknown>) {
+  let settled = false;
+  const outcome = Promise.allSettled([call]).then(([result]) => {
+    settled = true;
+    return result;
+  });
+  return { outcome, settled: () => settled };
 }
 
 describe("access packages", () => {
@@ -1337,6 +1348,198 @@ describe("access packages", () => {
       revoke_reason: "expired",
     });
     expect(await grantOf(nextPerson, shared)).toMatchObject({ status: "revoking" });
+    await assertInvariants();
+  }, 60_000);
+
+  // A granted package whose components all failed to provision.
+  async function failedPackage(items: CreateBundleBody["items"]) {
+    const bundle = await newBundle(items);
+    const personId = String((await createPerson("failing")).personId);
+    const request = await approvedRequest(personId, bundle, null);
+    const granted = await tdb.appDb
+      .transaction()
+      .execute((trx) => activateBundle(trx, request, sourcesContext(trx)));
+    await tdb.ownerDb
+      .updateTable("access_grant")
+      .set({ status: "failed" })
+      .where("person_id", "=", personId)
+      .execute();
+    await tdb.ownerDb
+      .updateTable("request_item")
+      .set({ status: "failed" })
+      .where("request_id", "=", request.requestId)
+      .execute();
+    await tdb.ownerDb
+      .updateTable("request")
+      .set({ status: "failed" })
+      .where("id", "=", request.requestId)
+      .execute();
+    return { personId, requestId: request.requestId, bundleGrantId: granted.bundleGrantId };
+  }
+
+  it("closes a failed package while its request is being archived, without a deadlock", async () => {
+    const failed = await failedPackage([{ entitlementId: Number(shared) }]);
+    const redundant = (await grantOf(failed.personId, shared)).id;
+    await directGrant(failed.personId, shared);
+    const holderDb = openNamedDb(tdb.appUrl, "pkg-update-holder");
+    const archiverDb = openNamedDb(tdb.appUrl, "pkg-archiver");
+    const closerDb = openNamedDb(tdb.appUrl, "pkg-archive-closer");
+    // SHARE lets the request row be locked but not updated: the archive stops between its lock
+    // and its audit record.
+    const updates = holdTransaction(holderDb, async (trx) => {
+      await sql`LOCK TABLE request IN SHARE MODE`.execute(trx);
+    });
+    try {
+      await updates.held;
+      const archiving = track(
+        archiveRequest(
+          archiverDb,
+          admin,
+          Number(failed.requestId),
+          { comment: "Provisioning failed" },
+          { clock, identitySystemCode: "keycloak" },
+        ),
+      );
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "pkg-archiver",
+          blocker: "pkg-update-holder",
+          settled: archiving.settled,
+        }),
+      ).toBe("waited");
+      const closing = track(
+        revokeBundleGrant(
+          closerDb,
+          admin,
+          Number(failed.bundleGrantId),
+          { comment: "Role changed" },
+          revokeOptions(),
+        ),
+      );
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "pkg-archive-closer",
+          blocker: "pkg-archiver",
+          settled: closing.settled,
+        }),
+      ).toBe("waited");
+      updates.release();
+      expect(await archiving.outcome).toMatchObject({ status: "fulfilled" });
+      expect(await closing.outcome).toMatchObject({ status: "fulfilled" });
+    } finally {
+      updates.release();
+      await updates.done;
+      await Promise.all([holderDb.destroy(), archiverDb.destroy(), closerDb.destroy()]);
+    }
+    const archived = await tdb.appDb
+      .selectFrom("request")
+      .select("archived_at")
+      .where("id", "=", failed.requestId)
+      .executeTakeFirstOrThrow();
+    expect(archived.archived_at).not.toBeNull();
+    expect(
+      await tdb.appDb
+        .selectFrom("request_item")
+        .select(["status", "cancel_reason"])
+        .where("request_id", "=", failed.requestId)
+        .execute(),
+    ).toEqual([{ status: "cancelled", cancel_reason: "grant_revoked" }]);
+    expect(
+      await tdb.appDb
+        .selectFrom("access_grant")
+        .select("status")
+        .where("id", "=", redundant)
+        .executeTakeFirstOrThrow(),
+    ).toEqual({ status: "revoked" });
+    await assertInvariants();
+  }, 60_000);
+
+  it("closes a failed package while an approval commits a grant of the same access", async () => {
+    const failed = await failedPackage([
+      { entitlementId: Number(parent) },
+      { entitlementId: Number(shared) },
+    ]);
+    // Grants are released in ID order: this one moves before the contested one.
+    const single = (await grantOf(failed.personId, parent)).id;
+    const contested = (await grantOf(failed.personId, shared)).id;
+    const approverDb = openNamedDb(tdb.appUrl, "pkg-approver");
+    const closerDb = openNamedDb(tdb.appUrl, "pkg-late-closer");
+    let approving: Transaction<DB> | undefined;
+    // An approval that has inserted its grant and has yet to record it.
+    const approval = holdTransaction(approverDb, async (trx) => {
+      approving = trx;
+      const grant = await trx
+        .insertInto("access_grant")
+        .values({
+          person_id: failed.personId,
+          entitlement_id: shared,
+          origin: "import",
+          status: "pending",
+          valid_from: clock.now(),
+          level: "developer",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await insertDirectSource(trx, {
+        grantId: grant.id,
+        requestItemId: null,
+        level: "developer",
+        expiresAt: null,
+        createdAt: clock.now(),
+      });
+    });
+    try {
+      await approval.held;
+      const closing = track(
+        revokeBundleGrant(
+          closerDb,
+          admin,
+          Number(failed.bundleGrantId),
+          { comment: "Role changed" },
+          revokeOptions(),
+        ),
+      );
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "pkg-late-closer",
+          blocker: "pkg-approver",
+          settled: closing.settled,
+        }),
+      ).toBe("waited");
+      if (!approving) {
+        throw new Error("The approval did not start");
+      }
+      await audit(
+        approving,
+        { kind: "system", login: "system" },
+        { action: "grant.source_added", objectType: "access_grant" },
+        { clock },
+      );
+      approval.release();
+      await approval.done;
+      expect(await closing.outcome).toMatchObject({ status: "fulfilled" });
+    } finally {
+      approval.release();
+      await approval.done.catch(() => {});
+      await Promise.all([approverDb.destroy(), closerDb.destroy()]);
+    }
+    expect(
+      await tdb.appDb
+        .selectFrom("access_grant")
+        .select(["id", "status"])
+        .where("id", "in", [single, contested])
+        .orderBy("id")
+        .execute(),
+    ).toEqual([
+      { id: single, status: "revoking" },
+      { id: contested, status: "revoked" },
+    ]);
+    expect(await grantOf(failed.personId, shared)).toMatchObject({ status: "pending" });
+    expect(await revokingTasks(contested)).toEqual([]);
+    expect(await revokingTasks(single)).toHaveLength(1);
     await assertInvariants();
   }, 60_000);
 });

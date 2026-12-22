@@ -406,7 +406,10 @@ describe("core grants expiry, early revoke, and mine", () => {
     ).toBe(true);
   });
 
-  it("expires the grants after a failing one, logs it redacted and still reports it", async () => {
+  it.each([
+    ["records it", false],
+    ["throws", true],
+  ] as const)("expires past a failing grant when the logger %s", async (_, logThrows) => {
     await clearOpenGrants([entId, sysOwnedEntId, otherEntId]);
     const outbox = createOutbox({ boss });
     const now = clock.now();
@@ -439,6 +442,9 @@ describe("core grants expiry, early revoke, and mine", () => {
       info: () => {},
       error: (message: string, details?: unknown) => {
         errors.push([message, details]);
+        if (logThrows) {
+          throw new Error("The log sink is down");
+        }
       },
     };
 
