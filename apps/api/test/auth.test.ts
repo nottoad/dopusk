@@ -3817,6 +3817,13 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
     return { pid: await locked.promise, release: () => released.resolve(), done };
   }
 
+  // A request may fail while the test still polls for lock waiters, before anything awaits it.
+  // Bun counts that as unhandled; the test still gets the error from its own await.
+  function attachRejectionHandler<T>(promise: Promise<T>): Promise<T> {
+    promise.catch(() => {});
+    return promise;
+  }
+
   // Statements waiting behind `holderPid`, directly or through one another, oldest first. Polls
   // until `count` of them wait.
   async function lockWaiters(holderPid: number, count: number) {
@@ -3965,15 +3972,20 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
       let blocking: Promise<Response> | undefined;
       let signingIn: Promise<OidcSignInResult> | undefined;
       try {
-        blocking = postBlockAction(srv.baseUrl, admin.cookieHeader, target.userId, "ban");
+        blocking = attachRejectionHandler(
+          postBlockAction(srv.baseUrl, admin.cookieHeader, target.userId, "ban"),
+        );
         const blockWaits = await lockWaiters(lock.pid, 1);
-        signingIn = signInViaKeycloak({
-          appBaseUrl: srv.baseUrl,
-          username: "latesignin",
-          password: TEST_USER_PASSWORD,
-        });
+        signingIn = attachRejectionHandler(
+          signInViaKeycloak({
+            appBaseUrl: srv.baseUrl,
+            username: "latesignin",
+            password: TEST_USER_PASSWORD,
+          }),
+        );
         const bothWait = await lockWaiters(lock.pid, 2);
         lock.release();
+        await lock.done;
         expect([blockWaits.length, bothWait.length]).toEqual([1, 2]);
         expect(bothWait[0]).toContain('from "auth_user"');
 
@@ -4004,15 +4016,20 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
       let signingIn: Promise<OidcSignInResult> | undefined;
       let blocking: Promise<Response> | undefined;
       try {
-        signingIn = signInViaKeycloak({
-          appBaseUrl: srv.baseUrl,
-          username: "waitsignin",
-          password: TEST_USER_PASSWORD,
-        });
+        signingIn = attachRejectionHandler(
+          signInViaKeycloak({
+            appBaseUrl: srv.baseUrl,
+            username: "waitsignin",
+            password: TEST_USER_PASSWORD,
+          }),
+        );
         const insertWaits = await lockWaiters(lock.pid, 1);
-        blocking = postBlockAction(srv.baseUrl, admin.cookieHeader, target.userId, "ban");
+        blocking = attachRejectionHandler(
+          postBlockAction(srv.baseUrl, admin.cookieHeader, target.userId, "ban"),
+        );
         const bothWait = await lockWaiters(lock.pid, 2);
         lock.release();
+        await lock.done;
         expect([insertWaits.length, bothWait.length]).toEqual([1, 2]);
         // The block stops at the user row, before it reaches the sessions it deletes.
         expect(bothWait[0]).toContain('insert into "auth_session"');
