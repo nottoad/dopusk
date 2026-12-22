@@ -1264,11 +1264,7 @@ describe("access packages", () => {
         })
         .execute();
       const tasksOf = (grantId: string) =>
-        tdb.appDb
-          .selectFrom("outbox_task")
-          .select("id")
-          .where("grant_id", "=", grantId)
-          .execute();
+        tdb.appDb.selectFrom("outbox_task").select("id").where("grant_id", "=", grantId).execute();
       const tasksBefore = await tasksOf(redundant);
 
       if (ending === "manual") {
