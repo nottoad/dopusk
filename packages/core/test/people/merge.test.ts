@@ -1814,7 +1814,7 @@ describe("admin merges one person into another", () => {
     await mergePersons(tdb.appDb, admin, Number(holder), Number(copy), mergeOptions);
   });
 
-  it("does not rewrite the mark of a manual link, which would trust it after the merge", async () => {
+  it("does not rewrite a manual link mark, which would trust it after the merge", async () => {
     const mergeOptions = { ...options(), signInSystems: [IDENTITY_SYSTEM, "merge-ext-a"] };
     const target = await seedPerson("merge.manual-mark.target", {
       email: "manual-mark.target@example.com",
@@ -1842,6 +1842,60 @@ describe("admin merges one person into another", () => {
         clock,
       }),
     ).toEqual({ allowed: false, reason: "registration_closed" });
+  });
+
+  it("keeps a manual link manual across two merges until it is unlinked", async () => {
+    const mergeOptions = { ...options(), signInSystems: [IDENTITY_SYSTEM, "merge-ext-a"] };
+    const first = await seedPerson("merge.chain.first");
+    const second = await seedPerson("merge.chain.second");
+    const kept = await seedPerson("merge.chain.kept");
+    const account = await seedManualLink("manual:chain", first);
+    await mergePersons(tdb.appDb, admin, Number(second), Number(first), mergeOptions);
+    await mergePersons(tdb.appDb, admin, Number(kept), Number(second), mergeOptions);
+    // A later snapshot confirms the address of the account.
+    await db
+      .updateTable("external_object")
+      .set({ attrs: JSON.stringify({ emailVerified: true }) })
+      .where("system_id", "=", systems.extA)
+      .where("external_id", "=", "manual:chain")
+      .execute();
+    const signInThroughSecondProvider = () =>
+      evaluateOidcSignIn(tdb.appDb, {
+        action: "create-user",
+        sub: "manual:chain",
+        emailVerified: false,
+        identitySystem: "merge-ext-a",
+        clock,
+      });
+    const cardAccount = async () =>
+      (await getPersonCard(tdb.appDb, admin, Number(kept), { clock })).accounts?.find(
+        (item) => item.id === Number(account),
+      );
+
+    expect(await signInThroughSecondProvider()).toEqual({
+      allowed: false,
+      reason: "registration_closed",
+    });
+    expect(await cardAccount()).toMatchObject({ manualLink: true });
+
+    await changeManualAccountLink(tdb.appDb, admin, Number(account), Number(kept), "unlink", {
+      identitySystem: IDENTITY_SYSTEM,
+      clock,
+    });
+    // Linked again without a manual event, as a snapshot links an account.
+    await db
+      .updateTable("external_account")
+      .set({ person_id: kept })
+      .where("id", "=", account)
+      .execute();
+
+    expect(await cardAccount()).toMatchObject({ id: Number(account) });
+    expect((await cardAccount())?.manualLink).toBeUndefined();
+    expect(await signInThroughSecondProvider()).toEqual({
+      allowed: true,
+      matchedStep: "external_account",
+      personId: kept,
+    });
   });
 
   it("answers validation, not_found and forbidden before changing anything", async () => {

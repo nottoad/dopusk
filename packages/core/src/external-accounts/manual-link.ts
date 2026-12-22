@@ -1,14 +1,23 @@
 import { type Expression, type RawBuilder, sql } from "kysely";
 import { AUDIT_ACTION, AUDIT_OBJECT_TYPE } from "../audit/actions";
 
-// The audit journal distinguishes manual links from snapshot and drift links.
+// The audit journal distinguishes manual links from snapshot and drift links. A merge moves an
+// account without rewriting the journal, so a link made for anyone merged into the holder, directly
+// or through earlier merges, still counts.
 export function hasManualAccountLinkFor(
   personId: Expression<string> | RawBuilder<unknown>,
 ): RawBuilder<boolean> {
-  // The bigint cast keeps a bound id a JSON number, as the journal stores it.
   return sql<boolean>`coalesce((
     select action = ${AUDIT_ACTION.EXTERNAL_ACCOUNT_LINKED}
-      and details @> jsonb_build_object('method', 'manual', 'personId', ${personId}::bigint)
+      and details ->> 'method' = 'manual'
+      and (details ->> 'personId')::bigint in (
+        with recursive merged_sources(id) as (
+          select ${personId}::bigint
+          union
+          select p.id from person p inner join merged_sources m on p.merged_into = m.id
+        )
+        select merged_sources.id from merged_sources
+      )
     from audit_event
     where object_type = ${AUDIT_OBJECT_TYPE.EXTERNAL_ACCOUNT}
       and object_id = external_account.id

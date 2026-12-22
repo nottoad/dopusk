@@ -1070,7 +1070,7 @@ describe("verified email and external_account trust at OIDC sign-in", () => {
     }
   });
 
-  it("signs in through a snapshot link but never a manual one on a secondary provider", async () => {
+  it("signs in by a snapshot link but never a manual one on a secondary provider", async () => {
     const victim = await insertPerson("manual.victim", "manual.victim@example.com");
     const colleague = await insertPerson("gl.colleague", "gl.colleague@example.com");
     await applySystemSnapshot(db, {

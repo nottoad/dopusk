@@ -260,7 +260,13 @@ export async function previewPeopleImport(
       registerPerson(
         people,
         member,
-        { id: `new:${member.externalId}`, login: draft.login, kind: draft.kind, status: "active" },
+        {
+          id: `new:${member.externalId}`,
+          login: draft.login,
+          kind: draft.kind,
+          status: "active",
+          ownerId: null,
+        },
         { login: draft.login, fullName: draft.fullName },
       );
   }
@@ -357,7 +363,13 @@ async function applyAttempt(
             })
             .returning("id")
             .executeTakeFirstOrThrow();
-          person = { id: inserted.id, login: draft.login, kind: draft.kind, status: "active" };
+          person = {
+            id: inserted.id,
+            login: draft.login,
+            kind: draft.kind,
+            status: "active",
+            ownerId: null,
+          };
         }
         const linked = await trx
           .updateTable("external_account")

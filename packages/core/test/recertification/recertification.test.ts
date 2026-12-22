@@ -3,9 +3,9 @@ import type {
   CreateRecertificationCampaignBody,
   DecideRecertificationItemBody,
 } from "@dopusk/contract";
-import { createApiBoss, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
+import { createApiBoss, type DB, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
-import { sql } from "kysely";
+import { sql, type Transaction } from "kysely";
 import type { PgBoss } from "pg-boss";
 import type { UserActor } from "../../src/auth";
 import { createOutbox, type OutboxService } from "../../src/index";
@@ -17,6 +17,7 @@ import {
   listRecertificationTasks,
   runRecertificationCheck,
 } from "../../src/recertification";
+import { holdTransaction, openNamedDb, waitForLockWait } from "../locks";
 
 const DAY_MS = 86_400_000;
 const NOW = "2026-12-08T10:00:00.000Z";
@@ -157,6 +158,49 @@ describe("owner recertification", () => {
     body: DecideRecertificationItemBody,
     deps: OutboxService = outbox,
   ) => decideRecertificationItem(tdb.appDb, actor, itemId, body, { clock, outbox: deps });
+
+  // Starts a confirmation while `change` holds its rows and commits the change once the decision
+  // waits for it.
+  async function confirmDuring(
+    actor: UserActor,
+    itemId: number,
+    change: (trx: Transaction<DB>) => Promise<void>,
+  ) {
+    const writerDb = openNamedDb(tdb.appUrl, "recert-holder-writer");
+    const deciderDb = openNamedDb(tdb.appUrl, "recert-decider", { lockTimeoutMs: 5_000 });
+    const writer = holdTransaction(writerDb, change);
+    let settled = false;
+    let decision: ReturnType<typeof decideRecertificationItem> | undefined;
+    try {
+      await writer.held;
+      decision = decideRecertificationItem(
+        deciderDb,
+        actor,
+        itemId,
+        { action: "confirm" },
+        { clock, outbox },
+      ).finally(() => {
+        settled = true;
+      });
+      const outcome = Promise.allSettled([decision]);
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "recert-decider",
+          blocker: "recert-holder-writer",
+          settled: () => settled,
+        }),
+      ).toBe("waited");
+      writer.release();
+      await writer.done;
+      const [result] = await outcome;
+      return result;
+    } finally {
+      writer.release();
+      await Promise.allSettled([writer.done, decision]);
+      await Promise.all([writerDb.destroy(), deciderDb.destroy()]);
+    }
+  }
 
   const tasks = (actor: UserActor, campaignId: number, query: object = {}) =>
     listRecertificationTasks(tdb.appDb, actor, { campaignId, ...query });
@@ -1042,6 +1086,7 @@ describe("owner recertification", () => {
   });
 
   it("counts the access of a service identity as its owner's own access", async () => {
+    await setSettings({ enabled: true, periodDays: 90, dueDays: 14 });
     const owner = await createPerson("recert.service-owner", "Service Owner");
     const secondAdmin = await createPerson("recert.second-admin", "Second Admin", "admin");
     const entitlementId = (
@@ -1095,4 +1140,71 @@ describe("owner recertification", () => {
       "confirmed",
     );
   });
+
+  it("refuses a decider who became the service identity owner before the holder lock", async () => {
+    await setSettings({ enabled: true, periodDays: 90, dueDays: 14 });
+    const decider = await createPerson("recert.race-admin", "Race Admin", "admin");
+    const identity = await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: "recert.svc.race",
+        full_name: "Race Service",
+        kind: "service",
+        owner_id: adminId,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const grantId = await createGrant(identity.id, e2);
+    const campaign = await createCampaign("Ownership race", {
+      kind: "entitlement",
+      entitlementId: Number(e2),
+    });
+    const itemId = await itemIdOf(campaign.id, grantId);
+
+    const outcome = await confirmDuring(decider.actor, itemId, async (trx) => {
+      await trx
+        .updateTable("person")
+        .set({ owner_id: decider.id })
+        .where("id", "=", identity.id)
+        .execute();
+    });
+
+    expect(outcome).toMatchObject({
+      status: "rejected",
+      reason: { code: "forbidden", details: { reason: "recertification_own_access" } },
+    });
+    expect(
+      await tdb.appDb
+        .selectFrom("recertification_item")
+        .select("status")
+        .where("id", "=", String(itemId))
+        .executeTakeFirstOrThrow(),
+    ).toEqual({ status: "pending" });
+  }, 30_000);
+
+  it("decides for the new holder when a merge moves the grant before the holder lock", async () => {
+    await setSettings({ enabled: true, periodDays: 90, dueDays: 14 });
+    const merged = await createPerson("recert.merged-from", "Merged From");
+    const kept = await createPerson("recert.merged-into", "Merged Into");
+    const grantId = await createGrant(merged.id, e2);
+    const campaign = await createCampaign("Merge race", {
+      kind: "entitlement",
+      entitlementId: Number(e2),
+    });
+    const itemId = await itemIdOf(campaign.id, grantId);
+
+    const outcome = await confirmDuring(sysOwner, itemId, async (trx) => {
+      await trx.selectFrom("person").select("id").where("id", "=", merged.id).forUpdate().execute();
+      await trx
+        .updateTable("access_grant")
+        .set({ person_id: kept.id })
+        .where("id", "=", grantId)
+        .execute();
+    });
+
+    expect(outcome).toMatchObject({
+      status: "fulfilled",
+      value: { status: "confirmed", person: { id: Number(kept.id) } },
+    });
+  }, 30_000);
 });

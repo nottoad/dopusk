@@ -42,7 +42,7 @@ import { requireUser, toPersonSummary } from "../requests/common";
 import { getSettings } from "../settings";
 
 const DAY_MS = 86_400_000;
-const MAX_EXTENSION_BUSY_TRIES = 3;
+const MAX_DECISION_TRIES = 3;
 const MAX_PG_BIGINT = 9_223_372_036_854_775_807n;
 const SYSTEM_ACTOR: Actor = { kind: "system", login: "system" };
 
@@ -743,6 +743,9 @@ function campaignClosed(): AppError {
   });
 }
 
+// A merge moved the grant before its holder was locked.
+class RetryDecisionWithHolderError extends Error {}
+
 async function decideOnce(
   db: DopuskDatabase,
   user: UserActor,
@@ -759,32 +762,45 @@ async function decideOnce(
     const record = (input: RecordAuditInput) =>
       audit(trx, user, input, { clock, correlationId, secretValues: options.secretValues });
 
+    const authorize = async () => {
+      const task = await itemSource(trx)
+        .select((eb) => [
+          "recertification_item.campaign_id",
+          "access_grant.person_id as holder_id",
+          "holder.owner_id as holder_owner_id",
+          deciderFilter(eb, { personId: String(user.personId), isAdmin: user.role === "admin" }).as(
+            "may_decide",
+          ),
+        ])
+        .where("recertification_item.id", "=", itemId)
+        .executeTakeFirst();
+      if (!task) {
+        throw itemNotFound();
+      }
+      if (
+        task.holder_id === String(user.personId) ||
+        task.holder_owner_id === String(user.personId)
+      ) {
+        throw ownAccess();
+      }
+      if (!task.may_decide) {
+        throw ownerRequired();
+      }
+      return task;
+    };
+
     // Authorization comes before any lock and any state check: a caller who may not decide the
     // task gets the same refusal whether it is pending, decided or skipped.
-    const task = await itemSource(trx)
-      .select((eb) => [
-        "recertification_item.campaign_id",
-        "access_grant.person_id as holder_id",
-        "holder.owner_id as holder_owner_id",
-        deciderFilter(eb, { personId: String(user.personId), isAdmin: user.role === "admin" }).as(
-          "may_decide",
-        ),
-      ])
-      .where("recertification_item.id", "=", itemId)
-      .executeTakeFirst();
-    if (!task) {
-      throw itemNotFound();
-    }
-    if (
-      task.holder_id === String(user.personId) ||
-      task.holder_owner_id === String(user.personId)
-    ) {
-      throw ownAccess();
-    }
-    if (!task.may_decide) {
-      throw ownerRequired();
-    }
+    const task = await authorize();
 
+    // The holder is locked before the campaign, item and grant, as offboarding locks a person
+    // before grants. An ownership transfer or a merge of the holder waits for this decision.
+    await trx
+      .selectFrom("person")
+      .select("id")
+      .where("id", "=", task.holder_id)
+      .forShare()
+      .execute();
     // The campaign lock serializes decisions with a cancellation, which skips the pending items.
     const campaign = await trx
       .selectFrom("recertification_campaign")
@@ -803,6 +819,11 @@ async function decideOnce(
     if (!row) {
       throw itemNotFound();
     }
+    if (row.holder_id !== task.holder_id) {
+      throw new RetryDecisionWithHolderError();
+    }
+    // Ownership may have changed before the holder was locked.
+    await authorize();
     if (row.status !== "pending") {
       throw notPending();
     }
@@ -920,10 +941,16 @@ export async function decideRecertificationItem(
     try {
       return await decideOnce(db, user, id, body.action, note, options);
     } catch (error) {
+      if (error instanceof RetryDecisionWithHolderError) {
+        if (attempt >= MAX_DECISION_TRIES) {
+          throw new AppError("conflict", "Recertification decision exceeded lock retry limit");
+        }
+        continue;
+      }
       if (!(error instanceof ExtensionBusyError)) {
         throw error;
       }
-      if (attempt >= MAX_EXTENSION_BUSY_TRIES) {
+      if (attempt >= MAX_DECISION_TRIES) {
         throw new AppError("conflict", "A pending extension of the grant is being decided");
       }
       await waitForExtensionHolders(db, error);

@@ -3403,4 +3403,67 @@ systems:
       expect(result).toMatchObject(bothSucceeded);
     }, 30_000);
   });
+
+  it("refuses a manual link change on a service identity the admin owns", async () => {
+    const service = await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: "svc.owned",
+        full_name: "Owned Service",
+        kind: "service",
+        owner_id: String(adminId),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const otherAdmin = await tdb.ownerDb
+      .insertInto("person")
+      .values({ login: "other.admin", full_name: "Other Admin", email: "other@example.com" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const otherAdminActor: Actor = {
+      kind: "user",
+      userId: "other-admin-u",
+      personId: Number(otherAdmin.id),
+      login: "other.admin",
+      role: "admin",
+      locale: "en",
+    };
+    await tdb.ownerDb
+      .insertInto("external_object")
+      .values({
+        system_id: gitlabId,
+        kind: "account",
+        external_id: "gl-svc-owned",
+        parent_external_id: "",
+        name: "svc.owned",
+        attrs: JSON.stringify({ login: "svc.owned" }),
+        seen_at: clock.now(),
+      })
+      .execute();
+    const account = await tdb.ownerDb
+      .insertInto("external_account")
+      .values({ system_id: gitlabId, external_id: "gl-svc-owned", login: "svc.owned" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const change = (actor: Actor, kind: "link" | "unlink") =>
+      changeManualAccountLink(tdb.appDb, actor, Number(account.id), Number(service.id), kind, {
+        identitySystem: "keycloak",
+        clock,
+      });
+    const holder = () =>
+      tdb.appDb
+        .selectFrom("external_account")
+        .select("person_id")
+        .where("id", "=", account.id)
+        .executeTakeFirstOrThrow();
+    const ownAccount = { code: "forbidden", details: { reason: "own_account" } };
+
+    await expect(change(adminActor, "link")).rejects.toMatchObject(ownAccount);
+    expect(await holder()).toEqual({ person_id: null });
+    await change(otherAdminActor, "link");
+    await expect(change(adminActor, "unlink")).rejects.toMatchObject(ownAccount);
+    expect(await holder()).toEqual({ person_id: service.id });
+    await change(otherAdminActor, "unlink");
+    expect(await holder()).toEqual({ person_id: null });
+  });
 });

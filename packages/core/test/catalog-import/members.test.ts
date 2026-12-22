@@ -2112,7 +2112,7 @@ systems:
     ).toHaveLength(1);
   });
 
-  it("asks for approval when an import reaches a service identity the administrator owns", async () => {
+  it("asks for approval when an import reaches a service identity the admin owns", async () => {
     const group = "/governance-service";
     const entitlementId = await insertAccess(keycloakSystemId, "governance-service", group);
     const service = await db

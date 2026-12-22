@@ -47,8 +47,8 @@ export interface PersonRef {
   login: string;
   kind: string;
   status: string;
-  // Read with persons from the database; a person this import creates has no owner.
-  ownerId?: string | null;
+  // Null for a person this import creates.
+  ownerId: string | null;
 }
 
 // Persons as seen by one import: updated while linking, so an account met in several
