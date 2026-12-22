@@ -1032,6 +1032,82 @@ it("keeps protecting the old ID after a team grant moved the link to the new one
   }
 }, 120_000);
 
+it("compensates an account the person left although the grant may not be repaired", async () => {
+  const stub = createSentryStub();
+  const sentry = await startSentry(stub, stub.connection);
+  const { clock, db, system, outbox, waitTask } = sentry;
+
+  try {
+    const { personId, accountId } = await linkAlice(sentry);
+    await db
+      .updateTable("external_account")
+      .set({ external_id: "13", login: "bob@example.com" })
+      .where("id", "=", accountId)
+      .execute();
+    const grantId = await grantRole(sentry, personId, "observe");
+    const { entitlement_id: entitlementId } = await db
+      .selectFrom("access_grant")
+      .select("entitlement_id")
+      .where("id", "=", grantId)
+      .executeTakeFirstOrThrow();
+    const { id: runId } = await db
+      .insertInto("reconcile_run")
+      .values({
+        system_id: system.id,
+        status: "done",
+        ceiling: "observe",
+        started_at: clock.now(),
+        finished_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto("drift_event")
+      .values({
+        run_id: runId,
+        entitlement_id: entitlementId,
+        kind: "missing",
+        grant_id: grantId,
+        detected_at: clock.now(),
+      })
+      .execute();
+
+    const compensation = await db.transaction().execute((trx) =>
+      outbox.enqueue(trx, {
+        operation: "sync_grant",
+        grantId,
+        idempotencyKey: `sync_grant:${grantId}:compensate:1:1:1`,
+        requestedBy: null,
+        payload: {
+          compensation: true,
+          externalId: "12",
+          login: "alice@example.com",
+          exactIdOnly: true,
+          previousExternalIds: [],
+          externalRef: { object: ROLE, level: "member", maxLevel: "owner" },
+          service: false,
+        },
+      }),
+    );
+    expect(await waitTask(Number(compensation.id))).toMatchObject({
+      status: "done",
+      result: { status: "active", result: "noop" },
+    });
+    expect(memberOf(stub, "12")).toMatchObject({ orgRole: "member", teams: ["backend-core"] });
+
+    // The repair that follows grants, so the mode of the access still holds it back.
+    expect(await newestTask(sentry, "sync_grant")).toMatchObject({
+      status: "done",
+      result: { status: "skipped" },
+    });
+    expect(memberOf(stub, "13")).toMatchObject({ orgRole: "member", teams: ["backend-core"] });
+    expect(writesOf(stub)).toHaveLength(1);
+    expect(await accountsOf(sentry, personId)).toMatchObject([{ external_id: "13" }]);
+  } finally {
+    await sentry.stop();
+  }
+}, 120_000);
+
 // Keeps every role change in flight until it is let through.
 function holdRoleChange(stub: SentryStub) {
   let enter = () => {};

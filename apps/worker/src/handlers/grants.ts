@@ -63,6 +63,16 @@ function supportsAccountCreationForSystem(
   );
 }
 
+// It takes an access back, so the limits on granting one automatically do not apply to it.
+function isCompensation({ payload }: OutboxTaskFor<"sync_grant">): boolean {
+  return (
+    payload !== null &&
+    typeof payload === "object" &&
+    !Array.isArray(payload) &&
+    payload.compensation === true
+  );
+}
+
 async function skipAutomaticMissingSyncIfNotEnforced(
   ctx: OutboxHandlerContext,
   task: OutboxTaskFor<"sync_grant">,
@@ -70,6 +80,7 @@ async function skipAutomaticMissingSyncIfNotEnforced(
   secretValues: readonly string[],
 ): Promise<{ status: "skipped"; result: "noop"; reason: string } | null> {
   if (
+    isCompensation(task) ||
     task.requestedBy !== null ||
     isCascadeGrantSyncKey(task.idempotencyKey, task.grantId) ||
     isSyncRaceReconcileKey(task.idempotencyKey, task.grantId)
@@ -341,6 +352,7 @@ export function registerGrantHandlers(
         error,
         {
           notify: (t, event) => notifier.notify(t, event),
+          outbox,
           secretValues,
         },
         ctx,

@@ -60,19 +60,39 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-// The accounts the calls of a grant task may have reached, as its intent keeps them. Undefined for
-// anything but the intent of a grant.
+// The accounts the calls of a grant task may have reached, the one of its last call at the end.
+// Undefined for anything but the intent of a grant.
 export function readPendingAccounts(
   intent: Readonly<Record<string, unknown>>,
 ): ConnectorAccount[] | undefined {
-  if (!Array.isArray(intent.pendingAccounts)) return undefined;
+  const { kind, account, extraAccounts = [] } = intent;
+  if (kind !== "grant" || !Array.isArray(extraAccounts)) return undefined;
   const accounts: ConnectorAccount[] = [];
-  for (const stored of intent.pendingAccounts) {
-    const account = isRecord(stored) ? readStoredAccount(stored) : undefined;
-    if (!account) return undefined;
-    accounts.push(account);
+  for (const stored of account === undefined ? extraAccounts : [...extraAccounts, account]) {
+    const pending = isRecord(stored) ? readStoredAccount(stored) : undefined;
+    if (!pending) return undefined;
+    accounts.push(pending);
   }
   return accounts;
+}
+
+// Those accounts in the form an intent keeps them: `account` is the one of the last call, and
+// `extraAccounts` lists the ones of earlier calls, if any.
+export function intentAccounts(accounts: readonly ConnectorAccount[]) {
+  const extraAccounts = accounts.map(storedAccount);
+  const account = extraAccounts.pop();
+  return {
+    ...(account ? { account } : {}),
+    ...(extraAccounts.length > 0 ? { extraAccounts } : {}),
+  };
+}
+
+// The intent of a grant with these accounts on record in place of its own.
+export function intentWithAccounts(
+  { kind, externalRef, terms }: Readonly<Record<string, unknown>>,
+  accounts: readonly ConnectorAccount[],
+) {
+  return { kind, externalRef, terms, ...intentAccounts(accounts) };
 }
 
 // Without an exact ID the address leads to the account, so another address is another target.
@@ -180,11 +200,10 @@ export async function claimExternalAccountTarget(
         ? task.payload.syncGrantIntent
         : undefined;
     const pending = intent && readPendingAccounts(intent);
-    const pendingAccounts =
-      pending && withPendingAccount(pending, account, requested).map(storedAccount);
+    const called = pending && withPendingAccount(pending, account, requested);
     const claimed = JSON.stringify({
       targetClaim: { systemId, externalId, personId, expiresAt: expiresAt.toISOString() },
-      ...(pendingAccounts ? { syncGrantIntent: { ...intent, pendingAccounts } } : {}),
+      ...(intent && called ? { syncGrantIntent: intentWithAccounts(intent, called) } : {}),
     });
     await trx
       .updateTable("outbox_task")
