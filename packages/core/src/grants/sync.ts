@@ -306,6 +306,9 @@ type SyncPhaseOutcome =
       status: "revoking" | "revoked" | "failed";
     };
 
+// Rolls Phase 2 back when the queue gave the attempt up while the level was being written.
+class Phase2AbortedError extends Error {}
+
 // The items of every live source follow the grant they wait for.
 async function settleSourceItems(
   trx: Transaction<DB>,
@@ -610,11 +613,14 @@ async function reconcileOutdatedCall(
   // A retry still needs the intent to undo the call if the grant is revoked first. After the last
   // attempt the intent would only make every later level change queue a repair of its own.
   if (!task.last) return;
-  await trx
+  let release = trx
     .updateTable("outbox_task")
     .set({ payload: sql<Json>`payload - 'syncGrantIntent'` })
-    .where("id", "=", task.id)
-    .execute();
+    .where("id", "=", task.id);
+  // A newer delivery claims the row with a higher attempt number, and the intent is then its own.
+  // The failure handler, attempt 0, runs on a failed row that no delivery can claim.
+  if (task.attempt > 0) release = release.where("attempts", "<=", task.attempt);
+  await release.execute();
 }
 
 // For a sync the queue has given up on. It must run before failSyncGrant writes its audit record,
@@ -935,10 +941,10 @@ export async function executeSyncGrant(
     };
   }
 
-  const phase = (
-    finished?: ConnectorFinished,
-    db: DopuskDatabase = ctx.db,
-    serviceLocked = false,
+  const runPhase = (
+    finished: ConnectorFinished | undefined,
+    db: DopuskDatabase,
+    serviceLocked: boolean,
   ) =>
     runTransaction(db, async (trx): Promise<SyncPhaseOutcome> => {
       const levelItemId = levelChangeJobItemId(task.idempotencyKey ?? "");
@@ -1567,6 +1573,9 @@ export async function executeSyncGrant(
           },
           { clock: ctx.clock, secretValues },
         );
+        // The attempt can time out during the writes above. Nothing else is awaited before the
+        // commit is sent, so the signal cannot change in between.
+        if (ctx.signal.aborted) throw new Phase2AbortedError();
         return { status: "active", result: mutation.result };
       }
 
@@ -1679,6 +1688,20 @@ export async function executeSyncGrant(
       return { status: "active", result: mutation.result };
     });
 
+  async function phase(
+    finished?: ConnectorFinished,
+    db: DopuskDatabase = ctx.db,
+    serviceLocked = false,
+  ): Promise<SyncPhaseOutcome> {
+    try {
+      return await runPhase(finished, db, serviceLocked);
+    } catch (error) {
+      if (!(error instanceof Phase2AbortedError)) throw error;
+      // The signal stays aborted, so this run takes the given-up branch and queues the repair.
+      return runPhase(finished, db, serviceLocked);
+    }
+  }
+
   async function runPlan(
     plan: ConnectorPlan,
     db: DopuskDatabase,
@@ -1745,6 +1768,7 @@ export async function executeSyncGrant(
                 .updateTable("outbox_task")
                 .set({ payload: sql<Json>`payload - 'syncGrantIntent'` })
                 .where("id", "=", task.id)
+                .where("attempts", "<=", ctx.attempt)
                 .execute();
             }
             return outcome;

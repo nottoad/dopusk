@@ -5296,6 +5296,146 @@ it.each(["timed out", "delivered again"] as const)(
   20_000,
 );
 
+it("keeps the intent of a newer delivery when a discarded attempt fails for good", async () => {
+  const slug = "sync-level-superseded";
+  const holder = await seedHolder(slug);
+  const grant = await holder.seedGrant(slug, `group:${slug}`, "active");
+  const task = await approveLevelChange(holder.personId, grant, "reporter");
+  const firstEntered = gate();
+  const firstMayFail = gate();
+  const secondEntered = gate();
+  const secondMayReturn = gate();
+  let calls = 0;
+  class SupersededConnector extends FakeConnector {
+    override async grant() {
+      calls += 1;
+      if (calls === 1) {
+        firstEntered.open();
+        await firstMayFail.opened;
+        throw new ConnectorError("permanent", "system_denied", "refused");
+      }
+      secondEntered.open();
+      await secondMayReturn.opened;
+      return { result: "changed" as const };
+    }
+  }
+  const connector = new SupersededConnector();
+  const deps: SyncGrantDeps = {
+    resolveConnector: () => connector,
+    outbox: createOutbox({ boss }),
+    notify: async () => {},
+    reconcileConfig: { systems: [] },
+  };
+  const storedTask = () =>
+    tdb.appDb
+      .selectFrom("outbox_task")
+      .select("payload")
+      .where("id", "=", task.id)
+      .executeTakeFirstOrThrow();
+  const first = executeSyncGrant(directContext(), task, deps).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  let second: Promise<unknown> | undefined;
+  try {
+    await Promise.race([firstEntered.opened, first]);
+    // The first attempt expired and the queue delivered the task again.
+    await tdb.appDb
+      .updateTable("outbox_task")
+      .set({ attempts: 2 })
+      .where("id", "=", task.id)
+      .execute();
+    second = executeSyncGrant(directContext({ attempt: 2, retryCount: 1 }), task, deps);
+    await Promise.race([secondEntered.opened, second]);
+    firstMayFail.open();
+    expect(await first).toMatchObject({ kind: "permanent" });
+
+    const repairs = await queuedTasks(grant.grantId, "reconcile-sync");
+    expect(repairs.map((row) => row.idempotency_key)).toEqual([
+      `sync_grant:${grant.grantId}:reconcile-sync:${task.id}:1`,
+    ]);
+    expect((await storedTask()).payload).toEqual({ syncGrantIntent: expect.anything() });
+
+    secondMayReturn.open();
+    expect(await second).toEqual({ status: "active", result: "changed" });
+  } finally {
+    firstMayFail.open();
+    secondMayReturn.open();
+    await Promise.allSettled([first, second]);
+  }
+}, 20_000);
+
+it("rolls back a level change when the attempt is aborted while it is being stored", async () => {
+  const slug = "sync-level-aborted-write";
+  const holder = await seedHolder(slug);
+  const grant = await holder.seedGrant(slug, `group:${slug}`, "active");
+  const task = await approveLevelChange(holder.personId, grant, "reporter");
+  const attempt = new AbortController();
+  class AbortedWriteConnector extends FakeConnector {
+    override async grant() {
+      return { result: "changed" as const };
+    }
+  }
+  const connector = new AbortedWriteConnector();
+  const deps: SyncGrantDeps = {
+    resolveConnector: () => connector,
+    outbox: createOutbox({ boss }),
+    notify: async () => {},
+    reconcileConfig: { systems: [] },
+  };
+  const syncDb = openNamedDb(tdb.appUrl, "sync-abort-sync");
+  const holderDb = openNamedDb(tdb.appUrl, "sync-abort-holder");
+  // Phase 2 updates the item after it has checked the signal and written the level.
+  const itemLock = holdTransaction(holderDb, async (trx) => {
+    await trx
+      .selectFrom("request_item")
+      .select("id")
+      .where("grant_id", "=", grant.grantId)
+      .forUpdate()
+      .executeTakeFirstOrThrow();
+  });
+  let sync: Promise<unknown> | undefined;
+  try {
+    await itemLock.held;
+    let settled = false;
+    sync = executeSyncGrant(
+      { ...directContext(), db: syncDb, signal: attempt.signal },
+      task,
+      deps,
+    ).finally(() => {
+      settled = true;
+    });
+    expect(
+      await waitForLockWait({
+        observer: tdb.ownerDb,
+        waiter: "sync-abort-sync",
+        blocker: "sync-abort-holder",
+        settled: () => settled,
+      }),
+    ).toBe("waited");
+    attempt.abort();
+    itemLock.release();
+    await itemLock.done;
+
+    expect(await sync).toEqual({ status: "active", result: "noop" });
+    expect(await levelOf(grant.grantId)).toBe("developer");
+    const change = await tdb.appDb
+      .selectFrom("request_item")
+      .select("status")
+      .where("grant_id", "=", grant.grantId)
+      .executeTakeFirstOrThrow();
+    expect(change.status).toBe("approved");
+    const repairs = await queuedTasks(grant.grantId, "reconcile-sync");
+    expect(repairs.map((row) => row.idempotency_key)).toEqual([
+      `sync_grant:${grant.grantId}:reconcile-sync:${task.id}:1`,
+    ]);
+  } finally {
+    itemLock.release();
+    await Promise.allSettled([itemLock.done, sync]);
+    await Promise.all([syncDb.destroy(), holderDb.destroy()]);
+  }
+}, 20_000);
+
 it("queues one repair for a level change the system keeps refusing", async () => {
   const slug = "sync-level-down";
   const holder = await seedHolder(slug);
