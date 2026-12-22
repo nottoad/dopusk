@@ -246,13 +246,13 @@ test("issuance commits the write and pickup removal together and rolls both back
         .select(["write_key", "write_outcome"])
         .where("external_account_id", "=", account.id)
         .executeTakeFirstOrThrow();
-      expect(settled).toEqual({ write_key: lostKey, write_outcome: "succeeded" });
+      expect(settled).toEqual({ write_key: keys.at(-1) ?? null, write_outcome: "succeeded" });
       return undefined;
     },
   });
   if ("refused" in retried) throw new Error("Unexpected refusal");
   expect(writes).toBe(3);
-  expect(keys.slice(-2)).toEqual([lostKey, retried.writeKey]);
-  expect(retried.writeKey).not.toBe(lostKey);
+  expect(keys.at(-1)).toBe(retried.writeKey);
+  expect(new Set([lostKey, ...keys.slice(-2)]).size).toBe(3);
   expect(generatedPasswords.at(-2) !== generatedPasswords.at(-1)).toBe(true);
 });

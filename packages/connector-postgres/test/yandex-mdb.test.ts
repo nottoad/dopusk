@@ -472,6 +472,80 @@ describe("createYandexMdbClient", () => {
     });
   });
 
+  test.each(["user creation", "password write"])(
+    "default polling waits out a %s that takes 95 seconds",
+    async (kind) => {
+      const clock = new ManualClock("2026-01-01T00:00:00Z");
+      const startedAtMs = clock.now().getTime();
+      const client = createYandexMdbClient({
+        clusterId: TEST_CLUSTER_ID,
+        connLimit: 10,
+        clock,
+        tokenProvider: {
+          getToken: async () => "test-token",
+          invalidate() {},
+          scrubbedSecrets: () => [],
+        },
+        fetch: async () =>
+          jsonResponse({
+            id: "slow-operation",
+            done: clock.now().getTime() - startedAtMs >= 95_000,
+          }),
+        sleep: async (ms) => {
+          clock.advanceBy(ms);
+        },
+      });
+      const write =
+        kind === "user creation"
+          ? client.createUser({ name: "dopusk_jane", login: false })
+          : client.updateUser(
+              "dopusk_jane",
+              { password: "test-only-password" },
+              { idempotencyKey: "write-1" },
+            );
+      await expect(write).resolves.toBeUndefined();
+    },
+  );
+
+  test.each(["a new request", "a recorded operation"])(
+    "polling %s rejects a later answer for another operation",
+    async (entry) => {
+      let reads = 0;
+      const terminal: string[] = [];
+      const client = createYandexMdbClient({
+        clusterId: TEST_CLUSTER_ID,
+        connLimit: 10,
+        clock: new ManualClock("2026-01-01T00:00:00Z"),
+        tokenProvider: {
+          getToken: async () => "test-token",
+          invalidate() {},
+          scrubbedSecrets: () => [],
+        },
+        fetch: async (_url, init) => {
+          if (init?.method === "POST") return jsonResponse({ id: "op-1", done: false });
+          reads += 1;
+          return jsonResponse(
+            reads === 1 ? { id: "op-1", done: false } : { id: "op-2", done: true },
+          );
+        },
+        sleep: async () => {},
+      });
+      const onTerminal = async ({ id }: { id: string }) => {
+        terminal.push(id);
+      };
+      const creation =
+        entry === "a new request"
+          ? client.createUser({ name: "dopusk_jane", login: false }, { onTerminal })
+          : client.waitCreateUserOperation("op-1", { onTerminal });
+      await expect(creation).rejects.toMatchObject({
+        kind: "retryable",
+        reason: "system_unavailable",
+      });
+      expect(reads).toBe(2);
+      expect(terminal).toEqual([]);
+    },
+  );
+
   test("maps HTTP 403, 404, 409, 429, 5xx, operation error codes, and polling timeouts", async () => {
     const clock = new ManualClock(new Date("2026-12-08T10:00:00.000Z"));
     let mode:
