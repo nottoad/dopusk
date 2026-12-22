@@ -1344,6 +1344,12 @@ export async function executeSyncGrant(
     return target.grant.status === "failed" || expiresLocally(target);
   }
 
+  // Whether the grant is left to the task queued with its revocation: the person has no account any
+  // more, so nothing done for another one settles it, whatever the expiry mode has become.
+  function awaitsRevocation(target: SyncTarget): boolean {
+    return target.grant.status === "revoking" && !currentAccount(target);
+  }
+
   async function compensate(
     trx: Transaction<DB>,
     target: SyncTarget,
@@ -1360,7 +1366,7 @@ export async function executeSyncGrant(
         const { external_ref: externalRef } = finished.plan.target.entitlement;
         await compensateAccounts(trx, [reached], externalRef);
       }
-      if (!local) return { status, result: "noop" };
+      if (!local || awaitsRevocation(target)) return { status, result: "noop" };
     }
     if (local) {
       if (status === "revoking") {
@@ -1556,6 +1562,7 @@ export async function executeSyncGrant(
         } else {
           if (expiresLocally(loaded)) {
             await handOverAccounts();
+            if (awaitsRevocation(loaded)) return { status: "revoking", result: "noop" };
             if (grant.status === "revoking") {
               await transitionExpiredGrant(
                 trx,
@@ -1796,6 +1803,10 @@ export async function executeSyncGrant(
           ? getGrantExpiryMode(entitlement, deps.reconcileConfig)
           : undefined;
       if (expiryMode !== undefined && expiryMode !== "enforce") {
+        // The mode can also change while this task revokes what its lost call may have reached.
+        if (intent?.kind === "grant" && awaitsRevocation(loaded)) {
+          return { status: "revoking", result: "noop" };
+        }
         const options = { clock: ctx.clock, now, secretValues, notify: deps.notify };
         await transitionExpiredGrant(trx, loaded, expiryMode, options);
         if (grant.status === "pending") {
@@ -2471,9 +2482,11 @@ export async function executeSyncGrant(
               error instanceof ConnectorError &&
               error.kind === "permanent" &&
               UNWRITTEN_REASONS.has(error.reason));
-          const others = touched
-            ? withPendingAccount(plan.pendingAccounts, touched, sought).slice(0, -1)
-            : plan.pendingAccounts;
+          // After such a refusal only what earlier calls may have reached is there to take back.
+          const others =
+            touched && !refused
+              ? withPendingAccount(plan.pendingAccounts, touched, sought).slice(0, -1)
+              : plan.pendingAccounts;
           const recovery = await runTransaction(db, async (trx) => {
             await lockSyncGrant(trx, task.grantId);
             await shareLockTask(trx, task.id);
@@ -2507,18 +2520,15 @@ export async function executeSyncGrant(
             )
               return undefined;
             const { external_ref: externalRef } = plan.target.entitlement;
-            // A failed grant takes back only what may have been written for it.
-            const unwritten = refused && target.grant.status === "failed";
-            const left = unwritten ? plan.pendingAccounts : others;
             await compensateAccounts(
               trx,
               leavesLinkedAccount(target)
-                ? left.filter((candidate) => !isReachedByLink(target, candidate))
-                : left,
+                ? others.filter((candidate) => !isReachedByLink(target, candidate))
+                : others,
               externalRef,
             );
             const outcome =
-              resolvedAccount && !unwritten
+              resolvedAccount && !refused
                 ? await compensate(
                     trx,
                     target,
