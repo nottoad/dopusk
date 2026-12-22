@@ -265,5 +265,8 @@ it("removes the member found by email when the account ID is gone", async () => 
 
   expect(await connector.disableAccount?.(linked)).toEqual({ result: "changed" });
   expect(stub.members.some((entry) => entry.id === "41")).toBe(false);
-  expect(await connector.disableAccount?.(linked)).toEqual({ result: "already" });
+  expect(await connector.disableAccount?.(linked)).toEqual({
+    result: "already",
+    accountMissing: true,
+  });
 });
