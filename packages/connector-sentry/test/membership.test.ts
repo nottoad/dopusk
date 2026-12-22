@@ -487,6 +487,7 @@ it("reports a member who leaves before their role is released as gone", async ()
 it("sends no write once the signal of the call has aborted", async () => {
   const missing: ConnectorAccount = { externalId: "999", login: "gina@example.com" };
   const team: SentryExternalRef = { object: "team:backend-core" };
+  const guest = { login: "gina", email: "gina@example.com", fullName: "Gina Guest" };
   let attempt = new AbortController();
   const { stub, connector } = fixture({ createAccounts: true }, async (url, init) => {
     const response = await stub.fetch(url, init);
@@ -502,6 +503,7 @@ it("sends no write once the signal of the call has aborted", async () => {
     (signal: AbortSignal) => connector.revoke(ALICE, ORG_ROLE, { signal }),
     (signal: AbortSignal) => connector.revoke(DAVE, ORG_ROLE, { signal }),
     (signal: AbortSignal) => connector.disableAccount?.(DAVE, { signal }),
+    (signal: AbortSignal) => connector.ensureAccount?.(guest, { signal }),
   ];
 
   for (const call of calls) {

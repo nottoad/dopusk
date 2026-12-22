@@ -1057,6 +1057,7 @@ async function cleanupAccountSnapshotMemberships(input: {
     connection: input.connection,
     schema: input.schema,
     connector: input.connector,
+    signal: input.signal,
     onError: (error) => input.onSecretRejected(input.systemCode, error),
   });
   return {

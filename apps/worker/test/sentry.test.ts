@@ -11,6 +11,7 @@ import {
   applySystemSnapshot,
   changeManualAccountLink,
   createOutbox,
+  createOutboxRegistry,
   decideRequestItemWithExtension,
   enforceDrift,
   expireGrants,
@@ -32,6 +33,7 @@ import {
 } from "@dopusk/db";
 import { createTestDatabase, ManualClock } from "@dopusk/testing";
 import { createDefaultConnectorRegistry, createWorker, type WorkerRuntime } from "../src";
+import { registerAccountHandlers } from "../src/handlers/accounts";
 
 const SYSTEM = "sentry";
 const IDP = "keycloak-idp";
@@ -1341,3 +1343,82 @@ it("records that a member left before the offboarding could disable them", async
     await sentry.stop();
   }
 }, 120_000);
+
+it.each([
+  ["disable_account", 1],
+  ["disable_account", 2],
+  ["remove_account_access", 1],
+  ["remove_account_access", 2],
+] as const)(
+  "takes no access away with a repeated %s cancelled after read %i of the member",
+  async (operation, lastRead) => {
+    const stub = createSentryStub();
+    const { fetch } = stub;
+    const attempt = new AbortController();
+    let started = false;
+    let reads = 0;
+    // The cleanup looks the member up once, and every revocation reads it again before its write.
+    stub.fetch = async (url, init) => {
+      const response = await fetch(url, init);
+      if (started && url.pathname.endsWith("/members/12/")) {
+        reads += 1;
+        if (reads === lastRead) attempt.abort();
+      }
+      return response;
+    };
+    const sentry = await startSentry(stub, stub.connection);
+    const { clock, config, connector, db, person, system } = sentry;
+
+    try {
+      const personId =
+        operation === "disable_account" ? await person("alice", "alice@example.com") : null;
+      await sentry.refresh();
+      // An earlier attempt has already disabled the account.
+      const { accountId } = await seedExtraTeam(sentry);
+      if (personId !== null) {
+        await db
+          .updateTable("person")
+          .set({ status: "disabled", disabled_at: clock.now() })
+          .where("id", "=", personId)
+          .execute();
+      }
+      const handler = registerAccountHandlers(createOutboxRegistry(), {
+        config,
+        resolveConnector: () => connector,
+        onSecretRejected: async () => {},
+      }).getInternal(operation);
+      if (!handler) throw new Error(`Missing ${operation} handler`);
+
+      started = true;
+      await expect(
+        handler.execute(
+          {
+            id: "999001",
+            operation,
+            grant_id: null,
+            person_id: personId,
+            system_id: system.id,
+            entitlement_id: null,
+            notification_id: null,
+            drift_event_id: null,
+            payload: personId === null ? { externalAccountId: Number(accountId) } : {},
+            idempotency_key: `${operation}:cancelled`,
+            status: "queued",
+            attempts: 1,
+            last_error: null,
+            result: null,
+            requested_by: null,
+            created_at: clock.now(),
+            finished_at: null,
+          },
+          { db, clock, signal: attempt.signal, attempt: 1, retryCount: 0, retryLimit: 1 },
+        ),
+      ).rejects.toMatchObject({ kind: "retryable", code: "system_unavailable" });
+      expect(reads).toBe(lastRead);
+      expect(writesOf(stub)).toEqual([]);
+    } finally {
+      await sentry.stop();
+    }
+  },
+  120_000,
+);

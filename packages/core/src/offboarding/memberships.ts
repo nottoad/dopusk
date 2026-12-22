@@ -36,6 +36,7 @@ export interface RemoveAccountSnapshotMembershipsInput {
   readonly connection: SystemConfig["connection"] | undefined;
   readonly schema: ConnectorSchema | undefined;
   readonly connector: Pick<Connector, "revoke">;
+  readonly signal?: AbortSignal;
   readonly onError?: (error: unknown) => Promise<void>;
 }
 
@@ -161,9 +162,17 @@ export async function removeAccountSnapshotMemberships(
   const remaining: OffboardingRemainingMembership[] = [];
   let hasRetryableFailure = false;
 
+  const { signal } = input;
   for (const { membership, ref } of targets) {
     try {
-      const outcome = await input.connector.revoke(input.account, ref);
+      if (signal?.aborted) {
+        throw new ConnectorError(
+          "retryable",
+          "system_unavailable",
+          "The attempt was cancelled before the revocation",
+        );
+      }
+      const outcome = await input.connector.revoke(input.account, ref, signal && { signal });
       if (outcome.result === "changed") {
         removed.add(membership.object);
       } else if (outcome.accountMissing) {

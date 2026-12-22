@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, it } from "bun:test";
 import {
   type ConnectorAccount,
   ConnectorError,
+  type ConnectorPerson,
   type ExternalRef,
   type GrantOptions,
 } from "@dopusk/connector-kit";
@@ -6094,24 +6095,30 @@ it.each([
     const entered = gate();
     const release = gate();
     const revoked: ConnectorAccount[] = [];
-    let called = false;
+    let invited = false;
     let gone = false;
     class MovedConnector extends FakeConnector {
       // The system holds the new ID only, whichever ID is asked for; an invitation creates it.
       async resolveAccount(account: ConnectorAccount) {
         if (gone) return account.exactIdOnly ? null : { externalId: `${slug}-namesake` };
-        return invites && !called ? null : { externalId: movedId };
+        return invites && !invited ? null : { externalId: movedId };
       }
-      override async grant() {
-        called = true;
-        entered.open();
-        await release.opened;
-        if (path === "lost response" || path === "lost invitation") {
+      async ensureAccount() {
+        invited = true;
+        if (path === "lost invitation") {
+          entered.open();
+          await release.opened;
           throw new ConnectorError("retryable", "system_unavailable", "Response lost");
         }
-        return path === "invited account"
-          ? { result: "changed" as const, resolvedAccount: { externalId: movedId } }
-          : { result: "changed" as const };
+        return { result: "changed" as const, account: { externalId: movedId } };
+      }
+      override async grant() {
+        entered.open();
+        await release.opened;
+        if (path === "lost response" || path === "invited account") {
+          throw new ConnectorError("retryable", "system_unavailable", "Response lost");
+        }
+        return { result: "changed" as const };
       }
       override async revoke(account: ConnectorAccount) {
         revoked.push(account);
@@ -6342,6 +6349,11 @@ it.each(["reached account", "gone account", "repeated attempt", "lost invitation
         if (!current || (account.exactIdOnly && account.externalId !== current)) return null;
         return { externalId: current };
       }
+      async ensureAccount() {
+        entered.open();
+        await release.opened;
+        return { result: "changed" as const, account: { externalId: movedId } };
+      }
       override async grant(account: ConnectorAccount) {
         granted.push(account);
         entered.open();
@@ -6382,8 +6394,9 @@ it.each(["reached account", "gone account", "repeated attempt", "lost invitation
       await Promise.race([entered.opened, lost]);
       // The worker is gone during its call, and nothing of the result reaches the database.
       await lostDb.destroy();
-      // An invitation has no ID before its answer, so the call and the intent name the stored one.
-      expect(granted).toEqual([invites ? { externalId: slug } : held]);
+      // An invitation has no ID before its answer: the intent names the stored one, and nothing is
+      // granted yet.
+      expect(granted).toEqual(invites ? [] : [held]);
       const account = invites
         ? { externalId: slug, exactIdOnly: false, previousExternalIds: [] }
         : held;
@@ -6414,6 +6427,238 @@ it.each(["reached account", "gone account", "repeated attempt", "lost invitation
   },
   20_000,
 );
+
+it.each([
+  ["unavailable lookup", "revoked"],
+  ["failed invitation", "revoking"],
+] as const)(
+  "revokes what a lost attempt was held to after the person got another account, %s, %s",
+  async (failure, status) => {
+    const slug = `sync-relinked-${status}`;
+    const linkedId = `${slug}-linked`;
+    const held: ConnectorAccount = {
+      externalId: `${slug}-held`,
+      exactIdOnly: true,
+      previousExternalIds: [slug],
+    };
+    const holder = await seedHolder(slug);
+    const grant = await holder.seedGrant(slug, `group:${slug}`, "pending");
+    const task = await enqueueSyncTask(grant.grantId, `sync_grant:${grant.grantId}:update:moved`);
+    const entered = gate();
+    const release = gate();
+    const revoked: ConnectorAccount[] = [];
+    let failing = false;
+    class RelinkedConnector extends FakeConnector {
+      async resolveAccount(account: ConnectorAccount) {
+        if (account.externalId !== linkedId) return { externalId: held.externalId };
+        if (!failing) return { externalId: linkedId };
+        if (failure === "failed invitation") return null;
+        throw new ConnectorError("retryable", "system_unavailable", "Lookup unavailable");
+      }
+      async ensureAccount(): Promise<never> {
+        throw new ConnectorError("retryable", "system_unavailable", "Invitation unavailable");
+      }
+      override async grant() {
+        entered.open();
+        await release.opened;
+        return { result: "changed" as const };
+      }
+      override async revoke(account: ConnectorAccount) {
+        revoked.push(account);
+        return { result: "changed" as const };
+      }
+    }
+    const connector = new RelinkedConnector();
+    const deps: SyncGrantDeps = {
+      resolveConnector: () => connector,
+      outbox: createOutbox({ boss }),
+      notify: async () => {},
+      reconcileConfig: { systems: [] },
+    };
+    const redeliver = async (attempt: number) => {
+      await tdb.appDb
+        .updateTable("outbox_task")
+        .set({ attempts: attempt })
+        .where("id", "=", task.id)
+        .execute();
+      return executeSyncGrant(directContext({ attempt }), task, deps);
+    };
+    const lostDb = openNamedDb(tdb.appUrl, `${slug}-lost`);
+    const lost = executeSyncGrant({ ...directContext(), db: lostDb }, task, deps).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    try {
+      await Promise.race([entered.opened, lost]);
+      await lostDb.destroy();
+      expect(await payloadOf(task.id)).toMatchObject({ syncGrantIntent: { account: held } });
+
+      await tdb.ownerDb
+        .updateTable("external_account")
+        .set({ person_id: null })
+        .where("external_id", "=", slug)
+        .execute();
+      await linkAccount(slug, linkedId, holder.personId);
+      failing = true;
+      await expect(redeliver(2)).rejects.toMatchObject({ kind: "retryable" });
+      failing = false;
+      expect(await payloadOf(task.id)).toMatchObject({ syncGrantIntent: { earlierAccount: held } });
+
+      await tdb.ownerDb
+        .updateTable("access_grant")
+        .set({ status, revoked_at: status === "revoked" ? clock.now() : null })
+        .where("id", "=", grant.grantId)
+        .execute();
+      expect(await redeliver(3)).toEqual({ status, result: "noop" });
+      expect(revoked).toEqual([held]);
+
+      if (status === "revoking") {
+        // The linked account is left to the task of the revocation, which settles the grant.
+        expect(await statusOf(grant.grantId)).toBe("revoking");
+        const revocation = await enqueueSyncTask(
+          grant.grantId,
+          `sync_grant:${grant.grantId}:update:revoked`,
+        );
+        expect(await executeSyncGrant(directContext(), revocation, deps)).toEqual({
+          status: "revoked",
+          result: "changed",
+        });
+        expect(revoked).toEqual([held, { externalId: linkedId, exactIdOnly: true }]);
+      }
+    } finally {
+      release.open();
+      await lost;
+      await lostDb.destroy();
+    }
+  },
+  20_000,
+);
+
+it("refuses a grant when the lookup finds nobody and the system may not invite", async () => {
+  const slug = "sync-nobody";
+  const holder = await seedHolder(slug);
+  const grant = await holder.seedGrant(slug, `group:${slug}`, "pending");
+  const task = await enqueueSyncTask(grant.grantId, `sync_grant:${grant.grantId}:update:moved`);
+  let calls = 0;
+  class LateConnector extends FakeConnector {
+    async resolveAccount() {
+      return null;
+    }
+    // A member that appears under the address after the lookup, as a second one would find it.
+    override async grant() {
+      calls += 1;
+      return { result: "changed" as const, resolvedAccount: { externalId: `${slug}-late` } };
+    }
+  }
+  const connector = new LateConnector();
+  const deps: SyncGrantDeps = {
+    resolveConnector: () => connector,
+    outbox: createOutbox({ boss }),
+    notify: async () => {},
+    reconcileConfig: { systems: [] },
+  };
+
+  await expect(executeSyncGrant(directContext(), task, deps)).rejects.toMatchObject({
+    kind: "permanent",
+    code: "account_missing",
+  });
+  expect(calls).toBe(0);
+  expect(await statusOf(grant.grantId)).toBe("pending");
+}, 20_000);
+
+it("grants nothing to an ensured account that is linked to another person", async () => {
+  const slug = "sync-ensured-foreign";
+  const lateId = `${slug}-late`;
+  const holder = await seedHolder(slug);
+  await linkAccount(slug, lateId, await seedPerson(`${slug}-other`));
+  const grant = await holder.seedGrant(slug, `group:${slug}`, "pending");
+  const task = await enqueueSyncTask(grant.grantId, `sync_grant:${grant.grantId}:update:moved`);
+  let calls = 0;
+  class LateConnector extends FakeConnector {
+    async resolveAccount() {
+      return null;
+    }
+    // The member appeared after the lookup, so there was nobody to invite.
+    async ensureAccount() {
+      return { result: "already" as const, account: { externalId: lateId } };
+    }
+    override async grant() {
+      calls += 1;
+      return { result: "changed" as const };
+    }
+  }
+  const connector = new LateConnector();
+  const deps: SyncGrantDeps = {
+    resolveConnector: () => connector,
+    outbox: createOutbox({ boss }),
+    notify: async () => {},
+    reconcileConfig: { systems: [] },
+  };
+
+  await expect(executeSyncGrant(directContext(), task, deps)).rejects.toMatchObject({
+    kind: "permanent",
+    code: "email_mismatch",
+  });
+  expect(calls).toBe(0);
+}, 20_000);
+
+it("claims the invited account before the grant and moves the link to it", async () => {
+  const slug = "sync-ensured-invited";
+  const movedId = `${slug}-moved`;
+  const email = `${slug}@example.com`;
+  const holder = await seedHolder(slug);
+  const grant = await holder.seedGrant(slug, `group:${slug}`, "pending");
+  const task = await enqueueSyncTask(grant.grantId, `sync_grant:${grant.grantId}:update:moved`);
+  const held: ConnectorAccount = {
+    externalId: movedId,
+    login: email,
+    exactIdOnly: true,
+    previousExternalIds: [slug],
+  };
+  const invited: ConnectorPerson[] = [];
+  const signals: (AbortSignal | undefined)[] = [];
+  const granted: ConnectorAccount[] = [];
+  let payload: unknown;
+  class InvitingConnector extends FakeConnector {
+    async resolveAccount() {
+      return null;
+    }
+    async ensureAccount(person: ConnectorPerson, options?: { readonly signal?: AbortSignal }) {
+      invited.push(person);
+      signals.push(options?.signal);
+      return { result: "changed" as const, account: { externalId: movedId, login: email } };
+    }
+    // The invitation has already given everything the grant asks for.
+    override async grant(account: ConnectorAccount) {
+      granted.push(account);
+      payload = await payloadOf(task.id);
+      return { result: "already" as const };
+    }
+  }
+  const connector = new InvitingConnector();
+  const deps: SyncGrantDeps = {
+    resolveConnector: () => connector,
+    outbox: createOutbox({ boss }),
+    notify: async () => {},
+    reconcileConfig: { systems: [] },
+  };
+
+  expect(await executeSyncGrant(directContext(), task, deps)).toEqual({
+    status: "active",
+    result: "changed",
+  });
+  expect(invited).toEqual([{ login: slug, email, fullName: slug }]);
+  expect(signals).toEqual([expect.any(AbortSignal)]);
+  expect(granted).toEqual([held]);
+  expect(payload).toMatchObject({
+    syncGrantIntent: { account: held },
+    targetClaim: { externalId: movedId, personId: holder.personId },
+  });
+  expect(await accountsInSystem(slug)).toEqual([
+    { external_id: movedId, person_id: holder.personId },
+  ]);
+  expect(await payloadOf(task.id)).not.toHaveProperty("targetClaim");
+}, 20_000);
 
 it("claims nothing and calls nobody when the attempt ends while it waits for a lock", async () => {
   const slug = "sync-claim-cancelled";

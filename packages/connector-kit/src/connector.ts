@@ -283,7 +283,7 @@ export interface Connector<TRef extends ExternalRef = ExternalRef> {
     account: ConnectorAccount,
     options?: ConnectorCallOptions,
   ): Promise<ConnectorAccount | null>;
-  ensureAccount?(person: ConnectorPerson): Promise<AccountResult>;
+  ensureAccount?(person: ConnectorPerson, options?: ConnectorCallOptions): Promise<AccountResult>;
   disableAccount?(
     account: ConnectorAccount,
     options?: ConnectorCallOptions,

@@ -359,12 +359,16 @@ export function createSentryConnector(
 
     ...(createAccounts
       ? {
-          async ensureAccount(person: ConnectorPerson): Promise<AccountResult> {
+          async ensureAccount(
+            person: ConnectorPerson,
+            options?: { readonly signal?: AbortSignal },
+          ): Promise<AccountResult> {
+            const signal = options?.signal;
             const email = normalizeEmail(person.email ?? "");
             if (!isEmail(email)) {
               throw new ConnectorError("permanent", "email_missing", "Person has no email address");
             }
-            const existing = await client.memberByEmail(email);
+            const existing = await client.memberByEmail(email, signal);
             if (existing) {
               return {
                 result: "already",
@@ -372,7 +376,7 @@ export function createSentryConnector(
                 ...(existing.pending ? { passwordSetupPending: true } : {}),
               };
             }
-            const created = await client.invite(email, BASE_ROLE);
+            const created = await client.invite(email, BASE_ROLE, signal);
             return { result: "changed", account: { externalId: created.id, login: email } };
           },
         }
