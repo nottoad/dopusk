@@ -61,6 +61,10 @@ export interface ConnectorSchema<TRef extends ExternalRef = ExternalRef> {
 export interface ConnectorAccount {
   readonly externalId: string;
   readonly login?: string;
+  // Caller already resolved the exact ID; the connector must not fall back to another lookup.
+  readonly exactIdOnly?: true;
+  // Original stored external ID before resolution so protectedAccounts still matches it.
+  readonly previousExternalId?: string;
 }
 
 export interface ConnectorPerson {

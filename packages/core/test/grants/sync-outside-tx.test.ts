@@ -5572,3 +5572,306 @@ it("lets the failure handler and a late error of one sync finish without a deadl
     await Promise.all([syncDb.destroy(), handlerDb.destroy()]);
   }
 }, 20_000);
+
+function accountsInSystem(code: string) {
+  return tdb.appDb
+    .selectFrom("external_account")
+    .innerJoin("target_system", "target_system.id", "external_account.system_id")
+    .select(["external_account.external_id", "external_account.person_id"])
+    .where("target_system.code", "=", code)
+    .orderBy("external_account.id")
+    .execute();
+}
+
+async function linkEventsIn(code: string) {
+  const events = await tdb.appDb
+    .selectFrom("audit_event")
+    .select("action")
+    .where("action", "like", "external_account.%")
+    .where(sql<boolean>`details ->> 'systemCode' = ${code}`)
+    .orderBy("id")
+    .execute();
+  return events.map(({ action }) => action);
+}
+
+async function seedPerson(login: string) {
+  const person = await tdb.ownerDb
+    .insertInto("person")
+    .values({ login, full_name: login, email: `${login}@example.com` })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  return person.id;
+}
+
+it.each(["unlinked", "foreign"] as const)(
+  "takes a new pass when the new ID is stored during a rebinding, %s row",
+  async (stored) => {
+    const slug = `sync-rebind-${stored}`;
+    const movedId = `${slug}-moved`;
+    const holder = await seedHolder(slug);
+    const grant = await holder.seedGrant(slug, `group:${slug}`, "pending");
+    const other = stored === "foreign" ? await seedPerson(`${slug}-other`) : null;
+    const system = await tdb.appDb
+      .selectFrom("target_system")
+      .select("id")
+      .where("code", "=", slug)
+      .executeTakeFirstOrThrow();
+    const task = await enqueueSyncTask(grant.grantId, `sync_grant:${grant.grantId}:update:moved`);
+    class MovedConnector extends FakeConnector {
+      override async grant() {
+        return { result: "changed" as const, resolvedAccount: { externalId: movedId } };
+      }
+    }
+    const connector = new MovedConnector();
+    const deps: SyncGrantDeps = {
+      resolveConnector: () => connector,
+      outbox: createOutbox({ boss }),
+      notify: async () => {},
+      reconcileConfig: { systems: [] },
+    };
+    const syncDb = openNamedDb(tdb.appUrl, `${slug}-sync`);
+    const insertDb = openNamedDb(tdb.appUrl, `${slug}-insert`);
+    // Not committed yet: the first pass does not see the row, and its update waits for it.
+    const insert = holdTransaction(insertDb, async (trx) => {
+      await trx
+        .insertInto("external_account")
+        .values({ system_id: system.id, external_id: movedId, person_id: other })
+        .execute();
+    });
+    let sync: Promise<unknown> | undefined;
+    try {
+      await insert.held;
+      let settled = false;
+      sync = executeSyncGrant({ ...directContext(), db: syncDb }, task, deps).finally(() => {
+        settled = true;
+      });
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: `${slug}-sync`,
+          blocker: `${slug}-insert`,
+          settled: () => settled,
+        }),
+      ).toBe("waited");
+      insert.release();
+      await insert.done;
+
+      expect(await sync).toEqual({ status: "active", result: "changed" });
+      expect(await accountsInSystem(slug)).toEqual([
+        { external_id: slug, person_id: stored === "unlinked" ? null : holder.personId },
+        { external_id: movedId, person_id: stored === "unlinked" ? holder.personId : other },
+      ]);
+      expect(await linkEventsIn(slug)).toEqual(
+        stored === "unlinked" ? ["external_account.unlinked", "external_account.linked"] : [],
+      );
+    } finally {
+      insert.release();
+      await Promise.allSettled([insert.done, sync]);
+      await Promise.all([syncDb.destroy(), insertDb.destroy()]);
+    }
+  },
+  20_000,
+);
+
+it("repeats only the database work when Phase 2 is a deadlock victim", async () => {
+  const slug = "sync-phase2-deadlock";
+  const holder = await seedHolder(slug);
+  const grant = await holder.seedGrant(slug, `group:${slug}`, "pending");
+  const task = await enqueueSyncTask(grant.grantId, `sync_grant:${grant.grantId}:update:deadlock`);
+  let grants = 0;
+  class CountingConnector extends FakeConnector {
+    override async grant() {
+      grants += 1;
+      return { result: "changed" as const };
+    }
+  }
+  const connector = new CountingConnector();
+  let notices = 0;
+  const deps: SyncGrantDeps = {
+    resolveConnector: () => connector,
+    outbox: createOutbox({ boss }),
+    // Fails the first Phase 2 before its commit, as PostgreSQL fails a deadlock victim.
+    notify: async () => {
+      notices += 1;
+      if (notices === 1) throw Object.assign(new Error("deadlock detected"), { code: "40P01" });
+    },
+    reconcileConfig: { systems: [] },
+  };
+
+  expect(await executeSyncGrant(directContext(), task, deps)).toEqual({
+    status: "active",
+    result: "changed",
+  });
+  expect(notices).toBe(2);
+  expect(grants).toBe(1);
+}, 20_000);
+
+it.each(["revoked", "superseded", "aborted"] as const)(
+  "keeps the account link when Phase 2 does not accept the grant result, %s",
+  async (reason) => {
+    const slug = `sync-keep-${reason}`;
+    const movedId = `${slug}-moved`;
+    const holder = await seedHolder(slug);
+    const grant = await holder.seedGrant(slug, `group:${slug}`, "pending");
+    const task = await enqueueSyncTask(grant.grantId, `sync_grant:${grant.grantId}:update:moved`);
+    const entered = gate();
+    const release = gate();
+    const revoked: string[] = [];
+    class MovedConnector extends FakeConnector {
+      override async grant() {
+        entered.open();
+        await release.opened;
+        return { result: "changed" as const, resolvedAccount: { externalId: movedId } };
+      }
+      override async revoke(account: ConnectorAccount) {
+        revoked.push(account.externalId);
+        return { result: "changed" as const };
+      }
+    }
+    const connector = new MovedConnector();
+    const deps: SyncGrantDeps = {
+      resolveConnector: () => connector,
+      outbox: createOutbox({ boss }),
+      notify: async () => {},
+      reconcileConfig: { systems: [] },
+    };
+    const attempt = new AbortController();
+    const sync = executeSyncGrant({ ...directContext(), signal: attempt.signal }, task, deps);
+    try {
+      await Promise.race([entered.opened, sync]);
+      if (reason === "revoked") {
+        await tdb.ownerDb
+          .updateTable("access_grant")
+          .set({ status: "revoked", revoked_at: clock.now() })
+          .where("id", "=", grant.grantId)
+          .execute();
+      }
+      if (reason === "superseded") {
+        await tdb.appDb
+          .updateTable("outbox_task")
+          .set({ attempts: 2 })
+          .where("id", "=", task.id)
+          .execute();
+      }
+      if (reason === "aborted") attempt.abort();
+      release.open();
+
+      expect(await sync).toEqual(
+        reason === "revoked"
+          ? { status: "revoked", result: "noop" }
+          : { status: "active", result: "changed" },
+      );
+      expect(revoked).toEqual(reason === "revoked" ? [movedId] : []);
+      expect(await accountsInSystem(slug)).toEqual([
+        { external_id: slug, person_id: holder.personId },
+      ]);
+      expect(await linkEventsIn(slug)).toEqual([]);
+    } finally {
+      release.open();
+      await Promise.allSettled([sync]);
+    }
+  },
+  20_000,
+);
+
+it.each(["own account", "lost response", "foreign account"] as const)(
+  "compensates the reached ID from the durable task, %s",
+  async (path) => {
+    const slug = `sync-durable-${path.replaceAll(" ", "-")}`;
+    const movedId = `${slug}-moved`;
+    const holder = await seedHolder(slug);
+    const grant = await holder.seedGrant(slug, `group:${slug}`, "pending");
+    const task = await enqueueSyncTask(grant.grantId, `sync_grant:${grant.grantId}:update:moved`);
+    const entered = gate();
+    const release = gate();
+    const revoked: ConnectorAccount[] = [];
+    class MovedConnector extends FakeConnector {
+      // The system holds the new ID only, whichever ID is asked for.
+      async resolveAccount() {
+        return { externalId: movedId };
+      }
+      override async grant() {
+        entered.open();
+        await release.opened;
+        if (path === "lost response") {
+          throw new ConnectorError("retryable", "system_unavailable", "Response lost");
+        }
+        return { result: "changed" as const };
+      }
+      override async revoke(account: ConnectorAccount) {
+        revoked.push(account);
+        if (revoked.length === 1) {
+          throw new ConnectorError("retryable", "system_unavailable", "Cleanup unavailable");
+        }
+        return { result: "changed" as const };
+      }
+    }
+    const connector = new MovedConnector();
+    const deps: SyncGrantDeps = {
+      resolveConnector: () => connector,
+      outbox: createOutbox({ boss }),
+      notify: async () => {},
+      reconcileConfig: { systems: [] },
+    };
+    // A lost response leaves the stored ID on record for the protection check.
+    const reached: ConnectorAccount = {
+      externalId: movedId,
+      exactIdOnly: true,
+      ...(path === "lost response" ? { previousExternalId: slug } : {}),
+    };
+    const sync = executeSyncGrant(directContext(), task, deps);
+    try {
+      await Promise.race([entered.opened, sync]);
+      await tdb.ownerDb
+        .updateTable("access_grant")
+        .set({ status: "revoked", revoked_at: clock.now() })
+        .where("id", "=", grant.grantId)
+        .execute();
+      release.open();
+      await expect(sync).rejects.toMatchObject({ kind: "retryable" });
+      expect(revoked).toEqual([reached]);
+      const compensation = await tdb.appDb
+        .selectFrom("outbox_task")
+        .selectAll()
+        .where("idempotency_key", "=", `sync_grant:${grant.grantId}:compensate:${task.id}`)
+        .executeTakeFirstOrThrow();
+      expect(compensation.status).toBe("queued");
+      expect(compensation.payload).toMatchObject({ compensation: true, externalId: movedId });
+      if (path === "foreign account") {
+        const other = await seedPerson(`${slug}-other`);
+        const system = await tdb.appDb
+          .selectFrom("target_system")
+          .select("id")
+          .where("code", "=", slug)
+          .executeTakeFirstOrThrow();
+        await tdb.ownerDb
+          .insertInto("external_account")
+          .values({ system_id: system.id, external_id: movedId, person_id: other })
+          .execute();
+      }
+
+      // A fresh execution has nothing but the stored task to go on.
+      const durable = executeSyncGrant(
+        directContext(),
+        {
+          ...task,
+          id: compensation.id,
+          idempotencyKey: compensation.idempotency_key,
+          payload: compensation.payload,
+        },
+        deps,
+      );
+      if (path === "foreign account") {
+        await expect(durable).rejects.toMatchObject({ kind: "permanent", code: "email_mismatch" });
+        expect(revoked).toEqual([reached]);
+      } else {
+        expect(await durable).toEqual({ status: "revoked", result: "noop" });
+        expect(revoked).toEqual([reached, reached]);
+      }
+    } finally {
+      release.open();
+      await Promise.allSettled([sync]);
+    }
+  },
+  20_000,
+);

@@ -390,3 +390,54 @@ it("lists no members for a login that is not an address", async () => {
     "GET /api/0/organizations/example-org/members/999/",
   ]);
 });
+
+it("never looks up an address for a call held to its exact ID", async () => {
+  const { stub, connector } = fixture();
+  addedAgain(stub);
+  const pinned: ConnectorAccount = { ...ALICE, exactIdOnly: true };
+
+  expect(await connector.revoke(pinned, ORG_ROLE)).toEqual({ result: "already" });
+  expect(await connector.disableAccount?.(pinned)).toEqual({ result: "already" });
+  await expect(connector.grant(pinned, ORG_ROLE)).rejects.toMatchObject({
+    kind: "permanent",
+    reason: "account_missing",
+  });
+  expect([...new Set(stub.requests)]).toEqual(["GET /api/0/organizations/example-org/members/12/"]);
+  expect(member(stub, "41")?.orgRole).toBe("admin");
+
+  const creation = fixture({ createAccounts: true });
+  expect(
+    await creation.connector.grant(
+      { externalId: "999", login: "gina@example.com", exactIdOnly: true },
+      ORG_ROLE,
+    ),
+  ).toEqual({
+    result: "changed",
+    details: { invitation: true },
+    resolvedAccount: { externalId: "100", login: "gina@example.com" },
+  });
+  expect(creation.stub.requests).toEqual([
+    "GET /api/0/organizations/example-org/members/999/",
+    "POST /api/0/organizations/example-org/members/",
+  ]);
+});
+
+it("protects the member reached under another ID than a protected stored one", async () => {
+  const { stub, connector } = fixture({ protectedAccounts: ["12"] });
+  addedAgain(stub);
+  const reached: ConnectorAccount = {
+    externalId: "41",
+    login: "alice@example.com",
+    exactIdOnly: true,
+    previousExternalId: "12",
+  };
+  const protection = { kind: "permanent", reason: "protected_account" };
+
+  await expect(
+    connector.grant(reached, { object: "orgRole", level: "owner" }),
+  ).rejects.toMatchObject(protection);
+  await expect(connector.revoke(reached, ORG_ROLE)).rejects.toMatchObject(protection);
+  await expect(connector.disableAccount?.(reached)).rejects.toMatchObject(protection);
+  expect(stub.requests.filter((request) => /^(DELETE|POST|PUT) /.test(request))).toEqual([]);
+  expect(member(stub, "41")?.orgRole).toBe("admin");
+});

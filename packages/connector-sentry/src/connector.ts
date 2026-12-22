@@ -78,7 +78,13 @@ export function createSentryConnector(
   }
 
   function assertUnprotected(account: ConnectorAccount, member: SentryMember | undefined): void {
-    const identifiers = [account.externalId, account.login, member?.id, member?.email];
+    const identifiers = [
+      account.externalId,
+      account.previousExternalId,
+      account.login,
+      member?.id,
+      member?.email,
+    ];
     if (identifiers.some((value) => value && protectedAccounts.has(normalizeEmail(value)))) {
       throw new ConnectorError("permanent", "protected_account", "Sentry account is protected");
     }
@@ -118,7 +124,7 @@ export function createSentryConnector(
   // Sentry gives a member who was removed and added again a new ID; the address stays.
   async function existingMemberFor(account: ConnectorAccount): Promise<SentryMember | undefined> {
     const byId = await client.member(account.externalId);
-    if (byId) return byId;
+    if (byId || account.exactIdOnly) return byId;
     // Anything but an address matches nobody, so it is not worth a listing of every member.
     const email = normalizeEmail(account.login ?? "");
     return isEmail(email) ? client.memberByEmail(email) : undefined;

@@ -635,6 +635,7 @@ export function registerResolveDriftHandler(
 
         // A snapshot older than a rebinding reports the old ID again. A revocation for an ID the
         // system no longer has would reach the member the connector finds by address instead.
+        let revokeAccount = connectorAccount;
         if (connector.resolveAccount) {
           let resolved: ConnectorAccount | null;
           try {
@@ -682,6 +683,8 @@ export function registerResolveDriftHandler(
 
             return { status: "disappeared", result: "noop" as const };
           }
+          // The member can still disappear before the call: it must not move on to another one.
+          revokeAccount = { ...connectorAccount, exactIdOnly: true };
         }
 
         let mutation: MutationResult;
@@ -701,7 +704,7 @@ export function registerResolveDriftHandler(
               { code: "protected_account" },
             );
           }
-          mutation = await connector.revoke(connectorAccount, externalRef);
+          mutation = await connector.revoke(revokeAccount, externalRef);
         } catch (error) {
           if (error instanceof TaskError) {
             throw error;

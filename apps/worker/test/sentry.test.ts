@@ -948,3 +948,100 @@ it("keeps a manual link manual when the account takes the new ID", async () => {
 it("keeps a manual link manual when it moves to the row of the new ID", async () => {
   await keepManualLink(true);
 }, 120_000);
+
+it("keeps a role protected by the old ID after the member was added again", async () => {
+  const stub = createSentryStub();
+  const sentry = await startSentry(stub, { ...stub.connection, protectedAccounts: ["12"] });
+
+  try {
+    const { personId } = await linkAlice(sentry);
+    const grantId = await grantRole(sentry, personId);
+    addAgain(stub);
+
+    expect(await syncGrant(sentry, grantId)).toMatchObject({
+      status: "failed",
+      result: { kind: "permanent", code: "protected_account" },
+    });
+    expect(memberOf(stub, "41")?.orgRole).toBe("member");
+    expect(writesOf(stub)).toEqual([]);
+    expect(await accountsOf(sentry, personId)).toMatchObject([{ external_id: "12" }]);
+  } finally {
+    await sentry.stop();
+  }
+}, 120_000);
+
+it("reports the access of a removed account that is gone as disappeared", async () => {
+  const stub = createSentryStub();
+  const sentry = await startSentry(stub, stub.connection);
+  const { clock, db, system, administrator, outbox, waitTask } = sentry;
+
+  try {
+    // The snapshot reads member 12 and its memberships while they still exist.
+    await sentry.refresh();
+    const { id: accountId } = await db
+      .updateTable("external_account")
+      .set({ disabled_at: clock.now() })
+      .where("system_id", "=", system.id)
+      .where("external_id", "=", "12")
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const { id: entitlementId } = await db
+      .insertInto("entitlement")
+      .values({
+        system_id: system.id,
+        code: "team-backend-core",
+        name: "Backend Core",
+        external_ref: JSON.stringify({ object: BACKEND }),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const { id: runId } = await db
+      .insertInto("reconcile_run")
+      .values({
+        system_id: system.id,
+        status: "done",
+        ceiling: "observe",
+        started_at: clock.now(),
+        finished_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const { id: driftId } = await db
+      .insertInto("drift_event")
+      .values({
+        run_id: runId,
+        entitlement_id: entitlementId,
+        kind: "extra",
+        external_account_id: accountId,
+        detected_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    addAgain(stub);
+    const added = memberOf(stub, "41");
+    if (!added) throw new Error("The stub lost the added member");
+    added.teams.push("backend-core");
+
+    const task = await db.transaction().execute((trx) =>
+      outbox.enqueue(trx, {
+        operation: "remove_account_access",
+        systemId: system.id,
+        externalAccountId: accountId,
+        requestedBy: administrator,
+      }),
+    );
+    expect(await waitTask(Number(task.id))).toMatchObject({ status: "done" });
+
+    expect(
+      await db
+        .selectFrom("drift_event")
+        .select(["resolution", "last_error"])
+        .where("id", "=", driftId)
+        .executeTakeFirstOrThrow(),
+    ).toEqual({ resolution: "disappeared", last_error: null });
+    expect(memberOf(stub, "41")).toMatchObject({ orgRole: "member", teams: ["backend-core"] });
+    expect(writesOf(stub)).toEqual([]);
+  } finally {
+    await sentry.stop();
+  }
+}, 120_000);

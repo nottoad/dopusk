@@ -950,6 +950,8 @@ interface SnapshotMembershipCleanupResult {
   readonly removedMemberships: readonly string[];
   readonly remainingMemberships: readonly OffboardingRemainingMembership[];
   readonly hasRetryableFailure: boolean;
+  // The system no longer has the account, so there was nothing left to revoke.
+  readonly accountMissing?: true;
 }
 
 const NO_MEMBERSHIP_CLEANUP: SnapshotMembershipCleanupResult = {
@@ -1024,6 +1026,7 @@ async function cleanupAccountSnapshotMemberships(input: {
 
   // Memberships seen under an ID the system no longer has went with it: a call for them would
   // reach the member the connector finds by address instead.
+  let exactAccount = input.connectorAccount;
   if (input.connector.resolveAccount) {
     let resolved: ConnectorAccount | null;
     try {
@@ -1035,13 +1038,15 @@ async function cleanupAccountSnapshotMemberships(input: {
         : nothingRemoved("system_unavailable", true);
     }
     if (resolved?.externalId !== input.connectorAccount.externalId) {
-      return { ...NO_MEMBERSHIP_CLEANUP, inScopeObjects };
+      return { ...NO_MEMBERSHIP_CLEANUP, inScopeObjects, accountMissing: true };
     }
+    // The member can still disappear before a revocation: none may move on to another one.
+    exactAccount = { ...input.connectorAccount, exactIdOnly: true };
   }
 
   const cleanup = await removeAccountSnapshotMemberships({
     memberships,
-    account: input.connectorAccount,
+    account: exactAccount,
     connection: input.connection,
     schema: input.schema,
     connector: input.connector,
@@ -1812,11 +1817,21 @@ export function registerAccountHandlers(
 
         let target: ConnectorAccount | null = connectorAccount;
         if (connector.resolveAccount) {
+          let resolved: ConnectorAccount | null;
           try {
-            target = await connector.resolveAccount(connectorAccount);
+            resolved = await connector.resolveAccount(connectorAccount);
           } catch (error) {
             await deps.onSecretRejected(systemCode, error);
             toTaskError(error, secretValues, systemCode);
+          }
+          // The disable is held to the ID the lookup found. Under its own ID the stored login stays
+          // part of the connector's protection check; under another one the stored ID does.
+          if (!resolved) {
+            target = null;
+          } else if (resolved.externalId === account.external_id) {
+            target = { ...connectorAccount, exactIdOnly: true };
+          } else {
+            target = { ...resolved, exactIdOnly: true, previousExternalId: account.external_id };
           }
         }
         // The stored ID is gone and the connector would reach another one: that account must not
@@ -1860,10 +1875,7 @@ export function registerAccountHandlers(
           accountMissing = true;
         } else {
           try {
-            // Under its own ID the stored login stays part of the connector's protection check.
-            disabled = await disableAccount(
-              target.externalId === account.external_id ? connectorAccount : target,
-            );
+            disabled = await disableAccount(target);
           } catch (error) {
             if (
               error instanceof ConnectorError &&
@@ -2664,9 +2676,10 @@ export function registerAccountHandlers(
             const object = readExternalRefObject(ent.external_ref);
             if (!object || !succeededInScopeObjects.has(object)) continue;
 
+            const resolution = cleanup.accountMissing ? "disappeared" : "enforced";
             await trx
               .updateTable("drift_event")
-              .set({ resolved_at: now, resolution: "enforced", last_error: null })
+              .set({ resolved_at: now, resolution, last_error: null })
               .where("id", "=", drift.id)
               .where("resolved_at", "is", null)
               .execute();
@@ -2679,9 +2692,11 @@ export function registerAccountHandlers(
                 objectType: AUDIT_OBJECT_TYPE.DRIFT_EVENT,
                 objectId: Number(drift.id),
                 details: {
-                  reason: "reconcile_enforced",
+                  reason: cleanup.accountMissing ? "disappeared" : "reconcile_enforced",
                   operation: "remove_account_access",
-                  result: removedThisAttempt.has(object) ? "changed" : "already",
+                  ...(cleanup.accountMissing
+                    ? {}
+                    : { result: removedThisAttempt.has(object) ? "changed" : "already" }),
                   entitlementId: Number(ent.id),
                   entitlementCode: ent.code,
                   entitlementName: ent.name,
@@ -2757,6 +2772,7 @@ export function registerAccountHandlers(
           externalId: account.external_id,
           ...(account.login !== null ? { accountLogin: account.login } : {}),
           ...(requestedBy !== null ? { requestedBy: Number(requestedBy) } : {}),
+          ...(cleanup.accountMissing ? { accountMissing: true } : {}),
           ...(cleanup.removedMemberships.length > 0
             ? { removedMemberships: [...cleanup.removedMemberships] }
             : {}),
