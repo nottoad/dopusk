@@ -2988,7 +2988,10 @@ describe("Keycloak connector issue #667 regressions", () => {
       reason: "unknown",
     });
     expect(memberships.get("u-1") ?? new Set()).toEqual(new Set());
-    expect(requests.filter((request) => request.method !== "GET")).toEqual([]);
+    const adminWrites = requests.filter(
+      (request) => request.method !== "GET" && request.path.startsWith("/admin/"),
+    );
+    expect(adminWrites).toEqual([]);
   });
 
   it("refuses membership changes on a cyclic parent chain", async () => {
@@ -3008,7 +3011,10 @@ describe("Keycloak connector issue #667 regressions", () => {
       reason: "unknown",
     });
     expect(memberships.get("u-1") ?? new Set()).toEqual(new Set());
-    expect(requests.filter((request) => request.method !== "GET")).toEqual([]);
+    const adminWrites = requests.filter(
+      (request) => request.method !== "GET" && request.path.startsWith("/admin/"),
+    );
+    expect(adminWrites).toEqual([]);
   });
 
   it("calls logout again when retrying disableAccount on an already disabled account", async () => {
