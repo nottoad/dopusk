@@ -947,7 +947,7 @@ async function loadAdminAccounts(
     ? rows
         .filter((_, index) => {
           const state = rowStates[index];
-          return state !== undefined && state.missingInSnapshot && !state.isIdentitySystem;
+          return state?.missingInSnapshot === true && !state.isIdentitySystem;
         })
         .map((row) => row.system_id)
     : [];

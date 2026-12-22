@@ -1521,4 +1521,57 @@ describe("@dopusk/web Person merge (#269)", () => {
     });
     await screen.findByText("Account unlinked");
   });
+
+  it("enforces self-unlink guards consistently in devPeopleHandlers including the linked mock account (#657-05)", async () => {
+    mockServer.use(...devPeopleHandlers);
+
+    // Link mock account 9810 to person 2
+    const linkRes = await fetch("http://localhost:3000/api/admin/external-accounts/9810/link", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ personId: 2 }),
+    });
+    expect(linkRes.status).toBe(200);
+
+    // Self-unlink attempt targeting person 2's linked mock account 9810 with personId=1 must fail 403 own_account and keep person 2's link
+    const foreignMockDelete = await fetch(
+      "http://localhost:3000/api/admin/external-accounts/9810/link?personId=1",
+      { method: "DELETE" },
+    );
+    expect(foreignMockDelete.status).toBe(403);
+    expect(await foreignMockDelete.json()).toMatchObject({ details: { reason: "own_account" } });
+
+    const person2AfterDenied = (await (
+      await fetch("http://localhost:3000/api/people/2")
+    ).json()) as { accounts?: Array<{ id: number }> };
+    expect(person2AfterDenied.accounts?.some((acc) => acc.id === 9810)).toBe(true);
+
+    // Own identity system account -> 403 identity_system_manual_link
+    const ownIdpDelete = await fetch(
+      "http://localhost:3000/api/admin/external-accounts/301/link?personId=1",
+      { method: "DELETE" },
+    );
+    expect(ownIdpDelete.status).toBe(403);
+    expect(await ownIdpDelete.json()).toMatchObject({
+      details: { reason: "identity_system_manual_link" },
+    });
+
+    // Own live account without canSelfUnlink and unknown accountId -> 403 own_account
+    for (const accId of [302, 999999]) {
+      const res = await fetch(
+        `http://localhost:3000/api/admin/external-accounts/${accId}/link?personId=1`,
+        { method: "DELETE" },
+      );
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ details: { reason: "own_account" } });
+    }
+
+    // Peer admin unlinking mock account 9810 from person 2 succeeds
+    const peerDelete = await fetch(
+      "http://localhost:3000/api/admin/external-accounts/9810/link?personId=2",
+      { method: "DELETE" },
+    );
+    expect(peerDelete.status).toBe(200);
+    expect(await peerDelete.json()).toEqual({ id: 9810 });
+  });
 });

@@ -19,7 +19,7 @@ export function hasAccountDirectory(
 ): boolean {
   const connection = findSystemConnection(systems, systemCode, connectorType);
   const schema = getConnectorSchema(connectorType, connection);
-  return schema?.accountDirectory !== "derived";
+  return schema?.accountDirectory === "external";
 }
 
 export function isAccountMissingInSnapshot(input: {

@@ -823,17 +823,6 @@ export const devPeopleHandlers = [
 
   http.delete("*/api/admin/external-accounts/:id/link", ({ params, request }) => {
     const accountId = Number(params.id);
-    if (accountId === mockAccount.id && mockAccountPersonId !== undefined) {
-      const card = getOrCreateCard(mockAccountPersonId);
-      if (card) {
-        statefulCards.set(mockAccountPersonId, {
-          ...card,
-          accounts: card.accounts?.filter(({ id }) => id !== mockAccount.id),
-        });
-      }
-      mockAccountPersonId = undefined;
-      return HttpResponse.json({ id: mockAccount.id });
-    }
     const personIdParam = new URL(request.url).searchParams.get("personId");
     const targetPersonId = personIdParam ? Number(personIdParam) : Number.NaN;
     if (!Number.isFinite(targetPersonId)) return undefined;
@@ -870,6 +859,9 @@ export const devPeopleHandlers = [
       ...card,
       accounts: card.accounts?.filter(({ id }) => id !== accountId),
     });
+    if (accountId === mockAccount.id && mockAccountPersonId === targetPersonId) {
+      mockAccountPersonId = undefined;
+    }
     return HttpResponse.json({ id: accountId });
   }),
 

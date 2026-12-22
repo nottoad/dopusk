@@ -77,8 +77,8 @@ export async function lookupExternalAccounts(
   };
 }
 
-async function currentAccount(trx: Transaction<DB>, id: number) {
-  const account = await trx
+async function currentAccount(trx: Transaction<DB>, id: number, ownerPersonId?: string) {
+  let query = trx
     .selectFrom("external_account")
     .innerJoin("target_system", "target_system.id", "external_account.system_id")
     .select([
@@ -97,11 +97,11 @@ async function currentAccount(trx: Transaction<DB>, id: number) {
       systemHasAccountSnapshot(eb).as("system_has_account_snapshot"),
       snapshotHasMembership(eb).as("snapshot_has_membership"),
     ])
-    .where("external_account.id", "=", String(id))
-    .forUpdate("external_account")
-    .executeTakeFirst();
-  if (!account) throw new AppError("not_found", "External account not found");
-  return account;
+    .where("external_account.id", "=", String(id));
+  if (ownerPersonId !== undefined) {
+    query = query.where("external_account.person_id", "=", ownerPersonId);
+  }
+  return query.forUpdate("external_account").executeTakeFirst();
 }
 
 function ownAccountError(): AppError {
@@ -127,17 +127,52 @@ export async function changeManualAccountLink(
     db,
     { ...options, actor: admin, clock: options.clock ?? systemClock },
     async ({ trx, audit, clock }) => {
-      // Lock person before external_account to match snapshot, member import, and offboarding.
-      const person = await trx
+      // Follow canonical lock order: person -> access_grant -> drift_event -> external_account.
+      // Self-unlink locks person FOR UPDATE so concurrent FK inserts into access_grant or
+      // outbox_task wait until the unlink commits or rolls back.
+      const personQuery = trx
         .selectFrom("person")
         .select(["id", "login", "full_name", "status", "merged_into"])
-        .where("id", "=", String(personId))
-        .forShare()
-        .executeTakeFirst();
+        .where("id", "=", String(personId));
+      const person = await (isSelf
+        ? personQuery.forUpdate()
+        : personQuery.forShare()
+      ).executeTakeFirst();
       if (isSelf && (person?.status !== "active" || person.merged_into !== null)) {
         throw ownAccountError();
       }
-      const account = await currentAccount(trx, accountId);
+      if (isSelf && person) {
+        // Lock existing grants (including failed, which retryGrant may transition back to pending
+        // without touching person_id) before drift_event and external_account.
+        await trx
+          .selectFrom("access_grant")
+          .select("id")
+          .where("person_id", "=", person.id)
+          .where("status", "in", ["pending", "active", "revoking", "failed"])
+          .orderBy("id", "asc")
+          .forShare()
+          .execute();
+      }
+      if (change === "unlink") {
+        // Lock open drift rows before external_account to match enforceDrift, enforceAccountDrift,
+        // and removeDisabledUnlinkedAccountAccess.
+        let driftLock = trx
+          .selectFrom("drift_event")
+          .innerJoin("external_account", "external_account.id", "drift_event.external_account_id")
+          .select("drift_event.id")
+          .where("drift_event.external_account_id", "=", String(accountId))
+          .where("drift_event.resolved_at", "is", null)
+          .orderBy("drift_event.id", "asc")
+          .forUpdate("drift_event");
+        if (isSelf) {
+          driftLock = driftLock.where("external_account.person_id", "=", String(personId));
+        }
+        await driftLock.execute();
+      }
+      const account = await currentAccount(trx, accountId, isSelf ? String(personId) : undefined);
+      if (!account) {
+        throw isSelf ? ownAccountError() : new AppError("not_found", "External account not found");
+      }
       let auditMethod: "manual" | "manual_missing" = "manual";
       let missingInSnapshot = false;
       if (change === "link") {
