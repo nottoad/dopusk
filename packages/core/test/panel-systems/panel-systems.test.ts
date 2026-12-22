@@ -356,6 +356,30 @@ describe("panel systems", () => {
       "validation",
       "connection.oidcProvider",
     ],
+    [
+      "for a short Bearer token in a free-text field",
+      {
+        ...gitlab,
+        code: "off-16",
+        connection: { ...gitlab.connection, oidcProvider: "Bearer abcd" },
+      },
+      "admin",
+      SETTINGS,
+      "validation",
+      "connection.oidcProvider",
+    ],
+    [
+      "for a short Basic value in a free-text field",
+      {
+        ...gitlab,
+        code: "off-17",
+        connection: { ...gitlab.connection, oidcProvider: "Basic abcd" },
+      },
+      "admin",
+      SETTINGS,
+      "validation",
+      "connection.oidcProvider",
+    ],
   ] as const)("refuses to create a system %s", async (_case, input, who, settings, code, path) => {
     const actor = who === "regular" ? regular : admin;
     const error = await refusal(create(input, actor, settings));

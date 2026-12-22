@@ -16,9 +16,11 @@ import {
   AUDIT_OBJECT_TYPE,
   AUDIT_OBJECT_TYPES,
   type AuditReceipt,
+  applyGroupImport,
   audit,
   auditedTransaction,
   createOutbox,
+  getConnectorSchema,
   listAuditEvents,
   type OutboxService,
   offboardPerson,
@@ -34,6 +36,20 @@ const TEST_ENV: Record<string, string> = {
   DOPUSK_AUTH_SECRET: "test-session-secret-value",
   DOPUSK_OIDC_CLIENT_SECRET: "test-oidc-secret-value",
 };
+
+const CONFIG_YAML =
+  "auth: { providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }] }";
+
+const JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.c2lnbmF0dXJlMTIz";
+
+function refusalCode(run: () => unknown): string | undefined {
+  try {
+    run();
+  } catch (error) {
+    return error instanceof AppError ? error.code : undefined;
+  }
+  return undefined;
+}
 
 describe("core audit log", () => {
   let db: TestDatabase;
@@ -93,6 +109,14 @@ describe("core audit log", () => {
       { note: "Basic Basic dXNlcjpwYXNz" },
       { note: "Bearer Bearer abcdef123456" },
       { note: "Bearer abcdefghijklmnopqrstuvwxyz" },
+      // seven and nineteen letters: the period makes each of them a token
+      { note: "Bearer abcdefg." },
+      { note: `Bearer ${"a".repeat(19)}.` },
+      // the period ends the sentence, not the base64 value
+      { note: "Basic dXNlcjpwYXNz." },
+      // base64 of "u:pw"
+      { note: "Basic dTpwdw==" },
+      { note: JWT },
       { reason: "not_in_writing_catalog" },
       { comment: 123 },
     ];
@@ -114,6 +138,10 @@ describe("core audit log", () => {
       "Bearer token rotation",
       "Basic Alice",
       "Switch the service to Bearer authentication.",
+      // extra padding or stray pad bits: not a base64 value
+      "Basic dTpwdw===",
+      "Basic dTpwdx==",
+      "Basic dXNlcjp=",
     ]) {
       const details = {
         comment: text,
@@ -128,34 +156,51 @@ describe("core audit log", () => {
 
   it("masks credential-shaped fragments in display names", () => {
     const pem = "-----BEGIN PRIVATE KEY-----\nMIIBVgIBADAN\n-----END PRIVATE KEY-----";
-    const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.c2lnbmF0dXJlMTIz";
 
-    expect(
-      validateAuditDetails({
-        personName: "Marko glpat-abcdef1234567890",
-        toPersonName: "Alice Bearer abcdef123456",
-        approver: "Basic dXNlcjpwYXNz",
-        before: { fullName: "Marko Bearer abcdef123456" },
-        after: { fullName: "Basic dXNlcjpwYXNz", name: "Ops" },
-        name: "repo https://bot:hunter2pass@example.com/app",
-        entitlementName: `Ops ${jwt}`,
-        systemName: `Vault ${pem} mirror`,
-        // A mask applied out of order would cut these apart and leave the tail behind.
-        bundleName: "Bearer -----BEGIN PRIVATE KEY-----\nMIIBVgIBADAN",
-        items: [{ entitlementName: `Basic ${jwt}` }],
-      }),
-    ).toEqual({
+    const masked = validateAuditDetails({
+      personName: "Marko glpat-abcdef1234567890",
+      toPersonName: "Alice Bearer abcdef123456",
+      approver: "Basic dXNlcjpwYXNz",
+      before: { fullName: "Marko Bearer abcdef123456" },
+      after: { fullName: "Basic dXNlcjpwYXNz", name: "Ops" },
+      name: "repo https://bot:hunter2pass@example.com/app",
+      entitlementName: `Ops ${JWT}`,
+      systemName: `Vault ${pem} mirror`,
+      // A mask applied out of order would cut these apart and leave the tail behind.
+      bundleName: "Bearer -----BEGIN PRIVATE KEY-----\nMIIBVgIBADAN",
+      items: [
+        { entitlementName: `Basic ${JWT}` },
+        { personName: "Bearer abcdefg." },
+        { personName: `Bearer ${"a".repeat(19)}.` },
+        { personName: "Basic dXNlcjpwYXNz." },
+        { name: `session-${JWT}.` },
+        { name: `${JWT} and ${JWT}` },
+        // a base64url signature may end with a hyphen
+        { name: `Ops ${JWT}-` },
+      ],
+    });
+
+    expect(masked).toEqual({
       personName: "Marko [redacted]",
       toPersonName: "Alice Bearer [redacted]",
       approver: "Basic [redacted]",
       before: { fullName: "Marko Bearer [redacted]" },
       after: { fullName: "Basic [redacted]", name: "Ops" },
       name: "repo https://[redacted]@example.com/app",
-      entitlementName: "Ops eyJhbGciOiJIUzI1NiJ9.[redacted]",
+      entitlementName: "Ops [redacted]",
       systemName: "Vault [redacted] mirror",
       bundleName: "Bearer [redacted]",
-      items: [{ entitlementName: "Basic [redacted].[redacted]" }],
+      items: [
+        { entitlementName: "Basic [redacted]" },
+        { personName: "Bearer [redacted]" },
+        { personName: "Bearer [redacted]" },
+        { personName: "Basic [redacted]." },
+        { name: "session-[redacted]." },
+        { name: "[redacted] and [redacted]" },
+        { name: "Ops [redacted]" },
+      ],
     });
+    expect(JSON.stringify(masked)).not.toContain("eyJ");
   });
 
   it("rejects secret values and Dopusk tokens even in display names", () => {
@@ -164,11 +209,23 @@ describe("core audit log", () => {
       { before: { fullName: `dpsk_ll_${"A".repeat(43)}` } },
       { after: { name: `dpsk_ag_${"C".repeat(43)}` } },
     ]) {
-      expect(() => validateAuditDetails(payload, ["runtime-secret-xyz"])).toThrow(AppError);
+      const code = refusalCode(() => validateAuditDetails(payload, ["runtime-secret-xyz"]));
+      expect(code).toBe("validation");
     }
   });
 
-  describe("people whose names look like credentials", () => {
+  it("refuses instead of masking in strict mode, down to a short authorization header", () => {
+    for (const payload of [
+      { name: "Ops glpat-abcdef1234567890" },
+      { note: "Bearer abcd" },
+      { note: "Basic abcd" },
+    ]) {
+      const code = refusalCode(() => validateAuditDetails(payload, [], { strict: true }));
+      expect(code).toBe("validation");
+    }
+  });
+
+  describe("names that look like credentials", () => {
     const clock = new ManualClock("2026-11-29T11:00:00.000Z");
     let boss: PgBoss;
     let outbox: OutboxService;
@@ -262,6 +319,47 @@ describe("core audit log", () => {
         before: { fullName: "Basic Marko" },
         after: { fullName: "Basic Alice" },
       });
+    });
+
+    it("imports a group whose name starts with Basic", async () => {
+      const system = await db.appDb
+        .insertInto("target_system")
+        .values({ code: "audit-idp", name: "Audit IdP", connector_type: "keycloak", mark: 1 })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await db.appDb
+        .insertInto("external_object")
+        .values({
+          system_id: system.id,
+          kind: "group",
+          external_id: "/basic-auth",
+          name: "Basic Auth Service",
+        })
+        .execute();
+      const schema = getConnectorSchema("keycloak");
+      if (!schema) {
+        throw new Error("Missing Keycloak connector schema");
+      }
+
+      const report = await applyGroupImport(
+        db.appDb,
+        adminActor,
+        { system: "audit-idp", paths: ["/basic-auth"] },
+        {
+          config: loadConfig(TEST_ENV, { profile: "api", yaml: CONFIG_YAML }),
+          clock,
+          schemas: { "audit-idp": schema },
+        },
+      );
+
+      expect(report).toEqual({ created: 1, skipped: 0, disappeared: [] });
+      const event = await db.appDb
+        .selectFrom("audit_event")
+        .select("details")
+        .where("object_type", "=", AUDIT_OBJECT_TYPE.ENTITLEMENT)
+        .where("action", "=", AUDIT_ACTION.IMPORT_APPLIED)
+        .executeTakeFirstOrThrow();
+      expect(event.details).toMatchObject({ name: "Basic Auth Service" });
     });
 
     it("offboards a person with a token-like name and stores it masked", async () => {
@@ -392,7 +490,7 @@ describe("core audit log", () => {
     const lines: string[] = [];
     const config = loadConfig(TEST_ENV, {
       profile: "api",
-      yaml: "auth: { providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }] }",
+      yaml: CONFIG_YAML,
     });
     activeRuntime = await initObservability({
       component: "core-audit-test",
@@ -458,7 +556,7 @@ describe("core audit log", () => {
     const lines: string[] = [];
     const config = loadConfig(TEST_ENV, {
       profile: "api",
-      yaml: "auth: { providers: [{ id: keycloak, name: Keycloak, type: oidc, issuer: https://idp.example.com/realms/main, clientId: dopusk-web, clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET }] }",
+      yaml: CONFIG_YAML,
     });
     activeRuntime = await initObservability({
       component: "core-audit-test",

@@ -12,8 +12,11 @@ export interface AuditDetails {
 }
 
 // The lookbehinds leave the scheme word unconsumed, so "Bearer Bearer <token>" is still seen.
+// Both take the whole run after the word: a value is never judged by a valid-looking prefix.
 const BEARER_RE = /(?=[A-Za-z0-9._~+/=-])(?<=\bbearer\s+)[A-Za-z0-9._~+/=-]+/gi;
-const BASIC_RE = /(?=[A-Za-z0-9+/])(?<=\bbasic\s+)[A-Za-z0-9+/]+={0,2}/gi;
+const BASIC_RE = /(?=[A-Za-z0-9._~+/=-])(?<=\bbasic\s+)[A-Za-z0-9._~+/=-]+/gi;
+// Strict mode refuses any authorization header, however short or oddly formed.
+const AUTH_HEADER_RE = /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{4,}/i;
 // URL_CREDENTIALS_RE and JWT_RE start at "://" or "." and look back: starting at the scheme or
 // the header would rescan a long run from every word boundary inside it (quadratic time).
 const URL_CREDENTIALS_RE = /:\/\/(?<=\b[a-z][a-z0-9+.-]*:\/\/)[^:\s/@]+:[^@\s/]+@/gi;
@@ -22,7 +25,7 @@ const PRIVATE_KEY_PEM_RE =
 const GITLAB_PAT_RE = /\bglpat-[A-Za-z0-9_-]{12,}/g;
 const ADMIN_LOGIN_TOKEN_RE = /dpsk_ll_[A-Za-z0-9_-]{43}/;
 const AGENT_TOKEN_RE = /dpsk_ag_[A-Za-z0-9_-]{43}/;
-const JWT_RE = /\.(?<=\beyJ[A-Za-z0-9_-]{10,}\.)[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g;
+const JWT_RE = /\.(?<=\b(eyJ[A-Za-z0-9_-]{10,})\.)[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g;
 
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
 
@@ -39,36 +42,58 @@ const DISPLAY_TEXT_KEYS: ReadonlySet<string> = new Set([
   "toPersonName",
 ]);
 
-// A word after "Bearer" is a token when it is long, or has a digit or a token sign.
+// A word after "Bearer" is a token when it is long, or has a digit or a token sign. One period
+// after a plain word of eight letters or more ends a sentence and is not such a sign.
 function isBearerToken(candidate: string): boolean {
-  // A trailing period ends a sentence, not a token.
-  const token = candidate.replace(/(?<!\.)\.+$/, "");
-  return token.length >= 20 || (token.length >= 8 && /[0-9._~+/=-]/.test(token));
+  return (
+    candidate.length >= 20 ||
+    (candidate.length >= 8 && /[0-9._~+/=-]/.test(candidate) && !/^[A-Za-z]{8,}\.$/.test(candidate))
+  );
 }
 
-// RFC 7617: the padded base64 of "user-id:password".
-function isBasicCredentials(candidate: string): boolean {
-  if (candidate.length % 4 !== 0) {
+// RFC 7617: the padded base64 of "user-id:password". Encoding the bytes again has to give the value
+// itself, which refuses wrong padding and stray pad bits.
+function isBasicCredentials(value: string): boolean {
+  const bytes = Buffer.from(value, "base64");
+  if (bytes.toString("base64") !== value) {
     return false;
   }
   try {
-    const pair = UTF8_DECODER.decode(Buffer.from(candidate, "base64"));
+    const pair = UTF8_DECODER.decode(bytes);
     return pair.length > 1 && pair.includes(":") && !/\p{Cc}/u.test(pair);
   } catch {
     return false;
   }
 }
 
+// A period is not a base64 character, so one at the end closes the sentence, not the value.
+function maskBasicCredentials(run: string, mask: string): string {
+  const value = run.replace(/(?<!\.)\.+$/, "");
+  return isBasicCredentials(value) ? `${mask}${run.slice(value.length)}` : run;
+}
+
+// A replacement cannot reach the header that JWT_RE only looks back at.
+function maskJwts(value: string, mask: string): string {
+  let result = "";
+  let end = 0;
+  for (const match of value.matchAll(JWT_RE)) {
+    const header = match[1] ?? "";
+    result += `${value.slice(end, match.index - header.length)}${mask}`;
+    end = match.index + match[0].length;
+  }
+  return result + value.slice(end);
+}
+
 // The order matters: a mask must not cut into a longer match of a later pattern.
 function maskCredentials(value: string): string {
   const mask = "[redacted]";
-  return value
+  const masked = value
     .replace(PRIVATE_KEY_PEM_RE, mask)
     .replace(URL_CREDENTIALS_RE, `://${mask}@`)
-    .replace(BEARER_RE, (match) => (isBearerToken(match) ? mask : match))
-    .replace(JWT_RE, `.${mask}`)
+    .replace(BEARER_RE, (match) => (isBearerToken(match) ? mask : match));
+  return maskJwts(masked, mask)
     .replace(GITLAB_PAT_RE, mask)
-    .replace(BASIC_RE, (match) => (isBasicCredentials(match) ? mask : match));
+    .replace(BASIC_RE, (match) => maskBasicCredentials(match, mask));
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -100,6 +125,7 @@ function sanitizeAndValidateValue(
   path: string,
   secretValues: readonly string[],
   seen: WeakSet<object>,
+  strict: boolean,
   isDisplayText = false,
 ): unknown {
   if (value === null || typeof value === "boolean") {
@@ -118,11 +144,10 @@ function sanitizeAndValidateValue(
   }
   if (typeof value === "string") {
     const masked = maskCredentials(value);
+    const refused = (masked !== value && !isDisplayText) || (strict && AUTH_HEADER_RE.test(value));
     const violation =
       findSecretStringViolation(value, secretValues) ??
-      (masked !== value && !isDisplayText
-        ? "Audit details must not contain credentials or tokens"
-        : undefined);
+      (refused ? "Audit details must not contain credentials or tokens" : undefined);
     if (violation) {
       throw new AppError("validation", violation, {
         issues: [{ path, message: violation }],
@@ -159,7 +184,7 @@ function sanitizeAndValidateValue(
         out.push(
           item === undefined
             ? null
-            : sanitizeAndValidateValue(item, `${path}[${i}]`, secretValues, seen),
+            : sanitizeAndValidateValue(item, `${path}[${i}]`, secretValues, seen, strict),
         );
       }
       return out;
@@ -187,7 +212,8 @@ function sanitizeAndValidateValue(
         entryPath,
         secretValues,
         seen,
-        DISPLAY_TEXT_KEYS.has(key),
+        strict,
+        !strict && DISPLAY_TEXT_KEYS.has(key),
       );
     }
     return out;
@@ -196,9 +222,11 @@ function sanitizeAndValidateValue(
   }
 }
 
+// Strict mode is for input that is about to be stored: nothing is masked.
 export function validateAuditDetails(
   details: unknown,
   secretValues: readonly string[] = [],
+  options: { strict?: boolean } = {},
 ): Record<string, unknown> {
   if (details === undefined) {
     return {};
@@ -232,8 +260,11 @@ export function validateAuditDetails(
     .filter((v) => v.trim() !== "")
     .sort((a, b) => b.length - a.length);
 
-  return sanitizeAndValidateValue(details, "details", normalizedSecrets, new WeakSet()) as Record<
-    string,
-    unknown
-  >;
+  return sanitizeAndValidateValue(
+    details,
+    "details",
+    normalizedSecrets,
+    new WeakSet(),
+    options.strict === true,
+  ) as Record<string, unknown>;
 }

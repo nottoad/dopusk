@@ -300,7 +300,7 @@ function parseName(value: string): string {
   return name;
 }
 
-// The audit log and the panel share one definition of a secret-looking key or value.
+// Stored settings take the strict form of the audit rules: a credential-shaped value is refused.
 function rejectSecrets(
   input: PanelFieldsInput,
   secretValues: readonly string[],
@@ -314,6 +314,7 @@ function rejectSecrets(
         credentialRefs: input.secretRefs,
       },
       secretValues,
+      { strict: true },
     );
   } catch (error) {
     if (error instanceof AppError && error.code === "validation") {
