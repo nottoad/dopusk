@@ -47,6 +47,8 @@ export interface PersonRef {
   login: string;
   kind: string;
   status: string;
+  // Null for a person this import creates.
+  ownerId: string | null;
 }
 
 // Persons as seen by one import: updated while linking, so an account met in several
@@ -102,7 +104,7 @@ export async function loadPeopleForMembers(
       ),
     ),
   ];
-  const personColumns = ["id", "login", "kind", "email", "status"] as const;
+  const personColumns = ["id", "login", "kind", "email", "status", "owner_id"] as const;
   const [emailOwners, linkedPersons, loginOwners, linkedAccounts, loginRows] = await Promise.all([
     emails.length === 0
       ? []
@@ -127,7 +129,13 @@ export async function loadPeopleForMembers(
     if (people.byId.has(row.id)) {
       continue;
     }
-    const person: PersonRef = { id: row.id, login: row.login, kind: row.kind, status: row.status };
+    const person: PersonRef = {
+      id: row.id,
+      login: row.login,
+      kind: row.kind,
+      status: row.status,
+      ownerId: row.owner_id,
+    };
     people.byId.set(person.id, person);
     if (row.email !== null) {
       const key = normalizeEmail(row.email);
@@ -142,6 +150,7 @@ export async function loadPeopleForMembers(
       login: row.login,
       kind: row.kind,
       status: row.status,
+      ownerId: row.owner_id,
     };
     people.byId.set(person.id, person);
     people.byLogin.set(derivedAccount(person).login, person);

@@ -149,6 +149,62 @@ async function loadActorName(
   return row?.full_name ?? fallback;
 }
 
+// Separation of duties extends to ownership. The read takes no lock: callers that change state
+// lock the subject before drift_event and external_account, so ownership cannot change until they
+// commit, and the others refuse a linked account either way.
+async function isSelfOrOwnedServiceIdentity(
+  trx: Transaction<DB>,
+  subjectPersonId: string | null,
+  actorPersonId: number,
+): Promise<boolean> {
+  if (subjectPersonId === null) {
+    return false;
+  }
+  if (Number(subjectPersonId) === actorPersonId) {
+    return true;
+  }
+  const row = await trx
+    .selectFrom("person")
+    .select("owner_id")
+    .where("id", "=", subjectPersonId)
+    .executeTakeFirst();
+  return row?.owner_id === String(actorPersonId);
+}
+
+// An enforce task references the administrator in requested_by, so that row is locked together with
+// the subject's, in id order, as an ownership transfer locks them.
+async function lockEnforcePeople(
+  trx: Transaction<DB>,
+  adminPersonId: number,
+  subjectPersonId: string | null,
+  subjectLock: "share" | "no_key_update",
+) {
+  const lockAdmin = () =>
+    trx
+      .selectFrom("person")
+      .select("id")
+      .where("id", "=", String(adminPersonId))
+      .forKeyShare()
+      .execute();
+  if (subjectPersonId === null) {
+    await lockAdmin();
+    return undefined;
+  }
+  if (adminPersonId < Number(subjectPersonId)) {
+    await lockAdmin();
+  }
+  const subject = await trx
+    .selectFrom("person")
+    .select(["id", "status", "email"])
+    .where("id", "=", subjectPersonId)
+    .$call((query) => (subjectLock === "share" ? query.forShare() : query.forNoKeyUpdate()))
+    .executeTakeFirst();
+  if (adminPersonId > Number(subjectPersonId)) {
+    await lockAdmin();
+  }
+  return subject;
+}
+
 function isSnapshotAccountFlag(
   attrs: Json | null | undefined,
   flag: "bot" | "tokenAccount",
@@ -359,7 +415,10 @@ async function acceptDriftAttempt(
           : undefined;
 
       const subjectPersonId = account?.person_id ?? grant?.person_id ?? null;
-      if (subjectPersonId !== null && Number(subjectPersonId) === admin.personId) {
+      if (subjectPersonId !== null && subjectPersonId !== candidatePersonId) {
+        throw new RetryDriftWithPersonError(subjectPersonId);
+      }
+      if (await isSelfOrOwnedServiceIdentity(trx, subjectPersonId, admin.personId)) {
         throw new AppError("forbidden", "Cannot accept drift on your own account", {
           reason: "own_account",
         });
@@ -415,10 +474,6 @@ async function acceptDriftAttempt(
           "Link the external account to a person before accepting drift",
           { reason: "account_missing" },
         );
-      }
-
-      if (account.person_id !== candidatePersonId) {
-        throw new RetryDriftWithPersonError(account.person_id);
       }
 
       const person = lockedPerson;
@@ -650,30 +705,30 @@ async function enforceDriftAttempt(
       secretValues: options.secretValues,
     },
     async ({ trx, audit: record }) => {
-      let candidatePersonId = forceLockPersonId;
-      if (candidatePersonId === null) {
-        const previewAccount = await trx
-          .selectFrom("drift_event")
-          .innerJoin("external_account", "external_account.id", "drift_event.external_account_id")
-          .select("external_account.person_id")
-          .where("drift_event.id", "=", id)
-          .where("drift_event.kind", "=", "account")
-          .executeTakeFirst();
-        candidatePersonId = previewAccount?.person_id ?? null;
-      }
+      const preview = await trx
+        .selectFrom("drift_event")
+        .leftJoin("external_account", "external_account.id", "drift_event.external_account_id")
+        .leftJoin("access_grant", "access_grant.id", "drift_event.grant_id")
+        .select([
+          "drift_event.kind",
+          "external_account.person_id as account_person_id",
+          "access_grant.person_id as grant_person_id",
+        ])
+        .where("drift_event.id", "=", id)
+        .executeTakeFirst();
+      const candidatePersonId =
+        forceLockPersonId ?? preview?.account_person_id ?? preview?.grant_person_id ?? null;
 
       // Follow canonical lock order: person -> entitlement -> access_grant -> drift_event -> external_account.
-      // FOR NO KEY UPDATE serializes against offboarding, member import, account workers, and reconcile
-      // without blocking FK FOR KEY SHARE checks from non-identity snapshots.
-      const lockedPerson =
-        candidatePersonId !== null
-          ? await trx
-              .selectFrom("person")
-              .select(["id", "status", "email"])
-              .where("id", "=", candidatePersonId)
-              .forNoKeyUpdate()
-              .executeTakeFirst()
-          : undefined;
+      // For account drift, FOR NO KEY UPDATE serializes against offboarding, member import, account
+      // workers, and reconcile without blocking FK FOR KEY SHARE checks from non-identity
+      // snapshots. Other kinds only need the subject's ownership to stay put.
+      const lockedPerson = await lockEnforcePeople(
+        trx,
+        admin.personId,
+        candidatePersonId,
+        preview?.kind === "account" ? "no_key_update" : "share",
+      );
 
       // Catalog deletion and apply_entitlement lock the entitlement before object drift.
       const objectEntitlement = await trx
@@ -736,7 +791,10 @@ async function enforceDriftAttempt(
       ]);
 
       const subjectPersonId = account?.person_id ?? grant?.person_id ?? null;
-      if (subjectPersonId !== null && Number(subjectPersonId) === admin.personId) {
+      if (subjectPersonId !== null && subjectPersonId !== candidatePersonId) {
+        throw new RetryDriftWithPersonError(subjectPersonId);
+      }
+      if (await isSelfOrOwnedServiceIdentity(trx, subjectPersonId, admin.personId)) {
         throw new AppError("forbidden", "Cannot enforce drift on your own account", {
           reason: "own_account",
         });
@@ -784,9 +842,6 @@ async function enforceDriftAttempt(
           throw new AppError("conflict", "Drift item has no linked account", {
             reason: "no_external_account",
           });
-        }
-        if (account.person_id !== candidatePersonId) {
-          throw new RetryDriftWithPersonError(account.person_id);
         }
         const personRow = lockedPerson;
         if (!personRow) {
@@ -1021,14 +1076,12 @@ export async function enforceDrift(
   throw new AppError("conflict", "Drift enforce exceeded lock retry limit");
 }
 
-export async function enforceAccountDrift(
+async function enforceAccountDriftAttempt(
   db: DopuskDatabase,
-  actor: Actor | null,
-  accountId: number,
+  admin: ReturnType<typeof requireDriftAdmin>,
+  id: string,
   options: DriftEnforceOptions,
 ): Promise<DriftEnforceAccountResponse> {
-  const admin = requireDriftAdmin(actor);
-  const id = normalizePositiveId(accountId, "id");
   const clock = options.clock ?? systemClock;
 
   return auditedTransaction(
@@ -1041,6 +1094,14 @@ export async function enforceAccountDrift(
       secretValues: options.secretValues,
     },
     async ({ trx, audit: record }) => {
+      const preview = await trx
+        .selectFrom("external_account")
+        .select("person_id")
+        .where("id", "=", id)
+        .executeTakeFirst();
+      const candidatePersonId = preview?.person_id ?? null;
+      await lockEnforcePeople(trx, admin.personId, candidatePersonId, "share");
+
       // Lock open extra and direct_role drift rows before external_account to match enforceDrift's lock order.
       const openDrifts = await trx
         .selectFrom("drift_event")
@@ -1062,8 +1123,11 @@ export async function enforceAccountDrift(
       if (!account) {
         throw new AppError("not_found", "External account not found");
       }
+      if (account.person_id !== null && account.person_id !== candidatePersonId) {
+        throw new RetryDriftWithPersonError(account.person_id);
+      }
 
-      if (account.person_id !== null && Number(account.person_id) === admin.personId) {
+      if (await isSelfOrOwnedServiceIdentity(trx, account.person_id, admin.personId)) {
         throw new AppError("forbidden", "Cannot enforce drift on your own account", {
           reason: "own_account",
         });
@@ -1196,6 +1260,29 @@ export async function enforceAccountDrift(
   );
 }
 
+export async function enforceAccountDrift(
+  db: DopuskDatabase,
+  actor: Actor | null,
+  accountId: number,
+  options: DriftEnforceOptions,
+): Promise<DriftEnforceAccountResponse> {
+  const admin = requireDriftAdmin(actor);
+  const id = normalizePositiveId(accountId, "id");
+
+  // Each attempt reads the current holder of the account again before locking.
+  for (let attempt = 1; attempt <= MAX_DRIFT_LOCK_ATTEMPTS; attempt += 1) {
+    try {
+      return await enforceAccountDriftAttempt(db, admin, id, options);
+    } catch (error) {
+      if (!(error instanceof RetryDriftWithPersonError)) {
+        throw error;
+      }
+    }
+  }
+
+  throw new AppError("conflict", "Drift enforce exceeded lock retry limit");
+}
+
 export async function removeDisabledUnlinkedAccountAccess(
   db: DopuskDatabase,
   actor: Actor | null,
@@ -1239,7 +1326,7 @@ export async function removeDisabledUnlinkedAccountAccess(
       }
 
       if (account.person_id !== null) {
-        if (Number(account.person_id) === admin.personId) {
+        if (await isSelfOrOwnedServiceIdentity(trx, account.person_id, admin.personId)) {
           throw new AppError("forbidden", "Cannot remove access on your own account", {
             reason: "own_account",
           });
@@ -1435,7 +1522,7 @@ export async function linkExternalAccount(
       // Lock person before external_account to match snapshot, member import, and offboarding.
       const person = await trx
         .selectFrom("person")
-        .select(["id", "login", "full_name", "email", "status"])
+        .select(["id", "login", "full_name", "email", "status", "owner_id"])
         .where("id", "=", targetPersonId)
         .forNoKeyUpdate()
         .executeTakeFirst();
@@ -1451,7 +1538,7 @@ export async function linkExternalAccount(
         throw new AppError("not_found", "External account not found");
       }
       if (account.person_id !== null) {
-        if (Number(account.person_id) === admin.personId) {
+        if (await isSelfOrOwnedServiceIdentity(trx, account.person_id, admin.personId)) {
           throw new AppError("forbidden", "Cannot modify your own external account", {
             reason: "own_account",
           });
@@ -1462,6 +1549,11 @@ export async function linkExternalAccount(
       }
       if (!person) {
         throw new AppError("not_found", "Person not found");
+      }
+      if (person.owner_id === String(admin.personId)) {
+        throw new AppError("forbidden", "Cannot link an external account to yourself", {
+          reason: "own_account",
+        });
       }
       if (person.status === "disabled") {
         throw new AppError("conflict", "Cannot link an external account to a disabled person", {

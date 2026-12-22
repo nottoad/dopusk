@@ -34,6 +34,7 @@ import {
 } from "./audit";
 import type { Clock } from "./clock";
 import { AppError } from "./errors";
+import { hasManualAccountLinkFor } from "./external-accounts/manual-link";
 import { clearPasswordAccountInstance } from "./external-accounts/set-person";
 import { supportedLocale } from "./locale";
 import {
@@ -244,27 +245,37 @@ export function addressKeepsIdentityLinkTrusted(
 // confirmed snapshot or trusted sign-in wrote into `synced_email`. People import can also write the
 // snapshot address of another sign-in provider when it creates the person from that account. A merge
 // can rewrite an already-trusted mark to the kept person's final address, with import provenance in the
-// system. Sign-in passes the current holder; a merge passes the kept person with the address it will
+// system. A manual link is an administrator's claim, not identity proof, so none of this applies to
+// it. Sign-in passes the current holder; a merge passes the kept person with the address it will
 // hold. Expects `person` joined as the holder of `external_account.person_id`.
 export function identityLinkTrustedFor(
   eb: ExpressionBuilder<DB, "external_account">,
-  holder: { personIds: readonly Expression<string>[]; email: Expression<string | null> },
+  holder: {
+    personIds: readonly Expression<string>[];
+    email: Expression<string | null>;
+    // Whom the account will be linked to; the current holder when omitted.
+    accountPersonId?: Expression<string>;
+  },
 ): RawBuilder<boolean> {
+  const accountPersonId = holder.accountPersonId ?? sql.ref("external_account.person_id");
   return sql<boolean>`coalesce((
-    ${eb.ref("external_account.created_by_dopusk")}
-    or ${addressKeepsIdentityLinkTrusted(eb, holder)}
-    or ${eb.exists(
-      eb
-        .selectFrom("external_object")
-        .select("external_object.id")
-        .whereRef("external_object.system_id", "=", "external_account.system_id")
-        .where("external_object.kind", "=", "account")
-        .where("external_object.parent_external_id", "=", "")
-        .whereRef("external_object.external_id", "=", "external_account.external_id")
-        .where(
-          sql<boolean>`${sql.ref("external_object.attrs")} @> '{"emailVerified": true}'::jsonb`,
-        ),
-    )}
+    not ${hasManualAccountLinkFor(accountPersonId)}
+    and (
+      ${eb.ref("external_account.created_by_dopusk")}
+      or ${addressKeepsIdentityLinkTrusted(eb, holder)}
+      or ${eb.exists(
+        eb
+          .selectFrom("external_object")
+          .select("external_object.id")
+          .whereRef("external_object.system_id", "=", "external_account.system_id")
+          .where("external_object.kind", "=", "account")
+          .where("external_object.parent_external_id", "=", "")
+          .whereRef("external_object.external_id", "=", "external_account.external_id")
+          .where(
+            sql<boolean>`${sql.ref("external_object.attrs")} @> '{"emailVerified": true}'::jsonb`,
+          ),
+      )}
+    )
   ), false)`;
 }
 

@@ -102,6 +102,7 @@ interface DriftRow {
   person_status: string | null;
   person_title: string | null;
   person_team: string | null;
+  person_owner_id: string | null;
   snapshot_account_id: string | null;
   snapshot_attrs: Json | null;
   snapshot_seen_at: Date | null;
@@ -605,8 +606,12 @@ function mapDriftRow(
     detectedAt: toIsoString(row.detected_at),
     ...(row.resolved_at !== null ? { resolvedAt: toIsoString(row.resolved_at) } : {}),
     ...(row.resolution !== null ? { resolution: row.resolution as DriftResolution } : {}),
+    // A service identity is its owner's own account, as the drift actions treat it.
     isOwnAccount:
-      callerPersonId !== null && row.person_id !== null && Number(row.person_id) === callerPersonId,
+      callerPersonId !== null &&
+      [row.person_id, row.person_owner_id].some(
+        (personId) => personId !== null && Number(personId) === callerPersonId,
+      ),
   };
 }
 
@@ -688,6 +693,7 @@ function driftBaseQuery(db: DriftDb) {
       "person.status as person_status",
       "person.title as person_title",
       "person.team as person_team",
+      "person.owner_id as person_owner_id",
       "external_object.id as snapshot_account_id",
       "external_object.attrs as snapshot_attrs",
       "external_object.seen_at as snapshot_seen_at",

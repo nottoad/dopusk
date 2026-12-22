@@ -37,12 +37,13 @@ import { ExtensionBusyError, type ExtensionNotifier, waitForExtensionHolders } f
 import { grantChangeAuthority } from "../grants/change";
 import { releaseSources } from "../grants/sources";
 import type { ListPage } from "../list";
+import { withDeadlockRetry } from "../offboarding/service";
 import type { OutboxService } from "../outbox";
 import { requireUser, toPersonSummary } from "../requests/common";
 import { getSettings } from "../settings";
 
 const DAY_MS = 86_400_000;
-const MAX_EXTENSION_BUSY_TRIES = 3;
+const MAX_DECISION_TRIES = 3;
 const MAX_PG_BIGINT = 9_223_372_036_854_775_807n;
 const SYSTEM_ACTOR: Actor = { kind: "system", login: "system" };
 
@@ -521,9 +522,13 @@ function toItem(row: ItemRow): RecertificationItem {
 }
 
 // Option B2 of #109: item owners decide, system owners decide an item without another item owner,
-// and admins decide everything. Nobody decides their own access.
+// and admins decide everything. Nobody decides their own access or that of a service identity they
+// own.
 function deciderFilter(eb: ItemEb, decider: { personId: string; isAdmin: boolean }) {
-  const notOwn = eb("access_grant.person_id", "!=", decider.personId);
+  const notOwn = eb.and([
+    eb("access_grant.person_id", "!=", decider.personId),
+    eb("holder.owner_id", "is distinct from", decider.personId),
+  ]);
   if (decider.isAdmin) {
     return notOwn;
   }
@@ -533,7 +538,8 @@ function deciderFilter(eb: ItemEb, decider: { personId: string; isAdmin: boolean
     .select("entitlement_owner.person_id")
     .whereRef("entitlement_owner.entitlement_id", "=", "recertification_item.entitlement_id")
     .where("item_owner.status", "=", "active")
-    .whereRef("entitlement_owner.person_id", "<>", "access_grant.person_id");
+    .whereRef("entitlement_owner.person_id", "<>", "access_grant.person_id")
+    .whereRef("entitlement_owner.person_id", "is distinct from", "holder.owner_id");
   const systemOwners = eb
     .selectFrom("system_owner")
     .innerJoin("person as owner", "owner.id", "system_owner.person_id")
@@ -738,6 +744,9 @@ function campaignClosed(): AppError {
   });
 }
 
+// The grant moved to another holder, or the holder got another owner, before the holder was locked.
+class RetryDecisionWithHolderError extends Error {}
+
 async function decideOnce(
   db: DopuskDatabase,
   user: UserActor,
@@ -754,28 +763,57 @@ async function decideOnce(
     const record = (input: RecordAuditInput) =>
       audit(trx, user, input, { clock, correlationId, secretValues: options.secretValues });
 
+    const authorize = async () => {
+      const task = await itemSource(trx)
+        .select((eb) => [
+          "recertification_item.campaign_id",
+          "access_grant.person_id as holder_id",
+          "holder.owner_id as holder_owner_id",
+          deciderFilter(eb, { personId: String(user.personId), isAdmin: user.role === "admin" }).as(
+            "may_decide",
+          ),
+        ])
+        .where("recertification_item.id", "=", itemId)
+        .executeTakeFirst();
+      if (!task) {
+        throw itemNotFound();
+      }
+      if (
+        task.holder_id === String(user.personId) ||
+        task.holder_owner_id === String(user.personId)
+      ) {
+        throw ownAccess();
+      }
+      if (!task.may_decide) {
+        throw ownerRequired();
+      }
+      return task;
+    };
+
     // Authorization comes before any lock and any state check: a caller who may not decide the
     // task gets the same refusal whether it is pending, decided or skipped.
-    const task = await itemSource(trx)
-      .select((eb) => [
-        "recertification_item.campaign_id",
-        "access_grant.person_id as holder_id",
-        deciderFilter(eb, { personId: String(user.personId), isAdmin: user.role === "admin" }).as(
-          "may_decide",
-        ),
-      ])
-      .where("recertification_item.id", "=", itemId)
-      .executeTakeFirst();
-    if (!task) {
-      throw itemNotFound();
-    }
-    if (task.holder_id === String(user.personId)) {
-      throw ownAccess();
-    }
-    if (!task.may_decide) {
-      throw ownerRequired();
-    }
+    const task = await authorize();
 
+    // The holder, the decider, whose row decided_by and requested_by reference, and the holder's
+    // owner, whom a cancelled change may notify, are locked in id order, as an ownership transfer
+    // and a merge lock people, and before the campaign, item and grant, as offboarding locks a
+    // person before grants.
+    const people = new Set([String(user.personId), task.holder_id]);
+    if (task.holder_owner_id !== null) {
+      people.add(task.holder_owner_id);
+    }
+    for (const id of [...people].sort((a, b) => Number(a) - Number(b))) {
+      const person = trx.selectFrom("person").select("owner_id").where("id", "=", id);
+      if (id === task.holder_id) {
+        const holder = await person.forShare().executeTakeFirst();
+        // A new owner has to be locked in id order too, so the decision starts over.
+        if (holder && holder.owner_id !== task.holder_owner_id) {
+          throw new RetryDecisionWithHolderError();
+        }
+      } else {
+        await person.forKeyShare().execute();
+      }
+    }
     // The campaign lock serializes decisions with a cancellation, which skips the pending items.
     const campaign = await trx
       .selectFrom("recertification_campaign")
@@ -794,6 +832,11 @@ async function decideOnce(
     if (!row) {
       throw itemNotFound();
     }
+    if (row.holder_id !== task.holder_id) {
+      throw new RetryDecisionWithHolderError();
+    }
+    // Ownership may have changed before the holder was locked.
+    await authorize();
     if (row.status !== "pending") {
       throw notPending();
     }
@@ -907,14 +950,21 @@ export async function decideRecertificationItem(
   const note = normalizeNote(body.note);
 
   // A pending extension held by a concurrent decision rolls the decision back, like a revocation.
+  // A deadlock restarts one transaction on its own budget, so the attempts here are not spent.
   for (let attempt = 1; ; attempt += 1) {
     try {
-      return await decideOnce(db, user, id, body.action, note, options);
+      return await withDeadlockRetry(() => decideOnce(db, user, id, body.action, note, options));
     } catch (error) {
+      if (error instanceof RetryDecisionWithHolderError) {
+        if (attempt >= MAX_DECISION_TRIES) {
+          throw new AppError("conflict", "Recertification decision exceeded lock retry limit");
+        }
+        continue;
+      }
       if (!(error instanceof ExtensionBusyError)) {
         throw error;
       }
-      if (attempt >= MAX_EXTENSION_BUSY_TRIES) {
+      if (attempt >= MAX_DECISION_TRIES) {
         throw new AppError("conflict", "A pending extension of the grant is being decided");
       }
       await waitForExtensionHolders(db, error);
