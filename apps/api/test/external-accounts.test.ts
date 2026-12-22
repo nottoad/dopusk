@@ -528,7 +528,7 @@ test("exposes canSelfUnlink on admin's own card and allows self-unlink only for 
   expect(await taskBlockedDelete.json()).toMatchObject({ details: { reason: "own_account" } });
   await db.deleteFrom("outbox_task").where("id", "=", queuedTask.id).execute();
 
-  // Unknown connector_type fails closed via HTTP (omits missingInSnapshot and canSelfUnlink, returns 403 own_account)
+  // Unknown connector_type preserves missingInSnapshot and peer-unlink while failing closed for self-unlink
   const unknownSys = await db
     .insertInto("target_system")
     .values({
@@ -551,28 +551,60 @@ test("exposes canSelfUnlink on admin's own card and allows self-unlink only for 
       seen_at: clock.now(),
     })
     .execute();
-  const unknownAdminAcc = await db
+  const [unknownAdminAcc, unknownPeerAcc] = await db
     .insertInto("external_account")
-    .values({
-      system_id: unknownSys.id,
-      external_id: "unk-api-admin",
-      login: "admin-unk",
-      person_id: String(adminId),
-      created_by_dopusk: true,
-    })
+    .values([
+      {
+        system_id: unknownSys.id,
+        external_id: "unk-api-admin",
+        login: "admin-unk",
+        person_id: String(adminId),
+        created_by_dopusk: true,
+      },
+      {
+        system_id: unknownSys.id,
+        external_id: "unk-api-peer",
+        login: "peer-unk",
+        person_id: String(otherId),
+        created_by_dopusk: true,
+      },
+    ])
     .returning("id")
-    .executeTakeFirstOrThrow();
+    .execute();
   const unkCard = personCardSchema.parse(await (await request(`/api/people/${adminId}`)).json());
   const unkAccDto = unkCard.accounts?.find((acc) => acc.externalId === "unk-api-admin");
-  expect(unkAccDto?.missingInSnapshot).toBeUndefined();
+  expect(unkAccDto?.missingInSnapshot).toBe(true);
   expect(unkAccDto?.canSelfUnlink).toBeUndefined();
   const unkDelete = await request(
-    `${base}/${unknownAdminAcc.id}/link?personId=${adminId}`,
+    `${base}/${unknownAdminAcc?.id}/link?personId=${adminId}`,
     "DELETE",
   );
   expect(unkDelete.status).toBe(403);
   expect(await unkDelete.json()).toMatchObject({ details: { reason: "own_account" } });
-  await db.deleteFrom("external_account").where("id", "=", unknownAdminAcc.id).execute();
+
+  const unkPeerCard = personCardSchema.parse(
+    await (await request(`/api/people/${otherId}`)).json(),
+  );
+  const unkPeerDto = unkPeerCard.accounts?.find((acc) => acc.externalId === "unk-api-peer");
+  expect(unkPeerDto?.missingInSnapshot).toBe(true);
+  expect(unkPeerDto?.canSelfUnlink).toBeUndefined();
+  const unkPeerDelete = await request(
+    `${base}/${unknownPeerAcc?.id}/link?personId=${otherId}`,
+    "DELETE",
+  );
+  expect(unkPeerDelete.status).toBe(200);
+  expect(await unkPeerDelete.json()).toEqual({ id: Number(unknownPeerAcc?.id) });
+  expect(
+    (
+      await db
+        .selectFrom("external_account")
+        .select("person_id")
+        .where("id", "=", unknownPeerAcc?.id ?? "")
+        .executeTakeFirstOrThrow()
+    ).person_id,
+  ).toBeNull();
+
+  await db.deleteFrom("external_account").where("system_id", "=", unknownSys.id).execute();
   await db.deleteFrom("external_object").where("system_id", "=", unknownSys.id).execute();
   await db.deleteFrom("target_system").where("id", "=", unknownSys.id).execute();
 

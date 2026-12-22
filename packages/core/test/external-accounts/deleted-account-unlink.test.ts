@@ -14,12 +14,15 @@ import type { PgBoss } from "pg-boss";
 import { AUDIT_ACTION, AUDIT_OBJECT_TYPE } from "../../src/audit";
 import {
   type Actor,
+  acceptDrift,
   changeManualAccountLink,
   createOutbox,
+  decideRequestItemWithExtension,
   enforceAccountDrift,
   executeSyncGrant,
   getPersonCard,
   removeDisabledUnlinkedAccountAccess,
+  retryGrant,
 } from "../../src/index";
 import { holdTransaction, openNamedDb, waitForLockWait } from "../locks";
 
@@ -1315,7 +1318,579 @@ describe("deleted external account missingInSnapshot flag and manual unlink", ()
     });
   });
 
-  it("returns uniform 403 own_account for unknown accountId on self-unlink, rejects unknown connector types fail-closed, and serializes blockers and drift enforcement without deadlock (#657-01..#657-04)", async () => {
+  const pauseOnceOnSelect = (
+    table: string,
+    modifier: string,
+    onPause: () => Promise<void>,
+  ): KyselyPlugin => {
+    let triggered = false;
+    const matched = new Set<QueryId>();
+    return {
+      transformQuery({ node, queryId }) {
+        if (!triggered && node.kind === "SelectQueryNode") {
+          const serialized = JSON.stringify(node);
+          if (
+            serialized.includes(`"name":"${table}"`) &&
+            serialized.includes(`"modifier":"${modifier}"`)
+          ) {
+            triggered = true;
+            matched.add(queryId);
+          }
+        }
+        return node;
+      },
+      async transformResult({ result, queryId }) {
+        if (matched.delete(queryId)) {
+          await onPause();
+        }
+        return result;
+      },
+    };
+  };
+
+  const pauseOnceOnMutation = (
+    kind: "InsertQueryNode" | "UpdateQueryNode",
+    table: string,
+    onPause: () => Promise<void>,
+  ): KyselyPlugin => {
+    let triggered = false;
+    const matched = new Set<QueryId>();
+    return {
+      transformQuery({ node, queryId }) {
+        if (!triggered && node.kind === kind) {
+          const serialized = JSON.stringify(node);
+          if (serialized.includes(`"name":"${table}"`)) {
+            triggered = true;
+            matched.add(queryId);
+          }
+        }
+        return node;
+      },
+      async transformResult({ result, queryId }) {
+        if (matched.delete(queryId)) {
+          await onPause();
+        }
+        return result;
+      },
+    };
+  };
+
+  it("returns uniform 403 own_account for unknown accountId on self-unlink and preserves peer compatibility for unknown connector types (#657-01, #657-04, #657-08)", async () => {
+    const [raceAdminPerson, peerAdminPerson] = await tdb.ownerDb
+      .insertInto("person")
+      .values([
+        {
+          login: "race.compat.admin",
+          full_name: "Race Compat Admin",
+          email: "race.compat.admin@example.com",
+          status: "active",
+        },
+        {
+          login: "race.compat.peer",
+          full_name: "Race Compat Peer",
+          email: "race.compat.peer@example.com",
+          status: "active",
+        },
+      ])
+      .returning(["id", "login"])
+      .execute();
+    const raceAdminId = Number(raceAdminPerson?.id ?? "0");
+    const peerAdminId = Number(peerAdminPerson?.id ?? "0");
+    const raceAdminActor: Actor = {
+      kind: "user",
+      userId: "u-race-compat-admin",
+      personId: raceAdminId,
+      login: "race.compat.admin",
+      role: "admin",
+      locale: "en",
+    };
+    const peerAdminActor: Actor = {
+      kind: "user",
+      userId: "u-race-compat-peer",
+      personId: peerAdminId,
+      login: "race.compat.peer",
+      role: "admin",
+      locale: "en",
+    };
+
+    // #657-01: Unknown accountId returns 403 own_account on self-unlink, 404 on peer-unlink
+    await expect(
+      changeManualAccountLink(tdb.appDb, raceAdminActor, 999999, raceAdminId, "unlink", {
+        identitySystem: "keycloak",
+        clock,
+      }),
+    ).rejects.toMatchObject({ code: "forbidden", details: { reason: "own_account" } });
+    await expect(
+      changeManualAccountLink(tdb.appDb, peerAdminActor, 999999, raceAdminId, "unlink", {
+        identitySystem: "keycloak",
+        clock,
+      }),
+    ).rejects.toMatchObject({ code: "not_found" });
+
+    // #657-04 & #657-08: Unknown connector_type preserves missingInSnapshot and peer-unlink while
+    // failing closed for self-unlink (no canSelfUnlink, 403 own_account).
+    const unknownSys = await tdb.ownerDb
+      .insertInto("target_system")
+      .values({
+        code: "unknown-conn-sys",
+        name: "Unknown Connector",
+        connector_type: "unregistered_future_connector",
+        mark: 7,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await tdb.ownerDb
+      .insertInto("external_object")
+      .values({
+        system_id: unknownSys.id,
+        kind: "account",
+        external_id: "unk-other",
+        parent_external_id: "",
+        name: "other",
+        attrs: JSON.stringify({ login: "other", enabled: true }),
+        seen_at: clock.now(),
+      })
+      .execute();
+    const unknownAcc = await tdb.ownerDb
+      .insertInto("external_account")
+      .values({
+        system_id: unknownSys.id,
+        external_id: "unk-race-admin",
+        login: "race.compat.admin",
+        person_id: String(raceAdminId),
+        created_by_dopusk: true,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const unknownOwnCard = await getPersonCard(tdb.appDb, raceAdminActor, raceAdminId, {
+      clock,
+      identitySystem: "keycloak",
+    });
+    const unkOwnCardAcc = unknownOwnCard.accounts?.find(
+      (acc) => acc.system.code === "unknown-conn-sys",
+    );
+    expect(unkOwnCardAcc?.missingInSnapshot).toBe(true);
+    expect(unkOwnCardAcc?.canSelfUnlink).toBeUndefined();
+    await expect(
+      changeManualAccountLink(
+        tdb.appDb,
+        raceAdminActor,
+        Number(unknownAcc.id),
+        raceAdminId,
+        "unlink",
+        { identitySystem: "keycloak", clock },
+      ),
+    ).rejects.toMatchObject({ code: "forbidden", details: { reason: "own_account" } });
+    expect(
+      (
+        await tdb.appDb
+          .selectFrom("external_account")
+          .select("person_id")
+          .where("id", "=", unknownAcc.id)
+          .executeTakeFirstOrThrow()
+      ).person_id,
+    ).toBe(String(raceAdminId));
+
+    const unknownPeerCard = await getPersonCard(tdb.appDb, peerAdminActor, raceAdminId, {
+      clock,
+      identitySystem: "keycloak",
+    });
+    const unkPeerCardAcc = unknownPeerCard.accounts?.find(
+      (acc) => acc.system.code === "unknown-conn-sys",
+    );
+    expect(unkPeerCardAcc?.missingInSnapshot).toBe(true);
+    expect(unkPeerCardAcc?.canSelfUnlink).toBeUndefined();
+    await expect(
+      changeManualAccountLink(
+        tdb.appDb,
+        peerAdminActor,
+        Number(unknownAcc.id),
+        raceAdminId,
+        "unlink",
+        { identitySystem: "keycloak", clock },
+      ),
+    ).resolves.toEqual({ id: Number(unknownAcc.id) });
+    expect(
+      (
+        await tdb.appDb
+          .selectFrom("external_account")
+          .select("person_id")
+          .where("id", "=", unknownAcc.id)
+          .executeTakeFirstOrThrow()
+      ).person_id,
+    ).toBeNull();
+  });
+
+  it("serializes production retryGrant with self-unlink without 40P01 deadlock (#657-07a)", async () => {
+    const raceAdminPerson = await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: "race.retry.admin",
+        full_name: "Race Retry Admin",
+        email: "race.retry.admin@example.com",
+        status: "active",
+      })
+      .returning(["id", "login"])
+      .executeTakeFirstOrThrow();
+    const raceAdminId = Number(raceAdminPerson.id);
+    const raceAdminActor: Actor = {
+      kind: "user",
+      userId: "u-race-retry-admin",
+      personId: raceAdminId,
+      login: "race.retry.admin",
+      role: "admin",
+      locale: "en",
+    };
+
+    const raceEnt = await tdb.ownerDb
+      .insertInto("entitlement")
+      .values({
+        system_id: gitlabId,
+        code: "race-retry-gl-ent",
+        name: "Race Retry GL Ent",
+        reconcile_mode: "observe",
+        external_ref: JSON.stringify({ object: "group:race-retry-gl" }),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const outbox = createOutbox({ boss });
+
+    const failedGrant = await tdb.ownerDb
+      .insertInto("access_grant")
+      .values({
+        person_id: String(raceAdminId),
+        entitlement_id: raceEnt.id,
+        status: "failed",
+        origin: "import",
+        valid_from: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const raceAcc1 = await tdb.ownerDb
+      .insertInto("external_account")
+      .values({
+        system_id: gitlabId,
+        external_id: "gl-race-missing-retry",
+        login: "race.retry.admin",
+        person_id: String(raceAdminId),
+        created_by_dopusk: true,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const retryDb = openNamedDb(tdb.appUrl, "self-unlink-retry-holder", {
+      lockTimeoutMs: 5_000,
+    });
+    const retryUnlinkDb = openNamedDb(tdb.appUrl, "self-unlink-retry-waiter", {
+      lockTimeoutMs: 5_000,
+    });
+    let releaseRetry = () => {};
+    const retryGate = new Promise<void>((resolve) => {
+      releaseRetry = resolve;
+    });
+    let markRetryPaused = () => {};
+    const retryPaused = new Promise<void>((resolve) => {
+      markRetryPaused = resolve;
+    });
+    let retryUnlinkSettled = false;
+
+    try {
+      const retryPromise = retryGrant(
+        retryDb.withPlugin(
+          pauseOnceOnMutation("UpdateQueryNode", "access_grant", async () => {
+            markRetryPaused();
+            await retryGate;
+          }),
+        ),
+        raceAdminActor,
+        Number(failedGrant.id),
+        { outbox, clock },
+      );
+      const retryOutcome = Promise.allSettled([retryPromise]);
+      await Promise.race([retryPaused, retryOutcome]);
+
+      const unlinkPromise = changeManualAccountLink(
+        retryUnlinkDb,
+        raceAdminActor,
+        Number(raceAcc1.id),
+        raceAdminId,
+        "unlink",
+        { identitySystem: "keycloak", clock },
+      ).finally(() => {
+        retryUnlinkSettled = true;
+      });
+      const unlinkOutcome = Promise.allSettled([unlinkPromise]);
+
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "self-unlink-retry-waiter",
+          blocker: "self-unlink-retry-holder",
+          settled: () => retryUnlinkSettled,
+        }),
+      ).toBe("waited");
+
+      releaseRetry();
+      expect(await retryOutcome).toMatchObject([{ status: "fulfilled" }]);
+      expect(await unlinkOutcome).toMatchObject([
+        { status: "rejected", reason: { code: "forbidden", details: { reason: "own_account" } } },
+      ]);
+      expect(
+        (
+          await tdb.appDb
+            .selectFrom("access_grant")
+            .select("status")
+            .where("id", "=", failedGrant.id)
+            .executeTakeFirstOrThrow()
+        ).status,
+      ).toBe("pending");
+      expect(
+        (
+          await tdb.appDb
+            .selectFrom("external_account")
+            .select("person_id")
+            .where("id", "=", raceAcc1.id)
+            .executeTakeFirstOrThrow()
+        ).person_id,
+      ).toBe(String(raceAdminId));
+    } finally {
+      releaseRetry();
+      await tdb.ownerDb.deleteFrom("outbox_task").where("grant_id", "=", failedGrant.id).execute();
+      await tdb.ownerDb.deleteFrom("access_grant").where("id", "=", failedGrant.id).execute();
+      await Promise.all([retryDb.destroy(), retryUnlinkDb.destroy()]);
+    }
+  }, 30_000);
+
+  it("allows production executeSyncGrant Phase 2 notification write to overlap self-unlink without 40P01 deadlock (#657-07b)", async () => {
+    const raceAdminPerson = await tdb.ownerDb
+      .insertInto("person")
+      .values({
+        login: "race.sync.admin",
+        full_name: "Race Sync Admin",
+        email: "race.sync.admin@example.com",
+        status: "active",
+      })
+      .returning(["id", "login"])
+      .executeTakeFirstOrThrow();
+    const raceAdminId = Number(raceAdminPerson.id);
+    const raceAdminActor: Actor = {
+      kind: "user",
+      userId: "u-race-sync-admin",
+      personId: raceAdminId,
+      login: "race.sync.admin",
+      role: "admin",
+      locale: "en",
+    };
+    const outbox = createOutbox({ boss });
+
+    const raceAccSync = await tdb.ownerDb
+      .insertInto("external_account")
+      .values({
+        system_id: gitlabId,
+        external_id: "gl-race-missing-sync",
+        login: "race.sync.admin",
+        person_id: String(raceAdminId),
+        created_by_dopusk: true,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const syncOtherSys = await tdb.ownerDb
+      .insertInto("target_system")
+      .values({
+        code: "github-sync-race",
+        name: "GitHub Sync Race",
+        connector_type: "github",
+        mark: 8,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const syncOtherEnt = await tdb.ownerDb
+      .insertInto("entitlement")
+      .values({
+        system_id: syncOtherSys.id,
+        code: "sync-race-ent",
+        name: "Sync Race Ent",
+        reconcile_mode: "observe",
+        external_ref: JSON.stringify({ object: "team:sync-race" }),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await tdb.ownerDb
+      .insertInto("external_account")
+      .values({
+        system_id: syncOtherSys.id,
+        external_id: "gh-sync-race-admin",
+        login: "race.sync.admin",
+        person_id: String(raceAdminId),
+        created_by_dopusk: true,
+      })
+      .execute();
+    const syncGrant = await tdb.ownerDb
+      .insertInto("access_grant")
+      .values({
+        person_id: String(raceAdminId),
+        entitlement_id: syncOtherEnt.id,
+        status: "pending",
+        origin: "import",
+        valid_from: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const syncTask = await tdb.appDb.transaction().execute((trx) =>
+      outbox.enqueue(trx, {
+        operation: "sync_grant",
+        grantId: syncGrant.id,
+        grantStatus: "pending",
+        expiresAt: null,
+        requestedBy: raceAdminId,
+      }),
+    );
+
+    const syncDb = openNamedDb(tdb.appUrl, "self-unlink-sync-holder", { lockTimeoutMs: 5_000 });
+    const syncUnlinkDb = openNamedDb(tdb.appUrl, "self-unlink-sync-waiter", {
+      lockTimeoutMs: 5_000,
+    });
+    let releaseSync = () => {};
+    const syncGate = new Promise<void>((resolve) => {
+      releaseSync = resolve;
+    });
+    let markSyncPaused = () => {};
+    const syncPaused = new Promise<void>((resolve) => {
+      markSyncPaused = resolve;
+    });
+    let releaseSyncUnlink = () => {};
+    const syncUnlinkGate = new Promise<void>((resolve) => {
+      releaseSyncUnlink = resolve;
+    });
+    let markSyncUnlinkPaused = () => {};
+    const syncUnlinkPaused = new Promise<void>((resolve) => {
+      markSyncUnlinkPaused = resolve;
+    });
+    let syncUnlinkSettled = false;
+
+    try {
+      if (syncTask.operation !== "sync_grant") {
+        throw new Error(`Expected sync_grant task, got ${syncTask.operation}`);
+      }
+      const syncConnector = new FakeConnector({
+        groups: { "team:sync-race": "Sync Race" },
+        accounts: [{ externalId: "gh-sync-race-admin", login: "race.sync.admin" }],
+      });
+      const syncPromise = executeSyncGrant(
+        {
+          db: syncDb.withPlugin(
+            pauseOnceOnMutation("UpdateQueryNode", "access_grant", async () => {
+              markSyncPaused();
+              await syncGate;
+            }),
+          ),
+          clock,
+          signal: new AbortController().signal,
+          attempt: 1,
+          retryCount: 0,
+          retryLimit: 3,
+        },
+        syncTask,
+        {
+          reconcileConfig: { systems: [] },
+          resolveConnector: () => syncConnector,
+          outbox,
+          notify: async (trx, event) => {
+            const recipientId =
+              "recipientId" in event &&
+              event.recipientId !== undefined &&
+              event.recipientId !== null
+                ? String(event.recipientId)
+                : null;
+            const inserted = await trx
+              .insertInto("notification")
+              .values({
+                event: event.event,
+                recipient_id: recipientId,
+                channel: "email",
+                dedupe_key: `${event.dedupeKey}:email`,
+                payload: JSON.stringify(event.payload),
+                status: "pending",
+              })
+              .onConflict((oc) => oc.column("dedupe_key").doNothing())
+              .returning("id")
+              .executeTakeFirst();
+            if (inserted) {
+              await outbox.enqueue(trx, {
+                operation: "notify",
+                notificationId: inserted.id,
+              });
+            }
+          },
+        },
+      );
+      const syncOutcome = Promise.allSettled([syncPromise]);
+      await Promise.race([syncPaused, syncOutcome]);
+
+      const unlinkPromise = changeManualAccountLink(
+        syncUnlinkDb.withPlugin(
+          pauseOnceOnSelect("external_account", "ForUpdate", async () => {
+            markSyncUnlinkPaused();
+            await syncUnlinkGate;
+          }),
+        ),
+        raceAdminActor,
+        Number(raceAccSync.id),
+        raceAdminId,
+        "unlink",
+        { identitySystem: "keycloak", clock },
+      ).finally(() => {
+        syncUnlinkSettled = true;
+      });
+      const unlinkOutcome = Promise.allSettled([unlinkPromise]);
+
+      // On the fixed acyclic lock order, self-unlink acquires person FOR SHARE + external_account
+      // FOR UPDATE while sync_grant Phase 2 holds access_grant FOR UPDATE. On ab3e3fd9, self-unlink
+      // blocks on access_grant FOR SHARE and releasing sync_grant triggers a 40P01 deadlock.
+      await Promise.race([
+        syncUnlinkPaused,
+        waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "self-unlink-sync-waiter",
+          blocker: "self-unlink-sync-holder",
+          settled: () => syncUnlinkSettled,
+        }),
+      ]);
+
+      releaseSync();
+      expect(await syncOutcome).toMatchObject([
+        { status: "fulfilled", value: { status: "active" } },
+      ]);
+      releaseSyncUnlink();
+      expect(await unlinkOutcome).toMatchObject([
+        { status: "fulfilled", value: { id: Number(raceAccSync.id) } },
+      ]);
+      expect(
+        (
+          await tdb.appDb
+            .selectFrom("external_account")
+            .select("person_id")
+            .where("id", "=", raceAccSync.id)
+            .executeTakeFirstOrThrow()
+        ).person_id,
+      ).toBeNull();
+      const notifCount = await tdb.appDb
+        .selectFrom("notification")
+        .select("id")
+        .where("recipient_id", "=", String(raceAdminId))
+        .where("event", "=", "grant.active")
+        .execute();
+      expect(notifCount.length).toBeGreaterThanOrEqual(1);
+    } finally {
+      releaseSync();
+      releaseSyncUnlink();
+      await Promise.all([syncDb.destroy(), syncUnlinkDb.destroy()]);
+    }
+  }, 30_000);
+
+  it("serializes approveGrant, outbox.enqueue(ensure_account), acceptDrift, and drift enforcement with self-unlink via lockPersonSystemAccess (#657-03, #657-07c, #657-07d)", async () => {
     const [raceAdminPerson, peerAdminPerson] = await tdb.ownerDb
       .insertInto("person")
       .values([
@@ -1352,103 +1927,6 @@ describe("deleted external account missingInSnapshot flag and manual unlink", ()
       role: "admin",
       locale: "en",
     };
-
-    // #657-01: Unknown accountId returns 403 own_account on self-unlink, 404 on peer-unlink
-    await expect(
-      changeManualAccountLink(tdb.appDb, raceAdminActor, 999999, raceAdminId, "unlink", {
-        identitySystem: "keycloak",
-        clock,
-      }),
-    ).rejects.toMatchObject({ code: "forbidden", details: { reason: "own_account" } });
-    await expect(
-      changeManualAccountLink(tdb.appDb, peerAdminActor, 999999, raceAdminId, "unlink", {
-        identitySystem: "keycloak",
-        clock,
-      }),
-    ).rejects.toMatchObject({ code: "not_found" });
-
-    // #657-04: Unknown connector_type fails closed (no missingInSnapshot, no canSelfUnlink, 403 own_account)
-    const unknownSys = await tdb.ownerDb
-      .insertInto("target_system")
-      .values({
-        code: "unknown-conn-sys",
-        name: "Unknown Connector",
-        connector_type: "unregistered_future_connector",
-        mark: 7,
-      })
-      .returning("id")
-      .executeTakeFirstOrThrow();
-    await tdb.ownerDb
-      .insertInto("external_object")
-      .values({
-        system_id: unknownSys.id,
-        kind: "account",
-        external_id: "unk-other",
-        parent_external_id: "",
-        name: "other",
-        attrs: JSON.stringify({ login: "other", enabled: true }),
-        seen_at: clock.now(),
-      })
-      .execute();
-    const unknownAcc = await tdb.ownerDb
-      .insertInto("external_account")
-      .values({
-        system_id: unknownSys.id,
-        external_id: "unk-race-admin",
-        login: "race.admin",
-        person_id: String(raceAdminId),
-        created_by_dopusk: true,
-      })
-      .returning("id")
-      .executeTakeFirstOrThrow();
-    const unknownCard = await getPersonCard(tdb.appDb, raceAdminActor, raceAdminId, {
-      clock,
-      identitySystem: "keycloak",
-    });
-    const unkCardAcc = unknownCard.accounts?.find((acc) => acc.system.code === "unknown-conn-sys");
-    expect(unkCardAcc?.missingInSnapshot).toBeUndefined();
-    expect(unkCardAcc?.canSelfUnlink).toBeUndefined();
-    await expect(
-      changeManualAccountLink(
-        tdb.appDb,
-        raceAdminActor,
-        Number(unknownAcc.id),
-        raceAdminId,
-        "unlink",
-        { identitySystem: "keycloak", clock },
-      ),
-    ).rejects.toMatchObject({ code: "forbidden", details: { reason: "own_account" } });
-
-    const pauseOnceOnSelect = (
-      table: string,
-      modifier: string,
-      onPause: () => Promise<void>,
-    ): KyselyPlugin => {
-      let triggered = false;
-      const matched = new Set<QueryId>();
-      return {
-        transformQuery({ node, queryId }) {
-          if (!triggered && node.kind === "SelectQueryNode") {
-            const serialized = JSON.stringify(node);
-            if (
-              serialized.includes(`"name":"${table}"`) &&
-              serialized.includes(`"modifier":"${modifier}"`)
-            ) {
-              triggered = true;
-              matched.add(queryId);
-            }
-          }
-          return node;
-        },
-        async transformResult({ result, queryId }) {
-          if (matched.delete(queryId)) {
-            await onPause();
-          }
-          return result;
-        },
-      };
-    };
-
     const raceEnt = await tdb.ownerDb
       .insertInto("entitlement")
       .values({
@@ -1460,158 +1938,17 @@ describe("deleted external account missingInSnapshot flag and manual unlink", ()
       })
       .returning("id")
       .executeTakeFirstOrThrow();
-
-    const failedGrant = await tdb.ownerDb
-      .insertInto("access_grant")
+    await tdb.ownerDb
+      .insertInto("entitlement_owner")
       .values({
-        person_id: String(raceAdminId),
         entitlement_id: raceEnt.id,
-        status: "failed",
-        origin: "import",
-        valid_from: clock.now(),
+        person_id: String(peerAdminId),
       })
-      .returning("id")
-      .executeTakeFirstOrThrow();
+      .execute();
+    const outbox = createOutbox({ boss });
 
-    // #657-02a: Concurrent grant insert, outbox task insert, and failed->pending retry wait on self-unlink lock
-    const raceAcc1 = await tdb.ownerDb
-      .insertInto("external_account")
-      .values({
-        system_id: gitlabId,
-        external_id: "gl-race-missing-1",
-        login: "race.admin",
-        person_id: String(raceAdminId),
-        created_by_dopusk: true,
-      })
-      .returning("id")
-      .executeTakeFirstOrThrow();
-
-    const unlinkDb1 = openNamedDb(tdb.appUrl, "self-unlink-blocker-holder", {
-      lockTimeoutMs: 5_000,
-    });
-    const grantWriterDb = openNamedDb(tdb.appUrl, "self-unlink-grant-writer", {
-      lockTimeoutMs: 5_000,
-    });
-    const taskWriterDb = openNamedDb(tdb.appUrl, "self-unlink-task-writer", {
-      lockTimeoutMs: 5_000,
-    });
-    const retryWriterDb = openNamedDb(tdb.appUrl, "self-unlink-retry-writer", {
-      lockTimeoutMs: 5_000,
-    });
-    let releaseUnlink1 = () => {};
-    const unlinkGate1 = new Promise<void>((resolve) => {
-      releaseUnlink1 = resolve;
-    });
-    let markPaused1 = () => {};
-    const paused1 = new Promise<void>((resolve) => {
-      markPaused1 = resolve;
-    });
-    let grantSettled = false;
-    let taskSettled = false;
-    let retrySettled = false;
-
-    try {
-      const unlinkPromise = changeManualAccountLink(
-        unlinkDb1.withPlugin(
-          pauseOnceOnSelect("external_account", "ForUpdate", async () => {
-            markPaused1();
-            await unlinkGate1;
-          }),
-        ),
-        raceAdminActor,
-        Number(raceAcc1.id),
-        raceAdminId,
-        "unlink",
-        { identitySystem: "keycloak", clock },
-      );
-      const unlinkSettled = Promise.allSettled([unlinkPromise]);
-      await Promise.race([paused1, unlinkSettled]);
-
-      const grantInsertPromise = grantWriterDb
-        .insertInto("access_grant")
-        .values({
-          person_id: String(raceAdminId),
-          entitlement_id: raceEnt.id,
-          status: "pending",
-          origin: "import",
-          valid_from: clock.now(),
-        })
-        .returning("id")
-        .executeTakeFirstOrThrow()
-        .finally(() => {
-          grantSettled = true;
-        });
-      const taskInsertPromise = taskWriterDb
-        .insertInto("outbox_task")
-        .values({
-          operation: "ensure_account",
-          person_id: String(raceAdminId),
-          system_id: gitlabId,
-          status: "queued",
-          idempotency_key: `race-ensure:${raceAdminId}:1`,
-          payload: JSON.stringify({}),
-        })
-        .returning("id")
-        .executeTakeFirstOrThrow()
-        .finally(() => {
-          taskSettled = true;
-        });
-      const retryUpdatePromise = retryWriterDb
-        .updateTable("access_grant")
-        .set({ status: "pending" })
-        .where("id", "=", failedGrant.id)
-        .execute()
-        .finally(() => {
-          retrySettled = true;
-        });
-
-      const [grantWait, taskWait, retryWait] = await Promise.all([
-        waitForLockWait({
-          observer: tdb.ownerDb,
-          waiter: "self-unlink-grant-writer",
-          blocker: "self-unlink-blocker-holder",
-          settled: () => grantSettled,
-        }),
-        waitForLockWait({
-          observer: tdb.ownerDb,
-          waiter: "self-unlink-task-writer",
-          blocker: "self-unlink-blocker-holder",
-          settled: () => taskSettled,
-        }),
-        waitForLockWait({
-          observer: tdb.ownerDb,
-          waiter: "self-unlink-retry-writer",
-          blocker: "self-unlink-blocker-holder",
-          settled: () => retrySettled,
-        }),
-      ]);
-      expect(grantWait).toBe("waited");
-      expect(taskWait).toBe("waited");
-      expect(retryWait).toBe("waited");
-
-      releaseUnlink1();
-      expect(await unlinkSettled).toMatchObject([
-        { status: "fulfilled", value: { id: Number(raceAcc1.id) } },
-      ]);
-      const [insertedGrant, insertedTask] = await Promise.all([
-        grantInsertPromise,
-        taskInsertPromise,
-        retryUpdatePromise.catch(() => undefined),
-      ]);
-      await tdb.ownerDb.deleteFrom("access_grant").where("id", "=", insertedGrant.id).execute();
-      await tdb.ownerDb.deleteFrom("outbox_task").where("id", "=", insertedTask.id).execute();
-      await tdb.ownerDb.deleteFrom("access_grant").where("id", "=", failedGrant.id).execute();
-    } finally {
-      releaseUnlink1();
-      await Promise.all([
-        unlinkDb1.destroy(),
-        grantWriterDb.destroy(),
-        taskWriterDb.destroy(),
-        retryWriterDb.destroy(),
-      ]);
-    }
-
-    // #657-02b: Blocker committed while self-unlink waits for person lock causes 403 own_account
+    // #657-07c: Production approveGrant (decideRequestItemWithExtension, no person row lock) and
+    // outbox.enqueue(ensure_account) serialize with self-unlink via lockPersonSystemAccess.
     const raceAcc2 = await tdb.ownerDb
       .insertInto("external_account")
       .values({
@@ -1624,51 +1961,86 @@ describe("deleted external account missingInSnapshot flag and manual unlink", ()
       .returning("id")
       .executeTakeFirstOrThrow();
 
-    const holderDb = openNamedDb(tdb.appUrl, "self-unlink-preblocker", { lockTimeoutMs: 5_000 });
-    const waiterDb = openNamedDb(tdb.appUrl, "self-unlink-waiter", { lockTimeoutMs: 5_000 });
-    let unlinkWaiterSettled = false;
-    const held = holdTransaction(holderDb, async (trx) => {
-      await trx
-        .selectFrom("person")
-        .select("id")
-        .where("id", "=", String(raceAdminId))
-        .forNoKeyUpdate()
-        .executeTakeFirstOrThrow();
-      await trx
-        .insertInto("access_grant")
-        .values({
-          person_id: String(raceAdminId),
-          entitlement_id: raceEnt.id,
-          status: "pending",
-          origin: "import",
-          valid_from: clock.now(),
-        })
-        .execute();
+    const approvalReq = await tdb.ownerDb
+      .insertInto("request")
+      .values({
+        kind: "access",
+        author_id: String(raceAdminId),
+        beneficiary_id: String(raceAdminId),
+        justification: "Need access for race test",
+        status: "pending",
+        created_at: clock.now(),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const approvalItem = await tdb.ownerDb
+      .insertInto("request_item")
+      .values({
+        request_id: approvalReq.id,
+        entitlement_id: raceEnt.id,
+        kind: "grant",
+        status: "pending",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const approveDb = openNamedDb(tdb.appUrl, "self-unlink-approve-holder", {
+      lockTimeoutMs: 5_000,
     });
+    const approveWaiterDb = openNamedDb(tdb.appUrl, "self-unlink-approve-waiter", {
+      lockTimeoutMs: 5_000,
+    });
+    let releaseApprove = () => {};
+    const approveGate = new Promise<void>((resolve) => {
+      releaseApprove = resolve;
+    });
+    let markApprovePaused = () => {};
+    const approvePaused = new Promise<void>((resolve) => {
+      markApprovePaused = resolve;
+    });
+    let approveUnlinkSettled = false;
+
     try {
-      await held.held;
-      const waiterPromise = changeManualAccountLink(
-        waiterDb,
+      const approvePromise = decideRequestItemWithExtension(
+        approveDb.withPlugin(
+          pauseOnceOnMutation("InsertQueryNode", "access_grant", async () => {
+            markApprovePaused();
+            await approveGate;
+          }),
+        ),
+        peerAdminActor,
+        Number(approvalItem.id),
+        { decision: "approved" },
+        { clock, outbox, notify: async () => {} },
+        async () => {},
+      );
+      const approveOutcome = Promise.allSettled([approvePromise]);
+      await Promise.race([approvePaused, approveOutcome]);
+
+      const unlinkPromise = changeManualAccountLink(
+        approveWaiterDb,
         raceAdminActor,
         Number(raceAcc2.id),
         raceAdminId,
         "unlink",
         { identitySystem: "keycloak", clock },
       ).finally(() => {
-        unlinkWaiterSettled = true;
+        approveUnlinkSettled = true;
       });
-      const waiterOutcome = Promise.allSettled([waiterPromise]);
+      const unlinkOutcome = Promise.allSettled([unlinkPromise]);
+
       expect(
         await waitForLockWait({
           observer: tdb.ownerDb,
-          waiter: "self-unlink-waiter",
-          blocker: "self-unlink-preblocker",
-          settled: () => unlinkWaiterSettled,
+          waiter: "self-unlink-approve-waiter",
+          blocker: "self-unlink-approve-holder",
+          settled: () => approveUnlinkSettled,
         }),
       ).toBe("waited");
-      held.release();
-      await held.done;
-      expect(await waiterOutcome).toMatchObject([
+
+      releaseApprove();
+      expect(await approveOutcome).toMatchObject([{ status: "fulfilled" }]);
+      expect(await unlinkOutcome).toMatchObject([
         { status: "rejected", reason: { code: "forbidden", details: { reason: "own_account" } } },
       ]);
       expect(
@@ -1681,17 +2053,152 @@ describe("deleted external account missingInSnapshot flag and manual unlink", ()
         ).person_id,
       ).toBe(String(raceAdminId));
     } finally {
-      held.release();
-      await held.done.catch(() => {});
+      releaseApprove();
+      await tdb.ownerDb
+        .deleteFrom("outbox_task")
+        .where(
+          "grant_id",
+          "in",
+          tdb.ownerDb
+            .selectFrom("access_grant")
+            .select("id")
+            .where("person_id", "=", String(raceAdminId))
+            .where("entitlement_id", "=", raceEnt.id),
+        )
+        .execute();
+      await tdb.ownerDb
+        .deleteFrom("access_grant_source")
+        .where(
+          "grant_id",
+          "in",
+          tdb.ownerDb
+            .selectFrom("access_grant")
+            .select("id")
+            .where("person_id", "=", String(raceAdminId))
+            .where("entitlement_id", "=", raceEnt.id),
+        )
+        .execute();
       await tdb.ownerDb
         .deleteFrom("access_grant")
         .where("person_id", "=", String(raceAdminId))
         .where("entitlement_id", "=", raceEnt.id)
         .execute();
-      await Promise.all([holderDb.destroy(), waiterDb.destroy()]);
+      await Promise.all([approveDb.destroy(), approveWaiterDb.destroy()]);
     }
 
-    // #657-03: Self-unlink + concurrent enforceAccountDrift & removeDisabledUnlinkedAccountAccess have zero 40P01 deadlocks
+    // Production outbox.enqueue(ensure_account) holds lockPersonSystemAccess without locking person,
+    // yet still serializes with self-unlink and causes 403 own_account once committed.
+    const enqueueHolderDb = openNamedDb(tdb.appUrl, "self-unlink-enqueue-holder", {
+      lockTimeoutMs: 5_000,
+    });
+    const enqueueWaiterDb = openNamedDb(tdb.appUrl, "self-unlink-enqueue-waiter", {
+      lockTimeoutMs: 5_000,
+    });
+    let enqueueWaiterSettled = false;
+    const heldEnqueue = holdTransaction(enqueueHolderDb, async (trx) => {
+      await outbox.enqueue(trx, {
+        operation: "ensure_account",
+        personId: String(raceAdminId),
+        systemId: gitlabId,
+        requestedBy: peerAdminId,
+      });
+    });
+    try {
+      await heldEnqueue.held;
+      const unlinkPromise = changeManualAccountLink(
+        enqueueWaiterDb,
+        raceAdminActor,
+        Number(raceAcc2.id),
+        raceAdminId,
+        "unlink",
+        { identitySystem: "keycloak", clock },
+      ).finally(() => {
+        enqueueWaiterSettled = true;
+      });
+      const unlinkOutcome = Promise.allSettled([unlinkPromise]);
+
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "self-unlink-enqueue-waiter",
+          blocker: "self-unlink-enqueue-holder",
+          settled: () => enqueueWaiterSettled,
+        }),
+      ).toBe("waited");
+
+      heldEnqueue.release();
+      await heldEnqueue.done;
+      expect(await unlinkOutcome).toMatchObject([
+        { status: "rejected", reason: { code: "forbidden", details: { reason: "own_account" } } },
+      ]);
+      expect(
+        (
+          await tdb.appDb
+            .selectFrom("external_account")
+            .select("person_id")
+            .where("id", "=", raceAcc2.id)
+            .executeTakeFirstOrThrow()
+        ).person_id,
+      ).toBe(String(raceAdminId));
+    } finally {
+      heldEnqueue.release();
+      await heldEnqueue.done.catch(() => {});
+      await tdb.ownerDb
+        .deleteFrom("outbox_task")
+        .where("operation", "=", "ensure_account")
+        .where("person_id", "=", String(raceAdminId))
+        .where("system_id", "=", gitlabId)
+        .execute();
+      await Promise.all([enqueueHolderDb.destroy(), enqueueWaiterDb.destroy()]);
+    }
+
+    // #657-03 & #657-07d: Self-unlink + concurrent acceptDrift / enforceAccountDrift /
+    // removeDisabledUnlinkedAccountAccess serialize cleanly with zero 40P01 deadlocks.
+    const gwsSys = await tdb.ownerDb
+      .insertInto("target_system")
+      .values({
+        code: "gws-accept-race",
+        name: "Google Workspace Accept Race",
+        connector_type: "google-workspace",
+        mark: 9,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await tdb.ownerDb
+      .insertInto("external_object")
+      .values({
+        system_id: gwsSys.id,
+        kind: "account",
+        external_id: "gws-other",
+        parent_external_id: "",
+        name: "other",
+        attrs: JSON.stringify({ login: "other@example.com", enabled: true }),
+        seen_at: clock.now(),
+      })
+      .execute();
+    const gwsEnt = await tdb.ownerDb
+      .insertInto("entitlement")
+      .values({
+        system_id: gwsSys.id,
+        code: "race-gws-ent",
+        name: "Race GWS Ent",
+        reconcile_mode: "observe",
+        external_ref: JSON.stringify({ object: "group:eng@example.com" }),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const gwsRaceAcc = await tdb.ownerDb
+      .insertInto("external_account")
+      .values({
+        system_id: gwsSys.id,
+        external_id: "gws-race-missing",
+        login: "race.admin@example.com",
+        person_id: String(raceAdminId),
+        created_by_dopusk: true,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
     const raceConfig: AppConfig = loadConfig(
       {
         DOPUSK_ENV: "test",
@@ -1730,10 +2237,14 @@ systems:
       baseUrl: https://gitlab.example.com
       scope:
         groups: [race-gl]
+  - code: gws-accept-race
+    name: Google Workspace Accept Race
+    type: google-workspace
+    connection:
+      domain: example.com
 `,
       },
     );
-    const outbox = createOutbox({ boss });
     const driftRun = await tdb.ownerDb
       .insertInto("reconcile_run")
       .values({
@@ -1745,6 +2256,100 @@ systems:
       })
       .returning("id")
       .executeTakeFirstOrThrow();
+    const gwsDriftRun = await tdb.ownerDb
+      .insertInto("reconcile_run")
+      .values({
+        system_id: gwsSys.id,
+        started_at: new Date("2026-12-07T09:40:00.000Z"),
+        finished_at: new Date("2026-12-07T09:41:00.000Z"),
+        status: "done",
+        ceiling: "observe",
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const acceptDriftRow = await tdb.ownerDb
+      .insertInto("drift_event")
+      .values({
+        run_id: gwsDriftRun.id,
+        entitlement_id: gwsEnt.id,
+        kind: "extra",
+        external_account_id: gwsRaceAcc.id,
+        grant_id: null,
+        detected_at: clock.now(),
+        details: JSON.stringify({}),
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const acceptDb = openNamedDb(tdb.appUrl, "self-unlink-accept-holder", { lockTimeoutMs: 5_000 });
+    const acceptWaiterDb = openNamedDb(tdb.appUrl, "self-unlink-accept-waiter", {
+      lockTimeoutMs: 5_000,
+    });
+    let releaseAccept = () => {};
+    const acceptGate = new Promise<void>((resolve) => {
+      releaseAccept = resolve;
+    });
+    let markAcceptPaused = () => {};
+    const acceptPaused = new Promise<void>((resolve) => {
+      markAcceptPaused = resolve;
+    });
+    let acceptWaiterSettled = false;
+
+    try {
+      const acceptPromise = acceptDrift(
+        acceptDb.withPlugin(
+          pauseOnceOnMutation("InsertQueryNode", "access_grant", async () => {
+            markAcceptPaused();
+            await acceptGate;
+          }),
+        ),
+        peerAdminActor,
+        Number(acceptDriftRow.id),
+        { config: raceConfig, clock },
+      );
+      const acceptOutcome = Promise.allSettled([acceptPromise]);
+      await Promise.race([acceptPaused, acceptOutcome]);
+
+      const unlinkPromise = changeManualAccountLink(
+        acceptWaiterDb,
+        raceAdminActor,
+        Number(gwsRaceAcc.id),
+        raceAdminId,
+        "unlink",
+        { identitySystem: "keycloak", systems: raceConfig.systems, clock },
+      ).finally(() => {
+        acceptWaiterSettled = true;
+      });
+      const unlinkOutcome = Promise.allSettled([unlinkPromise]);
+
+      expect(
+        await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter: "self-unlink-accept-waiter",
+          blocker: "self-unlink-accept-holder",
+          settled: () => acceptWaiterSettled,
+        }),
+      ).toBe("waited");
+
+      releaseAccept();
+      expect(await acceptOutcome).toMatchObject([{ status: "fulfilled" }]);
+      expect(await unlinkOutcome).toMatchObject([
+        { status: "rejected", reason: { code: "forbidden", details: { reason: "own_account" } } },
+      ]);
+      expect(
+        (
+          await tdb.appDb
+            .selectFrom("external_account")
+            .select("person_id")
+            .where("id", "=", gwsRaceAcc.id)
+            .executeTakeFirstOrThrow()
+        ).person_id,
+      ).toBe(String(raceAdminId));
+    } finally {
+      releaseAccept();
+      await Promise.all([acceptDb.destroy(), acceptWaiterDb.destroy()]);
+    }
 
     await tdb.ownerDb
       .insertInto("drift_event")

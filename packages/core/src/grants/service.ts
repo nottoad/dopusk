@@ -8,6 +8,7 @@ import { requireAdmin } from "../auth";
 import { recalculateRequestStatuses } from "../catalog/request-status";
 import type { Clock } from "../clock";
 import { AppError } from "../errors";
+import { lockPersonSystemAccess } from "../external-accounts/snapshot-presence";
 import type { OutboxService } from "../outbox";
 import { liveSourceItemIds, type RecomputeResult, releaseSources } from "./sources";
 
@@ -115,6 +116,12 @@ export async function retryGrant(
       const previousStatus = grant.status;
       const nextStatus = grant.status === "failed" ? "pending" : "revoking";
       if (grant.status === "failed") {
+        const { system_id: systemId } = await trx
+          .selectFrom("entitlement")
+          .select("system_id")
+          .where("id", "=", grant.entitlement_id)
+          .executeTakeFirstOrThrow();
+        await lockPersonSystemAccess(trx, grant.person_id, systemId);
         try {
           await trx
             .updateTable("access_grant")

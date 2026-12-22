@@ -13,7 +13,9 @@ import {
   accountInSnapshot,
   hasAccountDirectory,
   hasSelfUnlinkBlockerInSystem,
+  hasVerifiedExternalAccountDirectory,
   isAccountMissingInSnapshot,
+  lockPersonSystemAccess,
   snapshotHasMembership,
   systemHasAccountSnapshot,
 } from "./snapshot-presence";
@@ -127,31 +129,19 @@ export async function changeManualAccountLink(
     db,
     { ...options, actor: admin, clock: options.clock ?? systemClock },
     async ({ trx, audit, clock }) => {
-      // Follow canonical lock order: person -> access_grant -> drift_event -> external_account.
-      // Self-unlink locks person FOR UPDATE so concurrent FK inserts into access_grant or
-      // outbox_task wait until the unlink commits or rolls back.
-      const personQuery = trx
+      // Follow canonical acyclic lock order: person (FOR SHARE) -> drift_event (FOR UPDATE) ->
+      // external_account (FOR UPDATE) -> leaf advisory lock lockPersonSystemAccess(personId, systemId).
+      // person FOR SHARE conflicts with UPDATE person / mergePeople without blocking FK FOR KEY SHARE
+      // checks from outbox_task or notification inserts; leaf lockPersonSystemAccess serializes
+      // self-unlink against concurrent grant creation, failed->pending retries, and account tasks.
+      const person = await trx
         .selectFrom("person")
         .select(["id", "login", "full_name", "status", "merged_into"])
-        .where("id", "=", String(personId));
-      const person = await (isSelf
-        ? personQuery.forUpdate()
-        : personQuery.forShare()
-      ).executeTakeFirst();
+        .where("id", "=", String(personId))
+        .forShare()
+        .executeTakeFirst();
       if (isSelf && (person?.status !== "active" || person.merged_into !== null)) {
         throw ownAccountError();
-      }
-      if (isSelf && person) {
-        // Lock existing grants (including failed, which retryGrant may transition back to pending
-        // without touching person_id) before drift_event and external_account.
-        await trx
-          .selectFrom("access_grant")
-          .select("id")
-          .where("person_id", "=", person.id)
-          .where("status", "in", ["pending", "active", "revoking", "failed"])
-          .orderBy("id", "asc")
-          .forShare()
-          .execute();
       }
       if (change === "unlink") {
         // Lock open drift rows before external_account to match enforceDrift, enforceAccountDrift,
@@ -191,7 +181,7 @@ export async function changeManualAccountLink(
         }
         requireLinkableSystem(account.system_code, options.identitySystem);
         missingInSnapshot = isAccountMissingInSnapshot({
-          hasAccountDirectory: hasAccountDirectory(
+          hasAccountDirectory: hasVerifiedExternalAccountDirectory(
             account.connector_type,
             account.system_code,
             options.systems,
@@ -203,6 +193,7 @@ export async function changeManualAccountLink(
         if (!missingInSnapshot) {
           throw ownAccountError();
         }
+        await lockPersonSystemAccess(trx, person.id, account.system_id);
         if (await hasSelfUnlinkBlockerInSystem(trx, person.id, account.system_id)) {
           throw ownAccountError();
         }

@@ -12,14 +12,41 @@ const SELF_UNLINK_BLOCKING_OUTBOX_OPERATIONS = [
   "enable_account",
 ] as const;
 
+function resolveConnectorSchema(
+  connectorType: string,
+  systemCode: string,
+  systems?: readonly SystemConfig[],
+) {
+  const connection = findSystemConnection(systems, systemCode, connectorType);
+  return getConnectorSchema(connectorType, connection);
+}
+
 export function hasAccountDirectory(
   connectorType: string,
   systemCode: string,
   systems?: readonly SystemConfig[],
 ): boolean {
-  const connection = findSystemConnection(systems, systemCode, connectorType);
-  const schema = getConnectorSchema(connectorType, connection);
-  return schema?.accountDirectory === "external";
+  return resolveConnectorSchema(connectorType, systemCode, systems)?.accountDirectory !== "derived";
+}
+
+export function hasVerifiedExternalAccountDirectory(
+  connectorType: string,
+  systemCode: string,
+  systems?: readonly SystemConfig[],
+): boolean {
+  return (
+    resolveConnectorSchema(connectorType, systemCode, systems)?.accountDirectory === "external"
+  );
+}
+
+export async function lockPersonSystemAccess(
+  trx: Transaction<DB>,
+  personId: string,
+  systemId: string,
+): Promise<void> {
+  await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`dopusk.person_system_access:${personId}:${systemId}`}, 0))`.execute(
+    trx,
+  );
 }
 
 export function isAccountMissingInSnapshot(input: {

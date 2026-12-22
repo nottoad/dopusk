@@ -15,6 +15,7 @@ import { closePasswordOrdersForGrants } from "../database-password/close";
 import { AppError } from "../errors";
 import { cancelPendingGrantChanges } from "../extension/cancel";
 import type { ExtensionNotifier } from "../extension/notifications";
+import { lockPersonSystemAccess } from "../external-accounts/snapshot-presence";
 import type { OutboxService, OutboxTaskRecord } from "../outbox";
 import { type ExpiryReconcileConfig, getGrantExpiryMode, transitionExpiredGrant } from "./expiry";
 import { isEffectiveGrant } from "./mine";
@@ -421,6 +422,12 @@ export async function attachSource(
     .executeTakeFirst();
 
   if (!open) {
+    const { system_id: systemId } = await trx
+      .selectFrom("entitlement")
+      .select("system_id")
+      .where("id", "=", input.entitlementId)
+      .executeTakeFirstOrThrow();
+    await lockPersonSystemAccess(trx, input.personId, systemId);
     const grant = await trx
       .insertInto("access_grant")
       .values({

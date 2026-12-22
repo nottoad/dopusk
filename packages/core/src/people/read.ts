@@ -34,6 +34,7 @@ import { hasManualAccountLink } from "../external-accounts/manual-link";
 import {
   findSystemIdsWithSelfUnlinkBlockers,
   hasAccountDirectory,
+  hasVerifiedExternalAccountDirectory,
   isAccountMissingInSnapshot,
   snapshotHasMembership,
   systemHasAccountSnapshot,
@@ -937,6 +938,11 @@ async function loadAdminAccounts(
       inAccountSnapshot: row.snapshot_account_id !== null,
       snapshotHasMembership: row.snapshot_has_membership,
     }),
+    hasVerifiedAccountDirectory: hasVerifiedExternalAccountDirectory(
+      row.connector_type,
+      row.system_code,
+      options.systems,
+    ),
     isIdentitySystem:
       options.identitySystem !== undefined && row.system_code === options.identitySystem,
   }));
@@ -947,7 +953,11 @@ async function loadAdminAccounts(
     ? rows
         .filter((_, index) => {
           const state = rowStates[index];
-          return state?.missingInSnapshot === true && !state.isIdentitySystem;
+          return (
+            state?.missingInSnapshot === true &&
+            state.hasVerifiedAccountDirectory &&
+            !state.isIdentitySystem
+          );
         })
         .map((row) => row.system_id)
     : [];
@@ -958,13 +968,17 @@ async function loadAdminAccounts(
 
   return rows.map((row, index) => {
     const email = extractSnapshotEmail(row.snapshot_attrs);
-    const { missingInSnapshot, isIdentitySystem } = rowStates[index] ?? {
+    const { missingInSnapshot, hasVerifiedAccountDirectory, isIdentitySystem } = rowStates[
+      index
+    ] ?? {
       missingInSnapshot: false,
+      hasVerifiedAccountDirectory: false,
       isIdentitySystem: false,
     };
     const canSelfUnlink =
       canCheckSelfUnlink &&
       missingInSnapshot &&
+      hasVerifiedAccountDirectory &&
       !isIdentitySystem &&
       !blockedSelfUnlinkSystemIds.has(row.system_id);
     const directRoleKeys = directRoleKeysByRow[index] ?? [];

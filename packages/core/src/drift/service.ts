@@ -25,6 +25,7 @@ import type { Clock } from "../clock";
 import { findSystemConnection, getConnectorSchema } from "../connector-schemas";
 import { AppError } from "../errors";
 import { setExternalAccountPerson } from "../external-accounts/set-person";
+import { lockPersonSystemAccess } from "../external-accounts/snapshot-presence";
 import { insertDirectSource } from "../grants/sources";
 import { type OutboxService, type OutboxTaskRecord, outboxIdempotencyKey } from "../outbox";
 import {
@@ -469,6 +470,8 @@ async function acceptDriftAttempt(
       }
 
       const expiresAt = resolveDefaultExpiresAt(entitlement, settings, now);
+
+      await lockPersonSystemAccess(trx, person.id, entitlement.system_id);
 
       const insertedGrant = await trx
         .insertInto("access_grant")
