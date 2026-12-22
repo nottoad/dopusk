@@ -21,6 +21,7 @@ import {
   lockReferencedPeople,
 } from "../external-accounts/snapshot-presence";
 import type { OutboxService, OutboxTaskRecord } from "../outbox";
+import { revokeGrantDevices } from "./devices";
 import { type ExpiryReconcileConfig, getGrantExpiryMode, transitionExpiredGrant } from "./expiry";
 import { isEffectiveGrant } from "./mine";
 import type { GrantNotifier } from "./notifications";
@@ -49,6 +50,9 @@ export interface SourcesContext {
   };
   correlationId?: string;
   secretValues?: readonly string[];
+  // Ends a failed grant in the database alone when another open grant holds the same access:
+  // moving it to revoking would break the one-open-grant index.
+  closeRedundantFailedLocally?: boolean;
 }
 
 // What a release that leaves no source behind records on the grant.
@@ -220,6 +224,51 @@ function expiryMode(subject: Subject, ctx: SourcesContext) {
   return getGrantExpiryMode(subject.entitlement, ctx.expiry.reconcileConfig);
 }
 
+async function hasOtherOpenGrant(trx: Transaction<DB>, grant: Subject["grant"]): Promise<boolean> {
+  const other = await trx
+    .selectFrom("access_grant")
+    .select("id")
+    .where("person_id", "=", grant.person_id)
+    .where("entitlement_id", "=", grant.entitlement_id)
+    .where("status", "in", ["pending", "active", "revoking"])
+    .where("id", "!=", grant.id)
+    .executeTakeFirst();
+  return other !== undefined;
+}
+
+// Closes what waited on a grant that ends and records its revocation.
+async function settleRevocation(
+  trx: Transaction<DB>,
+  subject: Subject,
+  ctx: SourcesContext,
+  cause: ReleaseCause,
+  status: "revoking" | "revoked",
+): Promise<void> {
+  const { grant } = subject;
+  await cancelPendingGrantChanges(trx, grant.id, {
+    now: ctx.now,
+    notify: ctx.notify,
+    record: ctx.record,
+  });
+  await cancelUndeliveredItems(trx, [grant.id], RELEASED_ITEM_REASON[cause.reason], {
+    now: ctx.now,
+    record: ctx.record,
+    ...(cause.comment !== undefined ? { comment: cause.comment } : {}),
+  });
+  await ctx.record({
+    action: AUDIT_ACTION.GRANT_REVOKED,
+    objectType: AUDIT_OBJECT_TYPE.ACCESS_GRANT,
+    objectId: Number(grant.id),
+    details: {
+      ...revokedDetails(subject),
+      status,
+      reason: cause.reason,
+      ...(cause.comment !== undefined ? { comment: cause.comment } : {}),
+      ...cause.details,
+    },
+  });
+}
+
 // The grant lost its last source: it leaves the system the way its last release says.
 async function endGrant(
   trx: Transaction<DB>,
@@ -230,6 +279,17 @@ async function endGrant(
   const { grant } = subject;
   if (grant.status === "failed") {
     await closePasswordOrdersForGrants(trx, [grant.id], ctx.now);
+    // The other grant keeps the access, so no job takes it from the system.
+    if (ctx.closeRedundantFailedLocally && (await hasOtherOpenGrant(trx, grant))) {
+      await revokeGrantDevices(trx, grant.id, ctx.now);
+      await trx
+        .updateTable("access_grant")
+        .set({ status: "revoked", revoked_at: ctx.now, revoke_reason: cause.reason })
+        .where("id", "=", grant.id)
+        .execute();
+      await settleRevocation(trx, subject, ctx, cause, "revoked");
+      return { status: "revoked" };
+    }
     await trx
       .updateTable("access_grant")
       .set({ status: "revoking", revoke_reason: cause.reason })
@@ -265,28 +325,7 @@ async function endGrant(
     .where("id", "=", grant.id)
     .execute();
   const task = await enqueueSync(ctx, trx, grant.id, "revoking", grant.expires_at);
-  await cancelPendingGrantChanges(trx, grant.id, {
-    now: ctx.now,
-    notify: ctx.notify,
-    record: ctx.record,
-  });
-  await cancelUndeliveredItems(trx, [grant.id], RELEASED_ITEM_REASON[cause.reason], {
-    now: ctx.now,
-    record: ctx.record,
-    ...(cause.comment !== undefined ? { comment: cause.comment } : {}),
-  });
-  await ctx.record({
-    action: AUDIT_ACTION.GRANT_REVOKED,
-    objectType: AUDIT_OBJECT_TYPE.ACCESS_GRANT,
-    objectId: Number(grant.id),
-    details: {
-      ...revokedDetails(subject),
-      status: "revoking",
-      reason: cause.reason,
-      ...(cause.comment !== undefined ? { comment: cause.comment } : {}),
-      ...cause.details,
-    },
-  });
+  await settleRevocation(trx, subject, ctx, cause, "revoking");
   return { status: "revoking", task };
 }
 

@@ -1,11 +1,16 @@
-import { type AppConfig, type ReconcileMode, type SystemConfig, systemClock } from "@dopusk/config";
+import {
+  type AppConfig,
+  type ReconcileMode,
+  redactSecrets,
+  type SystemConfig,
+  systemClock,
+} from "@dopusk/config";
 import type { DB, DopuskDatabase } from "@dopusk/db";
 import { type Selectable, sql, type Transaction } from "kysely";
 import type { Actor } from "../actor";
 import {
   AUDIT_ACTION,
   AUDIT_OBJECT_TYPE,
-  type AuditLogger,
   audit,
   flushTransactionAuditLogs,
 } from "../audit";
@@ -17,7 +22,7 @@ import {
   ExtensionBusyError,
   type ExtensionNotifier,
 } from "../extension";
-import type { OutboxService } from "../outbox";
+import type { OutboxService, WorkerLogger } from "../outbox";
 import { resolveEffectiveReconcileMode } from "../reconcile/mode";
 import { revokeGrantDevices } from "./devices";
 import { type GrantNotifier, notifyGrantRevoked } from "./notifications";
@@ -32,7 +37,7 @@ export interface ExpiryReconcileConfig extends Pick<AppConfig, "reconcileCeiling
 export interface ExpiryRunOptions {
   clock?: Clock;
   correlationId?: string;
-  logger?: AuditLogger;
+  logger?: WorkerLogger;
   secretValues?: readonly string[];
   outbox: OutboxService;
   notify?: ExtensionNotifier & GrantNotifier;
@@ -194,6 +199,7 @@ async function releaseDueSources(
         expiry: { reconcileConfig: options.reconcileConfig, notify: options.notify },
         correlationId,
         secretValues: options.secretValues,
+        closeRedundantFailedLocally: true,
       },
     );
   }
@@ -369,10 +375,32 @@ export async function expireGrants(
     .orderBy("id", "asc")
     .execute();
   let transitioned = 0;
-  for (const candidate of bundleCandidates) {
-    if (await expireSingleBundleGrant(db, candidate.id, now, correlationId, options)) {
-      transitioned += 1;
+  let failure: { error: unknown } | undefined;
+  // A candidate that cannot expire must not keep the ones after it; the run still fails.
+  const expire = async (
+    candidate: { bundleGrantId: string } | { grantId: string },
+    run: () => Promise<boolean>,
+  ) => {
+    try {
+      if (await run()) {
+        transitioned += 1;
+      }
+    } catch (error) {
+      failure ??= { error };
+      options.logger?.error("grant expiry failed", {
+        ...candidate,
+        correlationId,
+        error: redactSecrets(
+          error instanceof Error ? error.message : String(error),
+          options.secretValues ?? [],
+        ),
+      });
     }
+  };
+  for (const candidate of bundleCandidates) {
+    await expire({ bundleGrantId: candidate.id }, () =>
+      expireSingleBundleGrant(db, candidate.id, now, correlationId, options),
+    );
   }
 
   // The grant ends when its effective expiry passes; a source that ends earlier leaves the rest.
@@ -397,9 +425,12 @@ export async function expireGrants(
     .execute();
 
   for (const candidate of candidates) {
-    if (await expireSingleGrant(db, candidate.id, now, correlationId, options)) {
-      transitioned += 1;
-    }
+    await expire({ grantId: candidate.id }, () =>
+      expireSingleGrant(db, candidate.id, now, correlationId, options),
+    );
+  }
+  if (failure) {
+    throw failure.error;
   }
 
   return { scanned: bundleCandidates.length + candidates.length, transitioned };

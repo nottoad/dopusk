@@ -1110,4 +1110,233 @@ describe("access packages", () => {
     ).toEqual(before);
     await assertInvariants();
   }, 60_000);
+
+  it.each([
+    ["manual", "pending"],
+    ["expired", "active"],
+    ["manual", "revoking"],
+  ] as const)(
+    "ends a failed component locally when its package is %s and a %s grant holds the access",
+    async (ending, heldBy) => {
+      const start = clock.now().getTime();
+      const termEnd = new Date(start + DAY);
+      const bundle = await newBundle([
+        { entitlementId: Number(shared) },
+        { entitlementId: Number(parent) },
+      ]);
+      const personId = String((await createPerson("stranded")).personId);
+      const request = await approvedRequest(personId, bundle, termEnd);
+      const granted = await tdb.appDb
+        .transaction()
+        .execute((trx) => activateBundle(trx, request, sourcesContext(trx)));
+      const redundant = (await grantOf(personId, shared)).id;
+      const only = (await grantOf(personId, parent)).id;
+      await tdb.ownerDb
+        .updateTable("access_grant")
+        .set({ status: "failed" })
+        .where("id", "in", [redundant, only])
+        .execute();
+      await tdb.ownerDb
+        .updateTable("request_item")
+        .set({ status: "failed" })
+        .where("request_id", "=", request.requestId)
+        .execute();
+
+      const holding = await directGrant(personId, shared);
+      if (heldBy === "revoking") {
+        await tdb.ownerDb
+          .updateTable("access_grant_source")
+          .set({ released_at: clock.now(), release_reason: "manual" })
+          .where("grant_id", "=", holding)
+          .execute();
+      }
+      await tdb.ownerDb
+        .updateTable("access_grant")
+        .set({ status: heldBy })
+        .where("id", "=", holding)
+        .execute();
+      const holdingSources = await liveSources(holding);
+
+      // Another person's access to the second component: it neither holds this one nor waits.
+      const bystander = String((await createPerson("bystander")).personId);
+      const dated = await directGrant(bystander, parent);
+      await tdb.ownerDb
+        .updateTable("access_grant")
+        .set({ expires_at: termEnd })
+        .where("id", "=", dated)
+        .execute();
+      await tdb.ownerDb
+        .updateTable("access_grant_source")
+        .set({ expires_at: termEnd })
+        .where("grant_id", "=", dated)
+        .execute();
+
+      await tdb.ownerDb
+        .insertInto("vpn_device")
+        .values({
+          grant_id: redundant,
+          person_id: personId,
+          system_id: systemId,
+          endpoint: "group:pkg-shared",
+          protocol: "wireguard",
+          name: "Laptop",
+          origin: "imported",
+          public_key: `${redundant.padStart(42, "A")}A=`,
+          address: `10.8.${Number(redundant) % 250}.2`,
+        })
+        .execute();
+      const change = await tdb.ownerDb
+        .insertInto("request")
+        .values({
+          kind: "access",
+          author_id: String(admin.personId),
+          beneficiary_id: personId,
+          justification: "Not needed",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await tdb.ownerDb
+        .insertInto("request_item")
+        .values({
+          request_id: change.id,
+          entitlement_id: shared,
+          kind: "revocation",
+          grant_id: redundant,
+          peer_approval: true,
+        })
+        .execute();
+      const tasksOf = (grantId: string) =>
+        tdb.appDb
+          .selectFrom("outbox_task")
+          .select("id")
+          .where("grant_id", "=", grantId)
+          .execute();
+      const tasksBefore = await tasksOf(redundant);
+
+      if (ending === "manual") {
+        await revokeBundleGrant(
+          tdb.appDb,
+          admin,
+          Number(granted.bundleGrantId),
+          { comment: "Role changed" },
+          revokeOptions(),
+        );
+      } else {
+        try {
+          clock.set(new Date(start + 2 * DAY).toISOString());
+          await expireGrants(tdb.appDb, { clock, outbox, reconcileConfig });
+        } finally {
+          clock.set(new Date(start).toISOString());
+        }
+      }
+
+      expect(await bundleGrantRow(granted.bundleGrantId)).toMatchObject({
+        status: "revoked",
+        revoke_reason: ending,
+      });
+      expect(await grantOf(bystander, parent)).toMatchObject({
+        status: ending === "expired" ? "revoking" : "active",
+      });
+      expect(
+        await tdb.appDb
+          .selectFrom("access_grant")
+          .select(["id", "status", "revoke_reason"])
+          .where("id", "in", [redundant, only, holding])
+          .execute(),
+      ).toEqual(
+        expect.arrayContaining([
+          { id: redundant, status: "revoked", revoke_reason: ending },
+          { id: only, status: "revoking", revoke_reason: ending },
+          { id: holding, status: heldBy, revoke_reason: null },
+        ]),
+      );
+      expect(await liveSources(redundant)).toEqual([]);
+      expect(await liveSources(holding)).toEqual(holdingSources);
+      expect(await tasksOf(redundant)).toEqual(tasksBefore);
+      expect(await tasksOf(holding)).toEqual([]);
+      expect(await revokingTasks(only)).toHaveLength(1);
+
+      const device = await tdb.appDb
+        .selectFrom("vpn_device")
+        .select("revoked_at")
+        .where("grant_id", "=", redundant)
+        .executeTakeFirstOrThrow();
+      expect(device.revoked_at).not.toBeNull();
+      const component = request.components.find((item) => item.entitlementId === shared);
+      expect(
+        await tdb.appDb
+          .selectFrom("request_item")
+          .select(["status", "cancel_reason"])
+          .where("id", "=", component?.requestItemId ?? "")
+          .executeTakeFirstOrThrow(),
+      ).toEqual({
+        status: "cancelled",
+        cancel_reason: ending === "expired" ? "term_passed" : "grant_revoked",
+      });
+      expect(
+        await tdb.appDb
+          .selectFrom("request_item")
+          .select(["status", "cancel_reason"])
+          .where("request_id", "=", change.id)
+          .executeTakeFirstOrThrow(),
+      ).toEqual({ status: "cancelled", cancel_reason: "grant_revoked" });
+
+      const revocations = await tdb.appDb
+        .selectFrom("audit_event")
+        .select("details")
+        .where("action", "=", "grant.revoked")
+        .where("object_id", "=", redundant)
+        .execute();
+      expect(revocations.map((row) => row.details)).toEqual([
+        expect.objectContaining({ status: "revoked", reason: ending }),
+      ]);
+      const closing = await tdb.appDb
+        .selectFrom("audit_event")
+        .select("details")
+        .where("action", "=", "bundle_grant.revoked")
+        .where("object_id", "=", granted.bundleGrantId)
+        .executeTakeFirstOrThrow();
+      expect(closing.details).toMatchObject({
+        grants: expect.arrayContaining([
+          { grantId: Number(redundant), status: "revoked" },
+          { grantId: Number(only), status: "revoking" },
+        ]),
+      });
+      await assertInvariants();
+    },
+    60_000,
+  );
+
+  it("expires the packages after one that cannot be closed and still reports the failure", async () => {
+    const start = clock.now().getTime();
+    const bundle = await newBundle([{ entitlementId: Number(shared) }]);
+    const stuckPerson = String((await createPerson("stuck")).personId);
+    const nextPerson = String((await createPerson("next")).personId);
+    const stuck = await grantBundle(stuckPerson, bundle, new Date(start + DAY));
+    const next = await grantBundle(nextPerson, bundle, new Date(start + DAY));
+    const stuckGrant = (await grantOf(stuckPerson, shared)).id;
+    const failure = new Error("The queue rejected the job");
+    const failing: OutboxService = {
+      enqueue: (trx, task) =>
+        "grantId" in task && task.grantId === stuckGrant
+          ? Promise.reject(failure)
+          : outbox.enqueue(trx, task),
+    };
+
+    try {
+      clock.set(new Date(start + 2 * DAY).toISOString());
+      await expect(
+        expireGrants(tdb.appDb, { clock, outbox: failing, reconcileConfig }),
+      ).rejects.toBe(failure);
+    } finally {
+      clock.set(new Date(start).toISOString());
+    }
+    expect(await bundleGrantRow(stuck.bundleGrantId)).toMatchObject({ status: "active" });
+    expect(await bundleGrantRow(next.bundleGrantId)).toMatchObject({
+      status: "revoked",
+      revoke_reason: "expired",
+    });
+    expect(await grantOf(nextPerson, shared)).toMatchObject({ status: "revoking" });
+    await assertInvariants();
+  }, 60_000);
 });

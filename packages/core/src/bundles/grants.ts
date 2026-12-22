@@ -357,7 +357,7 @@ export async function closeBundleGrant(
     const released = await releaseSources(
       trx,
       { grantId, scope: { bundleGrantId: row.id }, cause },
-      ctx,
+      { ...ctx, closeRedundantFailedLocally: true },
     );
     grants.push({ grantId: Number(grantId), status: released.status });
   }

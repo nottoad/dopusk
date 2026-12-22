@@ -9,6 +9,7 @@ import { audit } from "../../src/audit";
 import { getConnectorSchema } from "../../src/connector-schemas";
 import { decideRequestItemWithExtension, requestExtension } from "../../src/extension";
 import {
+  closeGrant,
   executeSyncGrant,
   expireGrants,
   requestGrantLevelChange,
@@ -854,6 +855,25 @@ describe("grant sources", () => {
     );
     expect(await grantRow(reviewedGrant)).toMatchObject({ status: "revoking" });
     expect(await liveSources(reviewedGrant)).toEqual([]);
+    await assertInvariants();
+  }, 60_000);
+
+  it("still refuses to close a failed grant by hand while another grant holds the access", async () => {
+    const holder = await createHolder();
+    const terms = { level: "developer", expiresAt: null };
+    const failed = await directGrant(holder.personId, enforced, terms);
+    await tdb.appDb
+      .updateTable("access_grant")
+      .set({ status: "failed" })
+      .where("id", "=", failed)
+      .execute();
+    await directGrant(holder.personId, enforced, terms);
+
+    await expect(
+      closeGrant(tdb.appDb, admin, Number(failed), { clock, outbox }),
+    ).rejects.toMatchObject({ code: "conflict", details: { reason: "open_grant_exists" } });
+    expect(await grantRow(failed)).toMatchObject({ status: "failed" });
+    expect(await liveSources(failed)).toHaveLength(1);
     await assertInvariants();
   }, 60_000);
 });
