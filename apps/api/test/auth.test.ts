@@ -110,6 +110,7 @@ async function signInViaKeycloak(opts: {
   password: string;
   acceptLanguage?: string;
   provider?: string;
+  headers?: Record<string, string>;
 }): Promise<OidcSignInResult> {
   const appJar = new CookieJar();
   const kcJar = new CookieJar();
@@ -117,6 +118,7 @@ async function signInViaKeycloak(opts: {
   const initRes = await fetch(`${opts.appBaseUrl}/api/auth/sign-in/social`, {
     method: "POST",
     headers: {
+      ...opts.headers,
       "content-type": "application/json",
       origin: opts.appBaseUrl,
     },
@@ -162,6 +164,7 @@ async function signInViaKeycloak(opts: {
   }
 
   const callbackHeaders: Record<string, string> = {
+    ...opts.headers,
     cookie: appJar.header(),
   };
   if (opts.acceptLanguage) {
@@ -568,6 +571,7 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
     secondRequire?: { claim: string; anyOf: string[] };
     bootstrapAdmin?: string;
     nameFormat?: "lastFirst" | "firstLast";
+    sessionLifetime?: string;
   }) {
     const primaryIssuer = opts.workspaceIssuer ?? opts.customIssuer;
     const providers = [
@@ -620,7 +624,7 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
       {
         profile: "api",
         yaml: [
-          `auth: { providers: ${JSON.stringify(providers)} }`,
+          `auth: ${JSON.stringify({ providers, sessionLifetime: opts.sessionLifetime })}`,
           "systems:",
           "  - code: keycloak",
           "    name: Keycloak",
@@ -647,6 +651,7 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
     bootstrapAdmin?: string;
     nameFormat?: "lastFirst" | "firstLast";
     database?: TestDatabase;
+    sessionLifetime?: string;
   }) {
     const database = opts.database ?? testDb;
     await setRegistration(opts.registration, opts.allowedDomains, database.ownerDb);
@@ -664,6 +669,7 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
         secondRequire: opts.secondRequire,
         bootstrapAdmin: opts.bootstrapAdmin,
         nameFormat: opts.nameFormat,
+        sessionLifetime: opts.sessionLifetime,
       });
       const capturedLogs: string[] = [];
       const logger = {
@@ -695,7 +701,7 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
               return { ok: true, personId: actor.personId };
             }),
       });
-      return { app, auth, config, capturedLogs };
+      return { app, handle: app.handle, auth, config, capturedLogs };
     });
   }
 
@@ -3736,6 +3742,191 @@ describe("OIDC sign-in, matching, registration modes, and route guards", () => {
       }
     } finally {
       await Promise.all([primaryProvider.stop(), secondaryProvider.stop()]);
+    }
+  }, 60_000);
+
+  async function signInNewUser(
+    baseUrl: string,
+    username: string,
+    headers?: Record<string, string>,
+  ) {
+    await createKeycloakUser(kc, {
+      username,
+      email: `${username}@example.com`,
+      emailVerified: true,
+      firstName: "Session",
+      lastName: username,
+    });
+    const signIn = await signInViaKeycloak({
+      appBaseUrl: baseUrl,
+      username,
+      password: TEST_USER_PASSWORD,
+      headers,
+    });
+    expect(signIn.hasSessionCookie).toBe(true);
+    const user = await ownerDb
+      .selectFrom("auth_user")
+      .select(["id"])
+      .where("email", "=", `${username}@example.com`)
+      .executeTakeFirstOrThrow();
+    return { cookieHeader: signIn.cookieHeader, userId: user.id };
+  }
+
+  async function sessionsOf(userId: string) {
+    return ownerDb
+      .selectFrom("auth_session")
+      .select(["ip_address", "expires_at"])
+      .where("user_id", "=", userId)
+      .execute();
+  }
+
+  async function makeAdmin(userId: string) {
+    await ownerDb
+      .updateTable("auth_user")
+      .set({ role: "admin" })
+      .where("id", "=", userId)
+      .execute();
+  }
+
+  it("ends every session on Block sign-in and keeps the old cookie dead after unblocking", async () => {
+    const srv = await startTestServer({ registration: "open" });
+    try {
+      const admin = await signInNewUser(srv.baseUrl, "blockadmin");
+      const blocked = await signInNewUser(srv.baseUrl, "blockedcookie");
+      await makeAdmin(admin.userId);
+      const get = (path: string) =>
+        fetch(`${srv.baseUrl}${path}`, { headers: { cookie: blocked.cookieHeader } });
+      const change = async (action: "ban" | "unban", body: Record<string, string>) => {
+        const res = await fetch(`${srv.baseUrl}/api/admin/users/${blocked.userId}/${action}`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            cookie: admin.cookieHeader,
+            origin: srv.baseUrl,
+          },
+          body: JSON.stringify(body),
+        });
+        expect(res.status).toBe(200);
+      };
+      const expectSignedOut = async () => {
+        expect(await (await get("/api/auth/get-session")).json()).toBeNull();
+        expect((await get("/api/me")).status).toBe(401);
+      };
+
+      expect((await get("/api/me")).status).toBe(200);
+      await change("ban", { reason: "policy" });
+      expect(await sessionsOf(blocked.userId)).toHaveLength(0);
+      await expectSignedOut();
+      await change("unban", {});
+      await expectSignedOut();
+    } finally {
+      await srv.stop();
+    }
+  }, 60_000);
+
+  it("never moves the session deadline when auth.sessionLifetime exceeds a day", async () => {
+    const srv = await startTestServer({ registration: "open", sessionLifetime: "72h" });
+    try {
+      const user = await signInNewUser(srv.baseUrl, "fixeddeadline");
+      // better-auth reads the wall clock, not the injected one.
+      const oneHourLeft = new Date(Date.now() + 3_600_000);
+      await ownerDb
+        .updateTable("auth_session")
+        .set({ expires_at: oneHourLeft })
+        .where("user_id", "=", user.userId)
+        .execute();
+
+      for (const path of ["/api/me", "/api/auth/get-session"]) {
+        const res = await fetch(`${srv.baseUrl}${path}`, {
+          headers: { cookie: user.cookieHeader },
+        });
+        expect(res.status).toBe(200);
+        expect((await sessionsOf(user.userId)).map((row) => row.expires_at)).toEqual([oneHourLeft]);
+      }
+    } finally {
+      await srv.stop();
+    }
+  }, 60_000);
+
+  it("closes the unused profile update and user list routes of better-auth", async () => {
+    const srv = await startTestServer({ registration: "open" });
+    try {
+      const admin = await signInNewUser(srv.baseUrl, "closedroutes");
+      // The user list answers only an administrator while it is open.
+      await makeAdmin(admin.userId);
+      const userName = async () =>
+        (
+          await ownerDb
+            .selectFrom("auth_user")
+            .select("name")
+            .where("id", "=", admin.userId)
+            .executeTakeFirstOrThrow()
+        ).name;
+      const nameBefore = await userName();
+
+      const renamed = await fetch(`${srv.baseUrl}/api/auth/update-user`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: admin.cookieHeader,
+          origin: srv.baseUrl,
+        },
+        body: JSON.stringify({ name: "Renamed By Self" }),
+      });
+      expect(renamed.status).toBe(404);
+      expect(await userName()).toBe(nameBefore);
+
+      const listed = await fetch(`${srv.baseUrl}/api/auth/admin/list-users`, {
+        headers: { cookie: admin.cookieHeader },
+      });
+      expect(listed.status).toBe(404);
+    } finally {
+      await srv.stop();
+    }
+  }, 60_000);
+
+  it("gives better-auth the client address dopusk trusts, for sessions and the sign-in limit", async () => {
+    const srv = await startTestServer({ registration: "open" });
+    try {
+      // The library turns its limit on only under NODE_ENV=production.
+      (await srv.auth.$context).rateLimit.enabled = true;
+
+      let spoofed = 0;
+      const spoof = () => {
+        spoofed += 1;
+        return `203.0.113.${spoofed}`;
+      };
+      // The proxy appends the address it saw; whatever the client sent stays to the left of it.
+      const viaProxy = (client: string) => ({
+        "x-forwarded-for": `198.51.100.9, ${client}`,
+        "x-dopusk-client-ip": spoof(),
+      });
+      const startRequest = (headers: Record<string, string>) =>
+        new Request(`${srv.baseUrl}/api/auth/sign-in/social`, {
+          method: "POST",
+          headers: { ...headers, "content-type": "application/json", origin: srv.baseUrl },
+          body: JSON.stringify({ provider: "keycloak", callbackURL: "/" }),
+        });
+      const attempts = async (send: () => Promise<Response>) => {
+        const statuses: number[] = [];
+        for (let i = 0; i < 4; i += 1) statuses.push((await send()).status);
+        return statuses;
+      };
+
+      const user = await signInNewUser(srv.baseUrl, "behindproxy", viaProxy("192.0.2.1"));
+      expect((await sessionsOf(user.userId)).map((row) => row.ip_address)).toEqual(["192.0.2.1"]);
+
+      expect(await attempts(() => fetch(startRequest(viaProxy("192.0.2.2"))))).toEqual([
+        200, 200, 200, 429,
+      ]);
+      expect((await fetch(startRequest(viaProxy("192.0.2.3")))).status).toBe(200);
+
+      // Without a connection or proxy address the client's own copy of the header must not count.
+      expect(
+        await attempts(() => srv.handle(startRequest({ "x-dopusk-client-ip": spoof() }))),
+      ).toEqual([200, 200, 200, 429]);
+    } finally {
+      await srv.stop();
     }
   }, 60_000);
 });

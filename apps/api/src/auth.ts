@@ -47,6 +47,10 @@ import type { ErrorLogger } from "./http/errors";
 
 const SAFE_IP_ADDRESS_RE = /^[0-9a-fA-F:.]{2,45}$/;
 
+// Carries the client address dopusk resolved to better-auth, which would otherwise apply its own
+// proxy rules. The route that forwards a request to the library overwrites any caller's value.
+export const INTERNAL_CLIENT_IP_HEADER = "x-dopusk-client-ip";
+
 type GithubProvider = Extract<AppConfig["auth"]["providers"][number], { type: "github" }>;
 
 const SESSION_DENIED_MESSAGES = {
@@ -276,6 +280,8 @@ export const DISABLED_ADMIN_PATHS = [
   "/revoke-other-sessions",
   "/link-social",
   "/unlink-account",
+  "/update-user",
+  "/admin/list-users",
 ];
 
 interface PendingSignInContext {
@@ -553,6 +559,9 @@ export function createApiAuth(options: CreateApiAuthOptions) {
       enabled: false,
     },
     disabledPaths: DISABLED_ADMIN_PATHS,
+    advanced: {
+      ipAddress: { ipAddressHeaders: [INTERNAL_CLIENT_IP_HEADER] },
+    },
     logger: {
       level: "warn",
       log: (level, message, ...args) => {
@@ -575,6 +584,7 @@ export function createApiAuth(options: CreateApiAuthOptions) {
     },
     session: {
       expiresIn: sessionExpiresInSeconds,
+      disableSessionRefresh: true,
       modelName: "auth_session",
       fields: {
         expiresAt: "expires_at",
