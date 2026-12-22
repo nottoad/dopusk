@@ -976,7 +976,10 @@ describe("Keycloak connector client behavior", () => {
           return new Response(
             JSON.stringify(
               pageOf(
-                [{ id: "r-1", name: "app-viewer" }, { id: "r-2", name: "realm-admin-custom" }],
+                [
+                  { id: "r-1", name: "app-viewer" },
+                  { id: "r-2", name: "realm-admin-custom" },
+                ],
                 searchParams,
               ),
             ),
