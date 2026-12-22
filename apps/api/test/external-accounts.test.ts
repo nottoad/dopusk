@@ -403,3 +403,129 @@ test("exposes missingInSnapshot and identitySystem on person card and allows unl
     },
   ]);
 });
+
+test("exposes canSelfUnlink on admin's own card and allows self-unlink only for missing non-identity accounts without open grants or queued tasks", async () => {
+  const inserted = await db
+    .insertInto("external_account")
+    .values([
+      {
+        system_id: githubId,
+        external_id: "gh-admin-missing",
+        login: "admin-gh-missing",
+        person_id: String(adminId),
+        created_by_dopusk: true,
+      },
+      {
+        system_id: keycloakId,
+        external_id: "kc-admin-missing",
+        login: "admin-kc-missing",
+        person_id: String(adminId),
+        created_by_dopusk: true,
+      },
+    ])
+    .returning(["id", "external_id"])
+    .execute();
+
+  const ghAdminMissingId = inserted.find((row) => row.external_id === "gh-admin-missing")?.id ?? "";
+  const kcAdminMissingId = inserted.find((row) => row.external_id === "kc-admin-missing")?.id ?? "";
+
+  // Revoked grant does not block self-unlink
+  const revokedGrant = await db
+    .insertInto("access_grant")
+    .values({
+      person_id: String(adminId),
+      entitlement_id: String(entitlementId),
+      status: "revoked",
+      origin: "import",
+      valid_from: clock.now(),
+      revoked_at: clock.now(),
+      revoke_reason: "manual",
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+
+  // Active grant blocks self-unlink via API and hides canSelfUnlink
+  const activeGrant = await db
+    .insertInto("access_grant")
+    .values({
+      person_id: String(adminId),
+      entitlement_id: String(entitlementId),
+      status: "active",
+      origin: "import",
+      valid_from: clock.now(),
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+
+  const blockedCard = personCardSchema.parse(
+    await (await request(`/api/people/${adminId}`)).json(),
+  );
+  const blockedGh = blockedCard.accounts?.find((acc) => acc.externalId === "gh-admin-missing");
+  expect(blockedGh).toMatchObject({ missingInSnapshot: true });
+  expect(blockedGh?.canSelfUnlink).toBeUndefined();
+
+  const blockedDelete = await request(
+    `${base}/${ghAdminMissingId}/link?personId=${adminId}`,
+    "DELETE",
+  );
+  expect(blockedDelete.status).toBe(403);
+  expect(await blockedDelete.json()).toMatchObject({ details: { reason: "own_account" } });
+
+  await db.deleteFrom("access_grant").where("id", "=", activeGrant.id).execute();
+
+  // Identity system own missing account -> 403 identity_system_manual_link
+  const idpDelete = await request(`${base}/${kcAdminMissingId}/link?personId=${adminId}`, "DELETE");
+  expect(idpDelete.status).toBe(403);
+  expect(await idpDelete.json()).toMatchObject({
+    details: { reason: "identity_system_manual_link" },
+  });
+
+  // Foreign account with admin's own personId -> 403 own_account (no 409 leak)
+  const foreignDelete = await request(
+    `${base}/${ids.get("gh-taken")}/link?personId=${adminId}`,
+    "DELETE",
+  );
+  expect(foreignDelete.status).toBe(403);
+  expect(await foreignDelete.json()).toMatchObject({ details: { reason: "own_account" } });
+
+  // Clean state (only revoked grant remains): GET /api/people/:adminId exposes canSelfUnlink: true
+  const ownCard = personCardSchema.parse(await (await request(`/api/people/${adminId}`)).json());
+  const ownByExtId = new Map(ownCard.accounts?.map((acc) => [acc.externalId, acc]));
+  expect(ownByExtId.get("gh-admin-missing")).toMatchObject({
+    missingInSnapshot: true,
+    canSelfUnlink: true,
+  });
+  expect(ownByExtId.get("kc-admin-missing")).toMatchObject({
+    missingInSnapshot: true,
+    identitySystem: true,
+  });
+  expect(ownByExtId.get("kc-admin-missing")?.canSelfUnlink).toBeUndefined();
+
+  // DELETE succeeds with 200 { id } and writes audit with method: "manual_missing"
+  const selfDelete = await request(
+    `${base}/${ghAdminMissingId}/link?personId=${adminId}`,
+    "DELETE",
+  );
+  expect(selfDelete.status).toBe(200);
+  expect(await selfDelete.json()).toEqual({ id: Number(ghAdminMissingId) });
+
+  const afterCard = personCardSchema.parse(await (await request(`/api/people/${adminId}`)).json());
+  expect(afterCard.accounts?.map((acc) => acc.externalId)).toEqual(["kc-admin-missing"]);
+
+  const selfAudit = await db
+    .selectFrom("audit_event")
+    .select(["action", "actor_id", "details"])
+    .where("object_type", "=", "external_account")
+    .where("object_id", "=", ghAdminMissingId)
+    .where("action", "=", "external_account.unlinked")
+    .execute();
+  expect(selfAudit).toMatchObject([
+    {
+      action: "external_account.unlinked",
+      actor_id: String(adminId),
+      details: { method: "manual_missing", personId: adminId },
+    },
+  ]);
+
+  await db.deleteFrom("access_grant").where("id", "=", revokedGrant.id).execute();
+});

@@ -12,6 +12,7 @@ import { setExternalAccountPerson, unlinkExternalAccount } from "./set-person";
 import {
   accountInSnapshot,
   hasAccountDirectory,
+  hasSelfUnlinkBlockerInSystem,
   isAccountMissingInSnapshot,
   snapshotHasMembership,
   systemHasAccountSnapshot,
@@ -103,6 +104,12 @@ async function currentAccount(trx: Transaction<DB>, id: number) {
   return account;
 }
 
+function ownAccountError(): AppError {
+  return new AppError("forbidden", "Cannot change your own account link", {
+    reason: "own_account",
+  });
+}
+
 export async function changeManualAccountLink(
   db: DopuskDatabase,
   actor: Actor | null,
@@ -112,10 +119,9 @@ export async function changeManualAccountLink(
   options: ManualAccountLinkOptions,
 ): Promise<{ id: number }> {
   const admin = requireAdmin(actor);
-  if (admin.personId === personId) {
-    throw new AppError("forbidden", "Cannot change your own account link", {
-      reason: "own_account",
-    });
+  const isSelf = admin.personId === personId;
+  if (isSelf && change === "link") {
+    throw ownAccountError();
   }
   return auditedTransaction(
     db,
@@ -124,10 +130,13 @@ export async function changeManualAccountLink(
       // Lock person before external_account to match snapshot, member import, and offboarding.
       const person = await trx
         .selectFrom("person")
-        .select(["id", "login", "full_name", "status"])
+        .select(["id", "login", "full_name", "status", "merged_into"])
         .where("id", "=", String(personId))
         .forShare()
         .executeTakeFirst();
+      if (isSelf && (person?.status !== "active" || person.merged_into !== null)) {
+        throw ownAccountError();
+      }
       const account = await currentAccount(trx, accountId);
       let auditMethod: "manual" | "manual_missing" = "manual";
       let missingInSnapshot = false;
@@ -141,6 +150,28 @@ export async function changeManualAccountLink(
         if (!account.in_snapshot || account.login === null || account.disabled_at !== null) {
           throw new AppError("not_found", "External account not found in the snapshot");
         }
+      } else if (isSelf) {
+        if (!person || account.person_id !== String(personId)) {
+          throw ownAccountError();
+        }
+        requireLinkableSystem(account.system_code, options.identitySystem);
+        missingInSnapshot = isAccountMissingInSnapshot({
+          hasAccountDirectory: hasAccountDirectory(
+            account.connector_type,
+            account.system_code,
+            options.systems,
+          ),
+          systemHasAccountSnapshot: account.system_has_account_snapshot,
+          inAccountSnapshot: Boolean(account.in_snapshot),
+          snapshotHasMembership: account.snapshot_has_membership,
+        });
+        if (!missingInSnapshot) {
+          throw ownAccountError();
+        }
+        if (await hasSelfUnlinkBlockerInSystem(trx, person.id, account.system_id)) {
+          throw ownAccountError();
+        }
+        auditMethod = "manual_missing";
       } else {
         requireLinkableSystem(account.system_code, options.identitySystem);
         const { manual } = await trx

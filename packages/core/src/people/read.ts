@@ -32,6 +32,7 @@ import type { Clock } from "../clock";
 import { AppError } from "../errors";
 import { hasManualAccountLink } from "../external-accounts/manual-link";
 import {
+  findSystemIdsWithSelfUnlinkBlockers,
   hasAccountDirectory,
   isAccountMissingInSnapshot,
   snapshotHasMembership,
@@ -856,7 +857,9 @@ async function loadAdminAuthUser(
 async function loadAdminAccounts(
   db: PeopleDb,
   personId: string,
-  options: Pick<PersonCardOptions, "systems" | "identitySystem">,
+  options: Pick<PersonCardOptions, "systems" | "identitySystem"> & {
+    readonly canSelfUnlinkPerson?: boolean;
+  },
 ): Promise<NonNullable<PersonCard["accounts"]>> {
   const rows = await db
     .selectFrom("external_account")
@@ -923,9 +926,8 @@ async function loadAdminAccounts(
     }
   }
 
-  return rows.map((row, index) => {
-    const email = extractSnapshotEmail(row.snapshot_attrs);
-    const missingInSnapshot = isAccountMissingInSnapshot({
+  const rowStates = rows.map((row) => ({
+    missingInSnapshot: isAccountMissingInSnapshot({
       hasAccountDirectory: hasAccountDirectory(
         row.connector_type,
         row.system_code,
@@ -934,9 +936,37 @@ async function loadAdminAccounts(
       systemHasAccountSnapshot: row.system_has_account_snapshot,
       inAccountSnapshot: row.snapshot_account_id !== null,
       snapshotHasMembership: row.snapshot_has_membership,
-    });
-    const isIdentitySystem =
-      options.identitySystem !== undefined && row.system_code === options.identitySystem;
+    }),
+    isIdentitySystem:
+      options.identitySystem !== undefined && row.system_code === options.identitySystem,
+  }));
+
+  const canCheckSelfUnlink =
+    options.canSelfUnlinkPerson === true && options.identitySystem !== undefined;
+  const selfUnlinkCandidateSystemIds = canCheckSelfUnlink
+    ? rows
+        .filter((_, index) => {
+          const state = rowStates[index];
+          return state !== undefined && state.missingInSnapshot && !state.isIdentitySystem;
+        })
+        .map((row) => row.system_id)
+    : [];
+  const blockedSelfUnlinkSystemIds =
+    selfUnlinkCandidateSystemIds.length > 0
+      ? await findSystemIdsWithSelfUnlinkBlockers(db, personId, selfUnlinkCandidateSystemIds)
+      : new Set<string>();
+
+  return rows.map((row, index) => {
+    const email = extractSnapshotEmail(row.snapshot_attrs);
+    const { missingInSnapshot, isIdentitySystem } = rowStates[index] ?? {
+      missingInSnapshot: false,
+      isIdentitySystem: false,
+    };
+    const canSelfUnlink =
+      canCheckSelfUnlink &&
+      missingInSnapshot &&
+      !isIdentitySystem &&
+      !blockedSelfUnlinkSystemIds.has(row.system_id);
     const directRoleKeys = directRoleKeysByRow[index] ?? [];
     const catalogRoles = catalogRolesBySystemId.get(row.system_id);
     const directRoles = directRoleKeys.map((role) => ({
@@ -954,6 +984,7 @@ async function loadAdminAccounts(
       ...(row.manual_link ? { manualLink: true as const } : {}),
       ...(missingInSnapshot ? { missingInSnapshot: true as const } : {}),
       ...(isIdentitySystem ? { identitySystem: true as const } : {}),
+      ...(canSelfUnlink ? { canSelfUnlink: true as const } : {}),
       ...(directRoles.length > 0 ? { directRoles } : {}),
       createdAt: row.created_at.toISOString(),
       ...(row.disabled_at !== null ? { disabledAt: row.disabled_at.toISOString() } : {}),
@@ -1031,7 +1062,12 @@ export async function getPersonCard(
     isAdmin
       ? loadAdminAuthUser(db, person.id, (options.clock ?? systemClock).now())
       : Promise.resolve(undefined),
-    isAdmin ? loadAdminAccounts(db, person.id, options) : Promise.resolve(undefined),
+    isAdmin
+      ? loadAdminAccounts(db, person.id, {
+          ...options,
+          canSelfUnlinkPerson: isSelf && person.status === "active" && person.merged_into === null,
+        })
+      : Promise.resolve(undefined),
     isAdmin ? loadOffboardingProgress(db, person.id) : Promise.resolve(undefined),
     isAdmin ? loadOpenOffboardingPlan(db, person.id) : Promise.resolve(undefined),
     loadPersonSummaries(db, relatedPersonIds),

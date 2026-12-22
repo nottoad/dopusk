@@ -721,6 +721,15 @@ function PersonAccountsPanel({ card, me }: { card: PersonCard; me: EntityLinkVie
   );
 }
 
+function isAccountUnlinkable(
+  account: ExternalAccount,
+  viewerPersonId: number | undefined,
+): boolean {
+  if (account.identitySystem) return false;
+  if (account.personId === viewerPersonId) return Boolean(account.canSelfUnlink);
+  return Boolean(account.manualLink || account.missingInSnapshot);
+}
+
 function AccountsTable({
   accounts,
   me,
@@ -735,14 +744,7 @@ function AccountsTable({
   const { t } = useI18n();
 
   const hasUnlinkable = useMemo(
-    () =>
-      canUnlink &&
-      accounts.some(
-        (account) =>
-          !account.identitySystem &&
-          (account.manualLink || account.missingInSnapshot) &&
-          account.personId !== me?.person.id,
-      ),
+    () => canUnlink && accounts.some((account) => isAccountUnlinkable(account, me?.person.id)),
     [accounts, canUnlink, me?.person.id],
   );
 
@@ -868,10 +870,7 @@ function AccountsTable({
               id: "actions",
               header: () => null,
               cell: ({ row }) =>
-                canUnlink &&
-                !row.original.identitySystem &&
-                (row.original.manualLink || row.original.missingInSnapshot) &&
-                row.original.personId !== me?.person.id ? (
+                canUnlink && isAccountUnlinkable(row.original, me?.person.id) ? (
                   <span>
                     <Button size="sm" variant="tertiary" onClick={() => onUnlink(row.original)}>
                       {t("people.accounts.unlinkShort")}
