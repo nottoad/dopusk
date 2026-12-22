@@ -15,7 +15,7 @@ import {
   hasSelfUnlinkBlockerInSystem,
   hasVerifiedExternalAccountDirectory,
   isAccountMissingInSnapshot,
-  lockPersonSystemAccess,
+  lockPersonSystemAdvisory,
   snapshotHasMembership,
   systemHasAccountSnapshot,
 } from "./snapshot-presence";
@@ -129,11 +129,10 @@ export async function changeManualAccountLink(
     db,
     { ...options, actor: admin, clock: options.clock ?? systemClock },
     async ({ trx, audit, clock }) => {
-      // Follow canonical acyclic lock order: person (FOR SHARE) -> drift_event (FOR UPDATE) ->
-      // external_account (FOR UPDATE) -> leaf advisory lock lockPersonSystemAccess(personId, systemId).
-      // person FOR SHARE conflicts with UPDATE person / mergePeople without blocking FK FOR KEY SHARE
-      // checks from outbox_task or notification inserts; leaf lockPersonSystemAccess serializes
-      // self-unlink against concurrent grant creation, failed->pending retries, and account tasks.
+      // Lock order: person (FOR SHARE) -> drift_event (FOR UPDATE) -> external_account
+      // (FOR UPDATE) -> advisory(person, system), exclusive. person FOR SHARE conflicts with person
+      // updates and merges but not with foreign key checks. Whatever creates a blocking grant or
+      // task takes the advisory lock shared, so self-unlink and that writer wait for each other.
       const person = await trx
         .selectFrom("person")
         .select(["id", "login", "full_name", "status", "merged_into"])
@@ -193,7 +192,7 @@ export async function changeManualAccountLink(
         if (!missingInSnapshot) {
           throw ownAccountError();
         }
-        await lockPersonSystemAccess(trx, person.id, account.system_id);
+        await lockPersonSystemAdvisory(trx, person.id, account.system_id, "exclusive");
         if (await hasSelfUnlinkBlockerInSystem(trx, person.id, account.system_id)) {
           throw ownAccountError();
         }

@@ -1367,7 +1367,9 @@ export async function applyMemberImportInTransaction(
         }
         continue;
       }
-      await lockPersonSystemAccess(trx, person.id, accesses.systemId);
+      await lockPersonSystemAccess(trx, person.id, accesses.systemId, {
+        entitlementIds: [access.row.id],
+      });
       const grant = await trx
         .insertInto("access_grant")
         .values({

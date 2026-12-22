@@ -7,7 +7,12 @@ import type {
   ConnectorSchema,
 } from "@dopusk/connector-kit";
 import { FakeConnector } from "@dopusk/connector-kit/testing";
-import { createApiBoss, grantAppRolePrivileges, migratePgBoss } from "@dopusk/db";
+import {
+  createApiBoss,
+  type DopuskDatabase,
+  grantAppRolePrivileges,
+  migratePgBoss,
+} from "@dopusk/db";
 import { createTestDatabase, ManualClock, type TestDatabase } from "@dopusk/testing";
 import type { KyselyPlugin, QueryId } from "kysely";
 import type { PgBoss } from "pg-boss";
@@ -15,14 +20,28 @@ import { AUDIT_ACTION, AUDIT_OBJECT_TYPE } from "../../src/audit";
 import {
   type Actor,
   acceptDrift,
+  activateBundle,
+  applyMemberImport,
+  audit,
   changeManualAccountLink,
+  closeGrant,
+  createBundle,
   createOutbox,
+  createRequest,
   decideRequestItemWithExtension,
   enforceAccountDrift,
   executeSyncGrant,
+  getConnectorSchema,
   getPersonCard,
+  getSettingsState,
+  type OutboxService,
+  offboardPerson,
+  reactivatePerson,
   removeDisabledUnlinkedAccountAccess,
   retryGrant,
+  revokeBundleGrant,
+  runSystemReconcile,
+  updateAdminSettings,
 } from "../../src/index";
 import { holdTransaction, openNamedDb, waitForLockWait } from "../locks";
 
@@ -1594,6 +1613,7 @@ describe("deleted external account missingInSnapshot flag and manual unlink", ()
       markRetryPaused = resolve;
     });
     let retryUnlinkSettled = false;
+    const running: Promise<unknown>[] = [];
 
     try {
       const retryPromise = retryGrant(
@@ -1608,6 +1628,7 @@ describe("deleted external account missingInSnapshot flag and manual unlink", ()
         { outbox, clock },
       );
       const retryOutcome = Promise.allSettled([retryPromise]);
+      running.push(retryOutcome);
       await Promise.race([retryPaused, retryOutcome]);
 
       const unlinkPromise = changeManualAccountLink(
@@ -1621,6 +1642,7 @@ describe("deleted external account missingInSnapshot flag and manual unlink", ()
         retryUnlinkSettled = true;
       });
       const unlinkOutcome = Promise.allSettled([unlinkPromise]);
+      running.push(unlinkOutcome);
 
       expect(
         await waitForLockWait({
@@ -1656,6 +1678,7 @@ describe("deleted external account missingInSnapshot flag and manual unlink", ()
       ).toBe(String(raceAdminId));
     } finally {
       releaseRetry();
+      await Promise.allSettled(running);
       await tdb.ownerDb.deleteFrom("outbox_task").where("grant_id", "=", failedGrant.id).execute();
       await tdb.ownerDb.deleteFrom("access_grant").where("id", "=", failedGrant.id).execute();
       await Promise.all([retryDb.destroy(), retryUnlinkDb.destroy()]);
@@ -1890,7 +1913,7 @@ describe("deleted external account missingInSnapshot flag and manual unlink", ()
     }
   }, 30_000);
 
-  it("serializes approveGrant, outbox.enqueue(ensure_account), acceptDrift, and drift enforcement with self-unlink via lockPersonSystemAccess (#657-03, #657-07c, #657-07d)", async () => {
+  it("serializes self-unlink with approveGrant and ensure_account via lockPersonSystemAccess, with acceptDrift via person FOR NO KEY UPDATE before its lockPersonSystemAccess, and with drift enforcement via drift_event and external_account row locks (#657-03, #657-07c, #657-07d)", async () => {
     const [raceAdminPerson, peerAdminPerson] = await tdb.ownerDb
       .insertInto("person")
       .values([
@@ -1947,8 +1970,9 @@ describe("deleted external account missingInSnapshot flag and manual unlink", ()
       .execute();
     const outbox = createOutbox({ boss });
 
-    // #657-07c: Production approveGrant (decideRequestItemWithExtension, no person row lock) and
-    // outbox.enqueue(ensure_account) serialize with self-unlink via lockPersonSystemAccess.
+    // #657-07c: approveGrant (decideRequestItemWithExtension) and outbox.enqueue(ensure_account)
+    // lock the person only FOR KEY SHARE, so lockPersonSystemAccess serializes them with
+    // self-unlink.
     const raceAcc2 = await tdb.ownerDb
       .insertInto("external_account")
       .values({
@@ -2086,8 +2110,8 @@ describe("deleted external account missingInSnapshot flag and manual unlink", ()
       await Promise.all([approveDb.destroy(), approveWaiterDb.destroy()]);
     }
 
-    // Production outbox.enqueue(ensure_account) holds lockPersonSystemAccess without locking person,
-    // yet still serializes with self-unlink and causes 403 own_account once committed.
+    // Production outbox.enqueue(ensure_account) holds lockPersonSystemAccess and only a key share
+    // lock on the person, yet still serializes with self-unlink and causes 403 own_account.
     const enqueueHolderDb = openNamedDb(tdb.appUrl, "self-unlink-enqueue-holder", {
       lockTimeoutMs: 5_000,
     });
@@ -2153,7 +2177,8 @@ describe("deleted external account missingInSnapshot flag and manual unlink", ()
     }
 
     // #657-03 & #657-07d: Self-unlink + concurrent acceptDrift / enforceAccountDrift /
-    // removeDisabledUnlinkedAccountAccess serialize cleanly with zero 40P01 deadlocks.
+    // removeDisabledUnlinkedAccountAccess serialize cleanly with zero 40P01 deadlocks. acceptDrift
+    // makes self-unlink wait on the person row (FOR SHARE against its FOR NO KEY UPDATE).
     const gwsSys = await tdb.ownerDb
       .insertInto("target_system")
       .values({
@@ -2515,4 +2540,867 @@ systems:
       await Promise.all([removeDb.destroy(), unlinkRemoveDb.destroy()]);
     }
   }, 30_000);
+
+  describe("lock order of the writers that create self-unlink blockers (#657-09, #657-10, #657-11)", () => {
+    type UserActor = Extract<Actor, { kind: "user" }>;
+    const notify = async () => {};
+    let outbox: OutboxService;
+    let config: AppConfig;
+    let sequence = 0;
+
+    beforeAll(async () => {
+      outbox = createOutbox({ boss });
+      config = loadConfig(
+        {
+          DOPUSK_ENV: "test",
+          DOPUSK_APP_BASE_URL: "https://dopusk.example.com",
+          DOPUSK_AUTH_IDENTITY_SYSTEM: "keycloak",
+          DOPUSK_DATABASE_URL: tdb.appUrl,
+          DOPUSK_AUTH_SECRET: "deleted-unlink-order-session-secret",
+          DOPUSK_OIDC_CLIENT_SECRET: "deleted-unlink-order-oidc-secret",
+        },
+        {
+          profile: "api",
+          yaml: `
+env: test
+app:
+  baseUrl: https://dopusk.example.com
+auth:
+  providers:
+    - id: keycloak
+      name: Keycloak
+      type: oidc
+      issuer: https://idp.example.com/realms/main
+      clientId: dopusk-web
+      clientSecretEnv: DOPUSK_OIDC_CLIENT_SECRET
+  identitySystem: keycloak
+systems:
+  - code: keycloak
+    name: Keycloak
+    type: keycloak
+    connection:
+      baseUrl: https://idp.example.com
+      realm: main
+  - code: gitlab
+    name: GitLab
+    type: gitlab
+    connection:
+      baseUrl: https://git.example.com
+`,
+        },
+      );
+      const { revision } = await getSettingsState(tdb.appDb);
+      await updateAdminSettings(tdb.appDb, adminActor, {
+        revision,
+        settings: { approvals: { autoApproveOwnerRequests: true } },
+      });
+    });
+
+    async function newPerson(name: string, role: "admin" | "user" = "user"): Promise<UserActor> {
+      sequence += 1;
+      const login = `order.${name}.${sequence}`;
+      const row = await tdb.ownerDb
+        .insertInto("person")
+        .values({ login, full_name: login, email: `${login}@example.com`, status: "active" })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      return {
+        kind: "user",
+        userId: `u-${login}`,
+        personId: Number(row.id),
+        login,
+        role,
+        locale: "en",
+      };
+    }
+
+    async function newSystem(code: string): Promise<string> {
+      const row = await tdb.ownerDb
+        .insertInto("target_system")
+        .values({ code, name: code, connector_type: "gitlab", mark: 1 })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      return row.id;
+    }
+
+    async function newEntitlement(
+      systemId: string,
+      code: string,
+      options: { ownerId?: number; mode?: "off" | "observe" | "enforce" } = {},
+    ): Promise<string> {
+      const row = await tdb.ownerDb
+        .insertInto("entitlement")
+        .values({
+          system_id: systemId,
+          code,
+          name: code,
+          reconcile_mode: options.mode ?? "observe",
+          external_ref: JSON.stringify({ object: `group:${code}` }),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      if (options.ownerId !== undefined) {
+        await tdb.ownerDb
+          .insertInto("entitlement_owner")
+          .values({ entitlement_id: row.id, person_id: String(options.ownerId) })
+          .execute();
+      }
+      return row.id;
+    }
+
+    async function snapshotAccount(systemId: string, externalId: string, enabled = true) {
+      await tdb.ownerDb
+        .insertInto("external_object")
+        .values({
+          system_id: systemId,
+          kind: "account",
+          external_id: externalId,
+          parent_external_id: "",
+          name: externalId,
+          attrs: JSON.stringify({ login: externalId, enabled }),
+          seen_at: clock.now(),
+        })
+        .execute();
+    }
+
+    async function snapshotGroup(systemId: string, code: string, members: readonly string[]) {
+      const row = { system_id: systemId, seen_at: clock.now() };
+      await tdb.ownerDb
+        .insertInto("external_object")
+        .values([
+          {
+            ...row,
+            kind: "group",
+            external_id: `group:${code}`,
+            parent_external_id: "",
+            name: code,
+            attrs: JSON.stringify({}),
+          },
+          ...members.map((member) => ({
+            ...row,
+            kind: "membership" as const,
+            external_id: member,
+            parent_external_id: `group:${code}`,
+            name: null,
+            attrs: JSON.stringify({ level: "developer" }),
+          })),
+        ])
+        .execute();
+    }
+
+    async function addSource(grantId: string) {
+      await tdb.ownerDb
+        .insertInto("access_grant_source")
+        .values({ grant_id: grantId, created_at: clock.now() })
+        .execute();
+    }
+
+    async function newAccount(
+      systemId: string,
+      personId: number,
+      externalId: string,
+      options: { disabled?: boolean } = {},
+    ): Promise<string> {
+      const row = await tdb.ownerDb
+        .insertInto("external_account")
+        .values({
+          system_id: systemId,
+          external_id: externalId,
+          login: externalId,
+          person_id: String(personId),
+          created_by_dopusk: true,
+          disabled_at: options.disabled === true ? clock.now() : null,
+          created_at: new Date("2026-09-01T00:00:00.000Z"),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      return row.id;
+    }
+
+    async function openAccountDrift(
+      systemId: string,
+      accountId: string,
+      accountState: { actualEnabled: boolean; expectedEnabled: boolean },
+    ) {
+      const run = await tdb.ownerDb
+        .insertInto("reconcile_run")
+        .values({
+          system_id: systemId,
+          started_at: clock.now(),
+          status: "done",
+          ceiling: "observe",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await tdb.ownerDb
+        .insertInto("drift_event")
+        .values({
+          run_id: run.id,
+          kind: "account",
+          external_account_id: accountId,
+          detected_at: clock.now(),
+          details: JSON.stringify({ accountState }),
+        })
+        .execute();
+    }
+
+    async function newGrant(personId: number, entitlementId: string, status: "active" | "failed") {
+      const row = await tdb.ownerDb
+        .insertInto("access_grant")
+        .values({
+          person_id: String(personId),
+          entitlement_id: entitlementId,
+          status,
+          origin: "import",
+          valid_from: clock.now(),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      return row.id;
+    }
+
+    // A pending direct request that `owner` approves when the returned operation runs.
+    async function pendingApproval(beneficiaryId: number, entitlementId: string, owner: UserActor) {
+      const request = await tdb.ownerDb
+        .insertInto("request")
+        .values({
+          kind: "access",
+          author_id: String(beneficiaryId),
+          beneficiary_id: String(beneficiaryId),
+          justification: "lock order",
+          status: "pending",
+          created_at: clock.now(),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const item = await tdb.ownerDb
+        .insertInto("request_item")
+        .values({
+          request_id: request.id,
+          entitlement_id: entitlementId,
+          kind: "grant",
+          status: "pending",
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      return (db: DopuskDatabase) =>
+        decideRequestItemWithExtension(
+          db,
+          owner,
+          Number(item.id),
+          { decision: "approved" },
+          { clock, outbox, notify },
+          async () => {},
+        );
+    }
+
+    async function pendingActivation(personId: number, ...entitlementIds: string[]) {
+      sequence += 1;
+      const bundle = await createBundle(tdb.appDb, adminActor, {
+        code: `order-package-${sequence}`,
+        name: `Order package ${sequence}`,
+        isRequestable: true,
+        items: entitlementIds.map((id) => ({ entitlementId: Number(id) })),
+      });
+      const request = await tdb.ownerDb
+        .insertInto("request")
+        .values({
+          kind: "access",
+          author_id: String(personId),
+          beneficiary_id: String(personId),
+          justification: "",
+          status: "in_progress",
+          bundle_id: String(bundle.id),
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const components: { entitlementId: string; requestItemId: string; level: null }[] = [];
+      for (const entitlementId of entitlementIds) {
+        const item = await tdb.ownerDb
+          .insertInto("request_item")
+          .values({ request_id: request.id, entitlement_id: entitlementId, status: "approved" })
+          .returning("id")
+          .executeTakeFirstOrThrow();
+        components.push({ entitlementId, requestItemId: item.id, level: null });
+      }
+      const activate = (db: DopuskDatabase) =>
+        db.transaction().execute((trx) =>
+          activateBundle(
+            trx,
+            {
+              requestId: request.id,
+              personId: String(personId),
+              bundleId: String(bundle.id),
+              expiresAt: null,
+              components,
+            },
+            {
+              now: clock.now(),
+              clock,
+              record: (entry) => audit(trx, { kind: "system", login: "system" }, entry, { clock }),
+              outbox,
+              requestedBy: null,
+            },
+          ),
+        );
+      return { bundleId: String(bundle.id), activate };
+    }
+
+    const reconcileSystem = (systemId: string) => (db: DopuskDatabase) =>
+      runSystemReconcile(db, systemId, {
+        clock,
+        ceiling: "enforce",
+        accountDirectory: "external",
+        schema: getConnectorSchema("gitlab"),
+        snapshotAt: clock.now(),
+        outbox,
+        identitySystem: "keycloak",
+      });
+
+    const unlinkAs = (actor: Actor, accountId: string, personId: number) => (db: DopuskDatabase) =>
+      changeManualAccountLink(db, actor, Number(accountId), personId, "unlink", {
+        identitySystem: "keycloak",
+        clock,
+      });
+
+    // `first` stops inside its transaction after the matched query while `second` runs against it.
+    async function race<First, Second>(
+      pause: (onPause: () => Promise<void>) => KyselyPlugin,
+      first: (db: DopuskDatabase) => Promise<First>,
+      second: (db: DopuskDatabase) => Promise<Second>,
+      releaseAfterMs = 0,
+    ) {
+      sequence += 1;
+      const holder = `lock-order-holder-${sequence}`;
+      const waiter = `lock-order-waiter-${sequence}`;
+      const holderDb = openNamedDb(tdb.appUrl, holder, { lockTimeoutMs: 5_000 });
+      const waiterDb = openNamedDb(tdb.appUrl, waiter, { lockTimeoutMs: 5_000 });
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let markPaused = () => {};
+      const paused = new Promise<void>((resolve) => {
+        markPaused = resolve;
+      });
+      const running: Promise<unknown>[] = [];
+      try {
+        const firstOutcome = Promise.allSettled([
+          first(
+            holderDb.withPlugin(
+              pause(async () => {
+                markPaused();
+                await gate;
+              }),
+            ),
+          ),
+        ]);
+        running.push(firstOutcome);
+        expect(
+          await Promise.race([
+            paused.then(() => "paused"),
+            firstOutcome.then(() => "finished without pausing"),
+          ]),
+        ).toBe("paused");
+
+        let settled = false;
+        const secondOutcome = Promise.allSettled([second(waiterDb)]).finally(() => {
+          settled = true;
+        });
+        running.push(secondOutcome);
+        const waited = await waitForLockWait({
+          observer: tdb.ownerDb,
+          waiter,
+          blocker: holder,
+          settled: () => settled,
+        });
+        await Bun.sleep(releaseAfterMs);
+        release();
+        return { waited, first: await firstOutcome, second: await secondOutcome };
+      } finally {
+        release();
+        await Promise.allSettled(running);
+        await Promise.all([holderDb.destroy(), waiterDb.destroy()]);
+      }
+    }
+
+    const bothSucceeded = {
+      waited: "waited",
+      first: [{ status: "fulfilled" }],
+      second: [{ status: "fulfilled" }],
+    } as const;
+
+    it("approves another access while createRequest auto-approves for the same person (#657-09)", async () => {
+      const systemId = await newSystem("order-request");
+      const person = await newPerson("request");
+      const owner = await newPerson("request-owner");
+      const own = await newEntitlement(systemId, "order-request-own", { ownerId: adminId });
+      const other = await newEntitlement(systemId, "order-request-other", {
+        ownerId: owner.personId,
+      });
+      const approve = await pendingApproval(person.personId, other, owner);
+
+      const result = await race(
+        (onPause) => pauseOnceOnSelect("entitlement", "ForUpdate", onPause),
+        (db) =>
+          createRequest(
+            db,
+            adminActor,
+            {
+              beneficiaryId: person.personId,
+              items: [{ entitlementId: Number(own) }],
+              justification: "lock order auto approval",
+            },
+            { clock, outbox, notify },
+          ),
+        approve,
+      );
+
+      expect(result).toMatchObject(bothSucceeded);
+    }, 30_000);
+
+    it("approves another access while a bundle activates for the same person (#657-09)", async () => {
+      const systemId = await newSystem("order-bundle");
+      const person = await newPerson("bundle");
+      const owner = await newPerson("bundle-owner");
+      const packaged = await newEntitlement(systemId, "order-bundle-packaged");
+      const other = await newEntitlement(systemId, "order-bundle-other", {
+        ownerId: owner.personId,
+      });
+      const approve = await pendingApproval(person.personId, other, owner);
+      const { activate } = await pendingActivation(person.personId, packaged);
+
+      const result = await race(
+        (onPause) => pauseOnceOnSelect("person", "ForUpdate", onPause),
+        activate,
+        approve,
+      );
+
+      expect(result).toMatchObject(bothSucceeded);
+    }, 30_000);
+
+    it("approves an imported access while the member import runs (#657-09)", async () => {
+      const gitlab = gitlabId; // the import needs a system that the configuration declares
+      const person = await newPerson("import");
+      const owner = await newPerson("import-owner");
+      await snapshotAccount(gitlab, "order-import-account");
+      await newAccount(gitlab, person.personId, "order-import-account");
+      const first = await newEntitlement(gitlab, "order-import-first", { mode: "off" });
+      const second = await newEntitlement(gitlab, "order-import-second", {
+        ownerId: owner.personId,
+        mode: "off",
+      });
+      await snapshotGroup(gitlab, "order-import-first", ["order-import-account"]);
+      await snapshotGroup(gitlab, "order-import-second", []);
+      const approve = await pendingApproval(person.personId, second, owner);
+
+      const result = await race(
+        (onPause) => pauseOnceOnSelect("entitlement", "ForUpdate", onPause),
+        (db) =>
+          applyMemberImport(db, adminActor, [Number(first), Number(second)], {
+            config,
+            outbox,
+            clock,
+          }),
+        approve,
+      );
+
+      expect(result).toMatchObject(bothSucceeded);
+    }, 30_000);
+
+    it("reconciles in enforce mode while the person is reactivated (#657-09)", async () => {
+      const systemId = await newSystem("order-reactivate");
+      const person = await newPerson("reactivate");
+      await tdb.ownerDb
+        .updateTable("person")
+        .set({ status: "disabled", disabled_at: clock.now() })
+        .where("id", "=", String(person.personId))
+        .execute();
+      await snapshotAccount(systemId, "order-reactivate-account");
+      const accountId = await newAccount(systemId, person.personId, "order-reactivate-account", {
+        disabled: true,
+      });
+      await newEntitlement(systemId, "order-reactivate-access", { mode: "enforce" });
+      await openAccountDrift(systemId, accountId, {
+        actualEnabled: true,
+        expectedEnabled: false,
+      });
+      const schema = getConnectorSchema("gitlab");
+      if (!schema) throw new Error("gitlab connector schema");
+
+      const result = await race(
+        (onPause) => pauseOnceOnSelect("person", "ForUpdate", onPause),
+        (db) =>
+          reactivatePerson(db, adminActor, person.personId, {
+            connectorSchemas: { "order-reactivate": schema },
+            outbox,
+            clock,
+          }),
+        reconcileSystem(systemId),
+      );
+
+      expect(result).toMatchObject({
+        waited: "waited",
+        first: [{ status: "fulfilled" }],
+        second: [{ status: "fulfilled", value: { status: "done" } }],
+      });
+    }, 30_000);
+
+    it("retries the admin's own failed grant while a bundle activates for them (#657-09)", async () => {
+      const systemId = await newSystem("order-retry");
+      const admin = await newPerson("retry-admin", "admin");
+      const packaged = await newEntitlement(systemId, "order-retry-packaged");
+      const failed = await newEntitlement(systemId, "order-retry-failed");
+      const grantId = await newGrant(admin.personId, failed, "failed");
+      const { activate } = await pendingActivation(admin.personId, packaged);
+
+      const result = await race(
+        (onPause) => pauseOnceOnSelect("person", "ForUpdate", onPause),
+        activate,
+        (db) => retryGrant(db, admin, Number(grantId), { outbox, clock }),
+      );
+
+      expect(result).toMatchObject(bothSucceeded);
+    }, 30_000);
+
+    it("activates a bundle and approves another access for one person in 25 unpaused rounds (#657-09)", async () => {
+      const systemId = await newSystem("order-rounds");
+      const owner = await newPerson("rounds-owner");
+      const packaged = await newEntitlement(systemId, "order-rounds-packaged");
+      const other = await newEntitlement(systemId, "order-rounds-other", {
+        ownerId: owner.personId,
+      });
+      const bundleDb = openNamedDb(tdb.appUrl, "lock-order-rounds-bundle", {
+        lockTimeoutMs: 5_000,
+      });
+      const approveDb = openNamedDb(tdb.appUrl, "lock-order-rounds-approve", {
+        lockTimeoutMs: 5_000,
+      });
+      const failures: unknown[] = [];
+      try {
+        for (let round = 0; round < 25; round += 1) {
+          const person = await newPerson("rounds");
+          const approve = await pendingApproval(person.personId, other, owner);
+          const { activate } = await pendingActivation(person.personId, packaged);
+          const results = await Promise.allSettled([activate(bundleDb), approve(approveDb)]);
+          failures.push(
+            ...results.flatMap((result) =>
+              result.status === "rejected" ? [{ round, reason: String(result.reason) }] : [],
+            ),
+          );
+        }
+      } finally {
+        await Promise.all([bundleDb.destroy(), approveDb.destroy()]);
+      }
+
+      expect(failures).toEqual([]);
+    }, 120_000);
+
+    it("makes self-unlink wait for the close of a failed grant and then refuses it (#657-10)", async () => {
+      const systemId = await newSystem("order-close");
+      const admin = await newPerson("close-admin", "admin");
+      const access = await newEntitlement(systemId, "order-close-access");
+      const grantId = await newGrant(admin.personId, access, "failed");
+      await snapshotAccount(systemId, "order-close-present");
+      const accountId = await newAccount(systemId, admin.personId, "order-close-missing");
+
+      const result = await race(
+        (onPause) => pauseOnceOnMutation("UpdateQueryNode", "access_grant", onPause),
+        (db) => closeGrant(db, admin, Number(grantId), { outbox, clock }),
+        unlinkAs(admin, accountId, admin.personId),
+      );
+
+      expect(result).toMatchObject({
+        waited: "waited",
+        first: [{ status: "fulfilled" }],
+        second: [
+          { status: "rejected", reason: { code: "forbidden", details: { reason: "own_account" } } },
+        ],
+      });
+      expect(
+        await tdb.appDb
+          .selectFrom("access_grant")
+          .select("status")
+          .where("id", "=", grantId)
+          .executeTakeFirstOrThrow(),
+      ).toEqual({ status: "revoking" });
+      expect(
+        await tdb.appDb
+          .selectFrom("external_account")
+          .select("person_id")
+          .where("id", "=", accountId)
+          .executeTakeFirstOrThrow(),
+      ).toEqual({ person_id: String(admin.personId) });
+    }, 30_000);
+
+    // A missing account with open account drift that the next reconcile run restores.
+    async function restorableAccount(tag: string) {
+      const systemId = await newSystem(`order-${tag}`);
+      const peer = await newPerson(`${tag}-peer`, "admin");
+      const person = await newPerson(tag);
+      const access = await newEntitlement(systemId, `order-${tag}-access`, { mode: "enforce" });
+      await snapshotAccount(systemId, `order-${tag}-present`);
+      const accountId = await newAccount(systemId, person.personId, `order-${tag}-missing`);
+      await newGrant(person.personId, access, "active");
+      await openAccountDrift(systemId, accountId, {
+        actualEnabled: false,
+        expectedEnabled: true,
+      });
+      return {
+        unlink: unlinkAs(peer, accountId, person.personId),
+        reconcile: reconcileSystem(systemId),
+      };
+    }
+
+    it("restores a deleted account after a concurrent peer unlink without 40P01 (#657-11)", async () => {
+      const world = await restorableAccount("unlink-first");
+
+      const result = await race(
+        (onPause) => pauseOnceOnSelect("drift_event", "ForUpdate", onPause),
+        world.unlink,
+        world.reconcile,
+      );
+
+      expect(result).toMatchObject({
+        waited: "waited",
+        first: [{ status: "fulfilled" }],
+        second: [{ status: "fulfilled", value: { status: "done" } }],
+      });
+    }, 30_000);
+
+    it("refuses a peer unlink of the account a concurrent restore unlinks, without 40P01 (#657-11)", async () => {
+      const world = await restorableAccount("restore-first");
+
+      const result = await race(
+        (onPause) => pauseOnceOnSelect("external_account", "ForUpdate", onPause),
+        world.reconcile,
+        world.unlink,
+      );
+
+      expect(result).toMatchObject({
+        waited: "waited",
+        first: [{ status: "fulfilled", value: { status: "done" } }],
+        second: [
+          {
+            status: "rejected",
+            reason: { code: "conflict", details: { reason: "account_link_not_manual" } },
+          },
+        ],
+      });
+    }, 30_000);
+
+    const bothFulfilled = {
+      first: [{ status: "fulfilled" }],
+      second: [{ status: "fulfilled" }],
+    } as const;
+
+    // Every audit record holds the audit chain lock until commit, so a transaction that has written
+    // one must not wait for a writer of the same person and system.
+    it("imports members while an access outside the import is approved for one of them (#657-09)", async () => {
+      const other = await newPerson("outside-other");
+      const person = await newPerson("outside");
+      const owner = await newPerson("outside-owner");
+      for (const [member, externalId] of [
+        [other, "order-outside-a"],
+        [person, "order-outside-b"],
+      ] as const) {
+        await snapshotAccount(gitlabId, externalId);
+        await newAccount(gitlabId, member.personId, externalId);
+      }
+      const imported = await newEntitlement(gitlabId, "order-outside-imported", { mode: "off" });
+      const outside = await newEntitlement(gitlabId, "order-outside-access", {
+        ownerId: owner.personId,
+      });
+      await snapshotGroup(gitlabId, "order-outside-imported", [
+        "order-outside-a",
+        "order-outside-b",
+      ]);
+      const approve = await pendingApproval(person.personId, outside, owner);
+
+      const result = await race(
+        (onPause) => pauseOnceOnMutation("InsertQueryNode", "access_grant", onPause),
+        approve,
+        (db) => applyMemberImport(db, adminActor, [Number(imported)], { config, outbox, clock }),
+      );
+
+      expect(result).toMatchObject(bothFulfilled);
+    }, 30_000);
+
+    it("restores one account and enables another while an access is approved for its owner (#657-09)", async () => {
+      const systemId = await newSystem("order-enforce");
+      const restored = await newPerson("enforce-restored");
+      const person = await newPerson("enforce");
+      const owner = await newPerson("enforce-owner");
+      const held = await newEntitlement(systemId, "order-enforce-held", { mode: "enforce" });
+      const other = await newEntitlement(systemId, "order-enforce-other", {
+        ownerId: owner.personId,
+      });
+      await snapshotAccount(systemId, "order-enforce-present");
+      await newAccount(systemId, restored.personId, "order-enforce-missing");
+      await newGrant(restored.personId, held, "active");
+      await snapshotAccount(systemId, "order-enforce-disabled", false);
+      await newAccount(systemId, person.personId, "order-enforce-disabled");
+      const approve = await pendingApproval(person.personId, other, owner);
+
+      const result = await race(
+        (onPause) => pauseOnceOnMutation("InsertQueryNode", "access_grant", onPause),
+        approve,
+        reconcileSystem(systemId),
+      );
+
+      expect(result).toMatchObject({
+        first: [{ status: "fulfilled" }],
+        second: [{ status: "fulfilled", value: { status: "done" } }],
+      });
+    }, 30_000);
+
+    it("closes a failed grant that still has a source while another access is approved (#657-09)", async () => {
+      const systemId = await newSystem("order-source");
+      const person = await newPerson("source");
+      const owner = await newPerson("source-owner");
+      const closing = await newEntitlement(systemId, "order-source-closing");
+      const other = await newEntitlement(systemId, "order-source-other", {
+        ownerId: owner.personId,
+      });
+      const grantId = await newGrant(person.personId, closing, "failed");
+      await addSource(grantId);
+      const approve = await pendingApproval(person.personId, other, owner);
+
+      const result = await race(
+        (onPause) => pauseOnceOnMutation("InsertQueryNode", "access_grant", onPause),
+        approve,
+        (db) => closeGrant(db, adminActor, Number(grantId), { outbox, clock }),
+      );
+
+      expect(result).toMatchObject(bothFulfilled);
+    }, 30_000);
+
+    it("finishes self-unlink before the close of a failed grant that still has a source (#657-09)", async () => {
+      const systemId = await newSystem("order-behind");
+      const admin = await newPerson("behind-admin", "admin");
+      const access = await newEntitlement(systemId, "order-behind-access");
+      const grantId = await newGrant(admin.personId, access, "failed");
+      await addSource(grantId);
+      await snapshotAccount(systemId, "order-behind-present");
+      const accountId = await newAccount(systemId, admin.personId, "order-behind-missing");
+
+      const result = await race(
+        (onPause) => pauseOnceOnMutation("UpdateQueryNode", "external_account", onPause),
+        unlinkAs(admin, accountId, admin.personId),
+        (db) => closeGrant(db, admin, Number(grantId), { outbox, clock }),
+      );
+
+      expect(result).toMatchObject(bothSucceeded);
+    }, 30_000);
+
+    // A package over two systems whose component in the second one failed, with an open request to
+    // extend it: cancelling that request writes the first audit record of the revocation.
+    async function failedComponentPackage(tag: string, holder: UserActor) {
+      const firstSystemId = await newSystem(`order-${tag}-a`);
+      const secondSystemId = await newSystem(`order-${tag}-b`);
+      const working = await newEntitlement(firstSystemId, `order-${tag}-working`);
+      const broken = await newEntitlement(secondSystemId, `order-${tag}-broken`);
+      const { bundleId, activate } = await pendingActivation(holder.personId, working, broken);
+      const { bundleGrantId } = await activate(tdb.appDb);
+      const grants = await tdb.ownerDb
+        .selectFrom("access_grant")
+        .select(["id", "entitlement_id"])
+        .where("person_id", "=", String(holder.personId))
+        .execute();
+      const grantOf = (entitlementId: string) => {
+        const grant = grants.find((row) => row.entitlement_id === entitlementId);
+        if (!grant) throw new Error("package component has no grant");
+        return grant.id;
+      };
+      await tdb.ownerDb
+        .updateTable("access_grant")
+        .set({ status: "failed" })
+        .where("id", "=", grantOf(broken))
+        .execute();
+      await tdb.ownerDb
+        .deleteFrom("outbox_task")
+        .where(
+          "grant_id",
+          "in",
+          grants.map((row) => row.id),
+        )
+        .execute();
+      const extension = await tdb.ownerDb
+        .insertInto("request")
+        .values({
+          kind: "access",
+          author_id: String(holder.personId),
+          beneficiary_id: String(holder.personId),
+          justification: "lock order",
+          status: "pending",
+          bundle_id: bundleId,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      await tdb.ownerDb
+        .insertInto("request_item")
+        .values({
+          request_id: extension.id,
+          entitlement_id: working,
+          kind: "extension",
+          grant_id: grantOf(working),
+          requested_until: new Date("2027-06-01T00:00:00.000Z"),
+          status: "pending",
+        })
+        .execute();
+      return {
+        secondSystemId,
+        revoke: (db: DopuskDatabase) =>
+          revokeBundleGrant(
+            db,
+            adminActor,
+            Number(bundleGrantId),
+            { comment: "lock order" },
+            { outbox, clock, notify },
+          ),
+      };
+    }
+
+    it("revokes a package with a failed component behind a concurrent self-unlink (#657-09)", async () => {
+      const admin = await newPerson("package-admin", "admin");
+      const world = await failedComponentPackage("package", admin);
+      await snapshotAccount(world.secondSystemId, "order-package-present");
+      const accountId = await newAccount(
+        world.secondSystemId,
+        admin.personId,
+        "order-package-missing",
+      );
+
+      const result = await race(
+        (onPause) => pauseOnceOnMutation("UpdateQueryNode", "external_account", onPause),
+        unlinkAs(admin, accountId, admin.personId),
+        world.revoke,
+      );
+
+      expect(result).toMatchObject(bothSucceeded);
+    }, 30_000);
+
+    it("offboards the holder while their package with a failed component is revoked (#657-09)", async () => {
+      const holder = await newPerson("leaver");
+      const world = await failedComponentPackage("leaver", holder);
+
+      // The release waits out the waiter's deadlock check, so a cycle would abort the revocation,
+      // which does not retry, rather than the offboarding, which does.
+      const result = await race(
+        (onPause) => pauseOnceOnSelect("access_grant", "ForUpdate", onPause),
+        world.revoke,
+        (db) =>
+          offboardPerson(
+            db,
+            adminActor,
+            holder.personId,
+            { justification: "lock order" },
+            { clock, outbox, connectorSchemas: {} },
+          ),
+        1_200,
+      );
+
+      expect(result).toMatchObject(bothSucceeded);
+    }, 30_000);
+  });
 });

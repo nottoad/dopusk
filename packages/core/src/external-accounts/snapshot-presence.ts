@@ -39,14 +39,59 @@ export function hasVerifiedExternalAccountDirectory(
   );
 }
 
+export interface PersonSystemAccessFkLocks {
+  readonly personIds?: readonly string[];
+  readonly entitlementIds?: readonly string[];
+}
+
+// Self-unlink takes this lock exclusively, whatever creates a blocking grant or task takes it
+// shared, so those writers never wait for each other. A transaction takes it before its first audit
+// record: the audit chain lock is held until commit.
+export async function lockPersonSystemAdvisory(
+  trx: Transaction<DB>,
+  personId: string,
+  systemId: string,
+  mode: "shared" | "exclusive",
+): Promise<void> {
+  const key = sql`hashtextextended(${`dopusk.person_system_access:${personId}:${systemId}`}, 0)`;
+  const lock =
+    mode === "exclusive" ? sql`pg_advisory_xact_lock` : sql`pg_advisory_xact_lock_shared`;
+  await sql`SELECT ${lock}(${key})`.execute(trx);
+}
+
+// For writers whose new rows reference the person: the rows those foreign keys check are locked
+// before the shared advisory lock, so no writer waits for one of them while it holds that lock.
 export async function lockPersonSystemAccess(
   trx: Transaction<DB>,
   personId: string,
   systemId: string,
+  fkLocks: PersonSystemAccessFkLocks = {},
 ): Promise<void> {
-  await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`dopusk.person_system_access:${personId}:${systemId}`}, 0))`.execute(
-    trx,
-  );
+  await lockReferencedPeople(trx, [personId, ...(fkLocks.personIds ?? [])]);
+  const entitlementIds = [...new Set(fkLocks.entitlementIds ?? [])];
+  if (entitlementIds.length > 0) {
+    await trx
+      .selectFrom("entitlement")
+      .select("id")
+      .where("id", "in", entitlementIds)
+      .orderBy("id", "asc")
+      .forKeyShare()
+      .execute();
+  }
+  await lockPersonSystemAdvisory(trx, personId, systemId, "shared");
+}
+
+export async function lockReferencedPeople(
+  trx: Transaction<DB>,
+  personIds: readonly string[],
+): Promise<void> {
+  await trx
+    .selectFrom("person")
+    .select("id")
+    .where("id", "in", [...new Set(personIds)])
+    .orderBy("id", "asc")
+    .forKeyShare()
+    .execute();
 }
 
 export function isAccountMissingInSnapshot(input: {

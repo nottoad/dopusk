@@ -693,7 +693,12 @@ export async function enqueueOutboxTask(
     task.operation === "disable_account" ||
     task.operation === "enable_account"
   ) {
-    await lockPersonSystemAccess(trx, String(task.personId), String(task.systemId));
+    await lockPersonSystemAccess(trx, String(task.personId), String(task.systemId), {
+      personIds:
+        task.requestedBy !== undefined && task.requestedBy !== null
+          ? [String(task.requestedBy)]
+          : [],
+    });
   }
 
   for (let attempt = 0; attempt < 2; attempt += 1) {

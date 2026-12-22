@@ -710,7 +710,10 @@ async function approveGrant(
   approval: { step: 1 | 2; personId: number; now: Date; comment?: string },
   outbox: OutboxService,
 ) {
-  await lockPersonSystemAccess(trx, request.beneficiary_id, systemId);
+  await lockPersonSystemAccess(trx, request.beneficiary_id, systemId, {
+    personIds: [request.author_id, String(approval.personId)],
+    entitlementIds: [item.entitlement_id],
+  });
   const grant = await trx
     .insertInto("access_grant")
     .values({
@@ -1368,8 +1371,8 @@ export async function decideRequestItem(
           request.kind === "onboarding" &&
           options.onOnboardingFirstItemApproved
         ) {
-          // Lock person before the leaf advisory lock to match onOnboardingFirstItemApproved
-          // and preserve the person -> lockPersonSystemAccess order.
+          // onOnboardingFirstItemApproved locks the person FOR UPDATE: take that lock before the
+          // advisory lock of approveGrant.
           await trx
             .selectFrom("person")
             .select("id")

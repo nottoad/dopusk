@@ -471,7 +471,9 @@ async function acceptDriftAttempt(
 
       const expiresAt = resolveDefaultExpiresAt(entitlement, settings, now);
 
-      await lockPersonSystemAccess(trx, person.id, entitlement.system_id);
+      await lockPersonSystemAccess(trx, person.id, entitlement.system_id, {
+        entitlementIds: [entitlement.id],
+      });
 
       const insertedGrant = await trx
         .insertInto("access_grant")
