@@ -68,7 +68,7 @@ async function submit() {
   fireEvent.click(button);
 }
 
-const closeMethods = ["close button", "pagehide"] as const;
+const closeMethods = ["close button", "pagehide", "popstate"] as const;
 
 it.each(closeMethods)("picks up once with the tab key and clears on %s", async (method) => {
   const secret = "fictional-password-for-test";
@@ -130,12 +130,12 @@ it.each(closeMethods)("picks up once with the tab key and clears on %s", async (
   ).not.toContain(secret);
   expect(window.localStorage.length).toBe(0);
   expect(window.sessionStorage.length).toBe(0);
-  if (method === "pagehide") {
-    act(() => {
-      window.dispatchEvent(new Event("pagehide"));
-    });
-  } else {
+  if (method === "close button") {
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+  } else {
+    act(() => {
+      window.dispatchEvent(new Event(method));
+    });
   }
   expect(screen.queryByText(secret)).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
