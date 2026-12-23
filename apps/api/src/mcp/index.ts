@@ -29,7 +29,9 @@ export function createMcpEndpoint(
   const failures = createSlidingWindowRateLimiter(deps.clock, deps.failedBearerLimit);
 
   return async (request, remoteAddress) => {
-    const client = toRateLimitIpKey(extractClientIp(request, remoteAddress));
+    const client = toRateLimitIpKey(
+      extractClientIp(request, remoteAddress, deps.config.http.trustedProxies),
+    );
     const refusal = failures.peek(client);
     if (!refusal.allowed) {
       return new Response(null, {

@@ -144,6 +144,10 @@ panelSystems:
 mcp:
   allowedOrigins: {{- toYaml .Values.mcp.allowedOrigins | nindent 4 }}
 {{- end }}
+{{- if and .Values.http .Values.http.trustedProxies }}
+http:
+  trustedProxies: {{- toYaml .Values.http.trustedProxies | nindent 4 }}
+{{- end }}
 lifecycle:
   expiryEvery: {{ .Values.lifecycle.expiryEvery | quote }}
 snapshot:
