@@ -2,7 +2,6 @@ export const databasePassword = {
   "myAccess.databasePassword.title": "获取密码",
   "myAccess.databasePassword.lastDelivered": "上次领取：{date}",
   "myAccess.databasePassword.neverDelivered": "尚未领取密码。",
-  "myAccess.databasePassword.unavailable": "目前无法获取新密码。",
   "myAccess.databasePassword.warning": "获取新密码会替换旧密码。现有连接可能在重新连接前继续有效。",
   "myAccess.databasePassword.unsupported": "此浏览器无法安全接收密码。请使用受支持的浏览器。",
   "myAccess.databasePassword.confirm": "获取密码",
