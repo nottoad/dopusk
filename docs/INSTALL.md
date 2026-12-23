@@ -1225,7 +1225,7 @@ Without `http.trustedProxies`, or with an empty list (the default), `api` ignore
 - The nearest proxy must overwrite `X-Forwarded-For` with the single verified client address, or make sure that address is the rightmost entry. It must also overwrite or strip any incoming `X-Real-IP`.
 - In a chain of proxies, the nearest one must derive the client address from a trusted upstream hop. If it appends the address of the upstream proxy to the right instead, all users behind that proxy share one sign-in rate limit and that address is recorded on their sessions.
 
-For a chain of proxies that each append the address they received the request from to `X-Forwarded-For`, list the proxies in `config.yaml`:
+For a chain of proxies that each append the address they received the request from to `X-Forwarded-For`, list the proxies under `http.trustedProxies`, in `config.yaml` or, with the Helm chart, in the values:
 
 ```yaml
 http:
@@ -1234,7 +1234,7 @@ http:
     - 198.51.100.10 # load balancer in front of them
 ```
 
-Entries are IPv4 or IPv6 addresses and CIDR ranges, and an IPv4-mapped address such as `::ffff:192.0.2.1` matches IPv4 entries. A malformed entry makes the configuration invalid. The Helm chart has no value for this setting, so a chart installation keeps the default. With a non-empty list:
+Entries are IPv4 or IPv6 addresses and CIDR ranges, and an IPv4-mapped address such as `::ffff:192.0.2.1` matches IPv4 entries. A malformed entry makes the configuration invalid. The chart schema refuses an empty entry and an unknown key under `http`; a malformed address passes the schema and fails the `migrate` Job, so an install or upgrade stops before `api` and `worker` roll out. With a non-empty list:
 
 - The list replaces the default ranges: a connection from an unlisted address, private ones included, is taken as the client and its proxy headers are ignored. List every proxy, including the one that connects to `api`. When the connection address is missing or cannot be parsed, the headers are still read.
 - `api` reads `X-Forwarded-For` from right to left and takes the first address outside the list. Entries to the left of it, which the client can forge, are ignored. If every entry is listed, it takes the leftmost one.
@@ -1508,6 +1508,7 @@ The behavior and the secrets keys of `deploy/chart/values.yaml` with their defau
 | `panelSystems.secretsDir` | empty | Absolute path of the credential directory inside the container of `worker`; required when enabled. Mount it into `worker` only |
 | `panelSystems.allowedHosts` | `[]` | Host names or `*.` suffixes with at least two labels that panel credentials may be sent to; at least one when enabled |
 | `mcp.allowedOrigins` | `[]` | Exact origins (scheme, host and optional port, no path) that may send an `Origin` header to the MCP endpoint `POST /mcp`. Agents send none: a request that carries an `Origin` outside the list is refused, and the origin of the panel is not implied. Empty renders nothing. See [MCP endpoint](./MCP.md#connect-an-agent) |
+| `http.trustedProxies` | `[]` | Reverse proxies in front of `api`, as IPv4 or IPv6 addresses or CIDR ranges, including the one that connects to `api`. Decides whose proxy headers give the client address. Empty renders nothing and keeps the default. See [Client address behind a proxy](#client-address-behind-a-proxy) |
 | `lifecycle.expiryEvery` | `5m` | How often grants past their expiry are revoked; must divide a minute, hour or day evenly (`1s`–`30s`, `1m`–`30m`, `1h`–`12h`, `1d`) |
 | `snapshot.interval` | `15m` | How often the snapshot of the external systems refreshes; reconciliation runs after it. Must divide a minute, hour or day evenly (`1s`–`30s`, `1m`–`30m`, `1h`–`12h`, `1d`) |
 | `outbox.retryLimit` | `10` | Maximum number of attempts |
