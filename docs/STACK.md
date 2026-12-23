@@ -35,6 +35,7 @@ Version selection rules:
 | Landing page | Astro **7.4.13** | Pre-renders `apps/site` to static HTML using the shared Vite and Tailwind stack. [ADR-0012](./adr/0012-static-landing-page.md) |
 | Email | nodemailer **10.6.1** | SMTP delivery for participant emails; `packages/notify` / `worker` only |
 | QR codes | qr **0.7.2** | Zero-dependency, MIT OR Apache-2.0, npm provenance attestation. The worker renders WireGuard and AmneziaWG profile QR codes as PNG via `node:zlib` for email. The download panel renders SVG QR codes from the profile assembled in the tab. Tests use `qr/decode.js`. [ADR-0009](./adr/0009-vpn-module.md#5-profile-delivery-by-email-and-browser-download) |
+| Browser ML-KEM fallback | `@noble/post-quantum` **0.8.0** | Pure JavaScript, MIT, npm provenance attestation. `apps/web` loads it lazily, for ML-KEM-768 only, when native WebCrypto `ML-KEM-768` is unavailable. Not independently audited per upstream: self-audited at 0.6.1; QuantaKrypto reviewed 0.7.0 and rechecked its fixes on 0.7.1, both before the 0.8.0 ML-KEM rewrite. No constant-time claim. [ADR-0009](./adr/0009-vpn-module.md#8-post-quantum) |
 | Testing | `bun test` + `@types/bun` **1.4.5**; `testcontainers` and `@testcontainers/postgresql` **12.2.2**; Vitest **5.1.2** + happy-dom **21.0.4** + `@testing-library/react` **16.3.3** + `@testing-library/dom` **10.4.2** + `msw` **3.0.8**; Playwright **1.65.1** | Test scope per [docs/TESTING.md](./TESTING.md) ("Tests — minimum") |
 | Site and telemetry receiver | Wrangler **4.171.1** | Cloudflare Static Assets deployment for the site, and Cloudflare Worker deployment, D1 migrations, generated runtime types, and local integration tests for the receiver |
 | Documentation site checks | Mintlify CLI (`mint`) **4.3.121** | Validates `docs/` on a pull request that changes it: `mint validate` runs in `docs/` through `npx --yes` on Node, in the `docs` job of `.github/workflows/ci.yml`. Not a workspace dependency: nothing is added to `package.json` or `bun.lock` |
@@ -56,6 +57,7 @@ Version selection rules:
 | Static landing page generation | Astro | Next.js, Eleventy, custom HTML generator |
 | SMTP email | nodemailer | emailjs, `@upyo/smtp`, custom SMTP clients, HTTP mail APIs |
 | QR codes | qr | qrcode, lean-qr, uqr, qrcode-generator, custom QR encoders |
+| Browser ML-KEM-768 fallback | `@noble/post-quantum` | WASM KEM libraries, alternate ML-KEM packages, custom KEM implementations |
 
 The Settings page is the one exception to TanStack Form: it keeps its form state in a small reducer (`apps/web/src/features/settings/settingsFormSync.ts`), because the base revision and the edited values must change together in one step (#613). Other forms use TanStack Form.
 

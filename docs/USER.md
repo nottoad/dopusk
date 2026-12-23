@@ -103,7 +103,7 @@ Request a fresh certificate when the current one expires. Its lifetime is limite
 
 To add a device to an active WireGuard, AmneziaWG, or OpenVPN grant, open its `⋯` menu and choose **VPN profile**.
 
-- **Download to this device or phone** (WireGuard and AmneziaWG) or **Download to this device** (OpenVPN) is available in browsers that support ML-KEM-768. Enter a device name and choose **Prepare profile**. Keep the dialog open until the profile is ready. For WireGuard and AmneziaWG, choose **Download .conf** and import the file into your VPN app, or choose **Show QR** and scan it in the app on your phone. For OpenVPN, choose **Download .ovpn** and import the file into your OpenVPN client (OpenVPN profiles are file-only and have no QR code).
+- **Download to this device or phone** (WireGuard and AmneziaWG) or **Download to this device** (OpenVPN) is available in current browsers with WebCrypto X25519, including Safari. Where a browser has no ML-KEM-768 in WebCrypto, the panel loads its own implementation; the profile is sealed the same way. Enter a device name and choose **Prepare profile**. Keep the dialog open until the profile is ready. For WireGuard and AmneziaWG, choose **Download .conf** and import the file into your VPN app, or choose **Show QR** and scan it in the app on your phone. For OpenVPN, choose **Download .ovpn** and import the file into your OpenVPN client (OpenVPN profiles are file-only and have no QR code).
 - **Send by email** sends the profile to the email address on your person card.
 
 The downloaded profile is shown once. Save the file (or scan the code for WireGuard and AmneziaWG) before closing the dialog. Keep the file and QR code private and use each profile on one device.
@@ -181,7 +181,7 @@ When an administrator enables service identities (or when you already own one), 
 
 When a service identity holds active access in a system that issues access tokens (such as GitLab project or group access tokens), only its current owner can issue a token:
 
-1. Open the service identity's card (`/people/:id`), find **Access tokens**, and click **Issue token** next to the active access item. Browser pickup requires a current browser that supports ML-KEM-768.
+1. Open the service identity's card (`/people/:id`), find **Access tokens**, and click **Issue token** next to the active access item. Browser pickup requires a current browser with WebCrypto X25519, including Safari. Where a browser has no ML-KEM-768 in WebCrypto, the panel loads its own implementation; the token is sealed the same way.
 2. Confirm **Issue token**. Issuing rotates the token in the target system and immediately revokes the previous token, so anything using the old token stops working right away.
 3. Keep the dialog open until the token is ready, then click **Copy token** before closing with **Done**.
 

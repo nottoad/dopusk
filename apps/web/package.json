@@ -26,6 +26,7 @@
     "@dopusk/i18n": "workspace:*",
     "@dopusk/ui": "workspace:*",
     "@elysiajs/eden": "catalog:",
+    "@noble/post-quantum": "catalog:",
     "@tanstack/react-form": "catalog:",
     "@tanstack/react-query": "catalog:",
     "@tanstack/react-router": "catalog:",

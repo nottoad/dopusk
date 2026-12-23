@@ -50,6 +50,7 @@ export function DatabasePasswordDialog({
     const current = order.current;
     order.current = null;
     if (current) {
+      current.keys?.dispose();
       current.keys = undefined;
       current.controller.abort();
     }
@@ -147,6 +148,7 @@ export function DatabasePasswordDialog({
     setPending(true);
     try {
       const keys = await createRecipientKeyPair();
+      if (signal.aborted) keys.dispose();
       signal.throwIfAborted();
       current.keys = keys;
       const { taskId } = await orderDatabasePassword(

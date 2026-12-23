@@ -1,7 +1,8 @@
 export const SEAL_VERSION = 0x02;
 const ML_KEM = "ML-KEM-768";
 export const ML_KEM_PUBLIC_KEY_BYTES = 1184;
-const ML_KEM_CIPHERTEXT_BYTES = 1088;
+export const ML_KEM_CIPHERTEXT_BYTES = 1088;
+const ML_KEM_SHARED_SECRET_BYTES = 32;
 const X25519 = "X25519";
 export const X25519_PUBLIC_KEY_BYTES = 32;
 export const SEAL_RECIPIENT_KEY_BYTES = ML_KEM_PUBLIC_KEY_BYTES + X25519_PUBLIC_KEY_BYTES;
@@ -33,9 +34,14 @@ type KemSubtleCrypto = SubtleCrypto & {
   ): Promise<ArrayBuffer>;
 };
 
+// For a runtime without native ML-KEM. The returned buffer is zeroed after use.
+export type MlKemDecapsulator = (
+  ciphertext: Uint8Array<ArrayBuffer>,
+) => Promise<ArrayBuffer | Uint8Array<ArrayBuffer>> | ArrayBuffer | Uint8Array<ArrayBuffer>;
+
 export interface SealedRecipient {
   publicKey: Uint8Array;
-  mlKemPrivateKey: CryptoKey;
+  mlKemPrivateKey: CryptoKey | MlKemDecapsulator;
   x25519PrivateKey: CryptoKey;
 }
 
@@ -64,16 +70,14 @@ function copyRecipientKey(publicKey: Uint8Array): Uint8Array<ArrayBuffer> {
 }
 
 async function deriveSealKey(
-  mlKemSecret: ArrayBuffer,
-  x25519Secret: ArrayBuffer,
+  mlKemBytes: Uint8Array,
+  x25519Bytes: Uint8Array,
   recipientKey: Uint8Array<ArrayBuffer>,
   exchange: Uint8Array<ArrayBuffer>,
   label: string,
   contextFields: readonly string[],
   usage: "encrypt" | "decrypt",
 ): Promise<CryptoKey> {
-  const mlKemBytes = new Uint8Array(mlKemSecret);
-  const x25519Bytes = new Uint8Array(x25519Secret);
   const secret = concatenate(mlKemBytes, x25519Bytes);
   mlKemBytes.fill(0);
   x25519Bytes.fill(0);
@@ -136,32 +140,37 @@ export async function sealForRecipient(
   ]);
   const ephemeralPublicKey = await crypto.subtle.exportKey("raw", ephemeral.publicKey);
   const { sharedKey, ciphertext } = await subtle.encapsulateBits(ML_KEM, mlKem);
-  const x25519Secret = await crypto.subtle.deriveBits(
-    { name: X25519, public: x25519 },
-    ephemeral.privateKey,
-    256,
-  );
-  const exchange = concatenate(
-    Uint8Array.of(SEAL_VERSION),
-    new Uint8Array(ciphertext),
-    new Uint8Array(ephemeralPublicKey),
-  );
-  const key = await deriveSealKey(
-    sharedKey,
-    x25519Secret,
-    publicKey,
-    exchange,
-    label,
-    contextFields,
-    "encrypt",
-  );
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const encrypted = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv },
-    key,
-    new TextEncoder().encode(plaintext),
-  );
-  return concatenate(exchange, iv, new Uint8Array(encrypted));
+  const mlKemBytes = new Uint8Array(sharedKey);
+  let x25519Bytes: Uint8Array | undefined;
+  try {
+    x25519Bytes = new Uint8Array(
+      await crypto.subtle.deriveBits({ name: X25519, public: x25519 }, ephemeral.privateKey, 256),
+    );
+    const exchange = concatenate(
+      Uint8Array.of(SEAL_VERSION),
+      new Uint8Array(ciphertext),
+      new Uint8Array(ephemeralPublicKey),
+    );
+    const key = await deriveSealKey(
+      mlKemBytes,
+      x25519Bytes,
+      publicKey,
+      exchange,
+      label,
+      contextFields,
+      "encrypt",
+    );
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const encrypted = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv },
+      key,
+      new TextEncoder().encode(plaintext),
+    );
+    return concatenate(exchange, iv, new Uint8Array(encrypted));
+  } finally {
+    mlKemBytes.fill(0);
+    x25519Bytes?.fill(0);
+  }
 }
 
 export async function openForRecipient(
@@ -186,31 +195,44 @@ export async function openForRecipient(
     false,
     [],
   );
-  const mlKemSecret = await subtle.decapsulateBits(
-    ML_KEM,
-    recipient.mlKemPrivateKey,
-    bytes.subarray(1, EPHEMERAL_KEY_OFFSET),
-  );
-  const x25519Secret = await crypto.subtle.deriveBits(
-    { name: X25519, public: ephemeral },
-    recipient.x25519PrivateKey,
-    256,
-  );
-  const key = await deriveSealKey(
-    mlKemSecret,
-    x25519Secret,
-    publicKey,
-    bytes.subarray(0, IV_OFFSET),
-    label,
-    contextFields,
-    "decrypt",
-  );
-  const plaintext = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: bytes.subarray(IV_OFFSET, CIPHERTEXT_OFFSET) },
-    key,
-    bytes.subarray(CIPHERTEXT_OFFSET),
-  );
-  return new TextDecoder("utf-8", { fatal: true }).decode(plaintext);
+  const ciphertext = bytes.subarray(1, EPHEMERAL_KEY_OFFSET);
+  const decapsulated =
+    typeof recipient.mlKemPrivateKey === "function"
+      ? await recipient.mlKemPrivateKey(ciphertext)
+      : await subtle.decapsulateBits(ML_KEM, recipient.mlKemPrivateKey, ciphertext);
+  // A view, never a copy: the zeroing below has to reach the buffer that holds the secret.
+  const mlKemBytes = ArrayBuffer.isView(decapsulated) ? decapsulated : new Uint8Array(decapsulated);
+  let x25519Bytes: Uint8Array | undefined;
+  try {
+    if (mlKemBytes.byteLength !== ML_KEM_SHARED_SECRET_BYTES) {
+      throw new RangeError("Invalid ML-KEM shared secret length");
+    }
+    x25519Bytes = new Uint8Array(
+      await crypto.subtle.deriveBits(
+        { name: X25519, public: ephemeral },
+        recipient.x25519PrivateKey,
+        256,
+      ),
+    );
+    const key = await deriveSealKey(
+      mlKemBytes,
+      x25519Bytes,
+      publicKey,
+      bytes.subarray(0, IV_OFFSET),
+      label,
+      contextFields,
+      "decrypt",
+    );
+    const plaintext = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: bytes.subarray(IV_OFFSET, CIPHERTEXT_OFFSET) },
+      key,
+      bytes.subarray(CIPHERTEXT_OFFSET),
+    );
+    return new TextDecoder("utf-8", { fatal: true }).decode(plaintext);
+  } finally {
+    mlKemBytes.fill(0);
+    x25519Bytes?.fill(0);
+  }
 }
 
 function serviceCredentialContextFields(context: ServiceCredentialSealContext): readonly string[] {

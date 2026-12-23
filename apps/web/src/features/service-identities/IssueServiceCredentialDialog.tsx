@@ -60,6 +60,7 @@ export function IssueServiceCredentialDialog({
     const current = orderRef.current;
     orderRef.current = null;
     if (current) {
+      current.keys?.dispose();
       current.keys = undefined;
       current.controller.abort();
     }
@@ -175,6 +176,7 @@ export function IssueServiceCredentialDialog({
     setPending(true);
     try {
       const keys = await createRecipientKeyPair();
+      if (signal.aborted) keys.dispose();
       signal.throwIfAborted();
       current.keys = keys;
       const { taskId } = await issueMutation.mutateAsync({
