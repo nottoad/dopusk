@@ -27,9 +27,7 @@ export interface OnboardingHandlersDeps {
 }
 
 export type OnboardingHandlerKeys =
-  | "onboarding.check"
-  | "onboarding.create"
-  | "onboarding.retryAccount";
+  "onboarding.check" | "onboarding.create" | "onboarding.retryAccount";
 
 export function createOnboardingHandlers(
   deps: OnboardingHandlersDeps,

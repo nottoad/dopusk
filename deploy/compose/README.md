@@ -5,7 +5,7 @@ For a deployment on one host see [`minimal/`](minimal/README.md) and the [2026.1
 Docker Compose stand for local development, manual acceptance checks, and E2E runs:
 
 - **PostgreSQL 18** (`postgres`) — schema owner `dopusk` and application role `dopusk_app`
-- **Keycloak 26.8.2** (`keycloak`) — imported `dopusk-test` realm from `deploy/compose/keycloak/realm-fixture.json` with FGAP v2 permissions
+- **Keycloak 26.8.4-1** (`keycloak`) — imported `dopusk-test` realm from `deploy/compose/keycloak/realm-fixture.json` with FGAP v2 permissions
 - **Mailpit** (`mailpit`) — local SMTP catcher (`mailpit:1025`) for Keycloak emails and the participant emails of dopusk
 - **GitLab stub** (`gitlab-stub`) — in-memory GitLab REST v4 stub (`packages/connector-gitlab/testing/server.ts`)
 - **dopusk (`app` profile)** — `migrate` (`dopusk migrate`), `api` (`dopusk api`), and `worker` (`dopusk worker`) built from `Dockerfile` (`dopusk:stand`)

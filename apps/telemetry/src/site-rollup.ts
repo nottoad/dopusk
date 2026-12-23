@@ -40,8 +40,7 @@ export type SiteRollupEnv = {
 };
 
 export type SiteRollupResult =
-  | { skipped: true }
-  | { skipped: false; upserted: number; dropped: number };
+  { skipped: true } | { skipped: false; upserted: number; dropped: number };
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 

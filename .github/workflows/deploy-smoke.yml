@@ -113,7 +113,7 @@ jobs:
           kind create cluster --name "$KIND_CLUSTER" --kubeconfig "$KUBECONFIG" --wait 90s
           kind load docker-image "ghcr.io/nottoad/dopusk:$DOPUSK_VERSION" --name "$KIND_CLUSTER"
           kubectl create namespace smoke
-          kubectl -n smoke run postgres --image=postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 \
+          kubectl -n smoke run postgres --image=postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579 \
             --labels=app.kubernetes.io/name=postgres --port=5432 \
             --env=POSTGRES_DB=dopusk --env=POSTGRES_USER=dopusk --env=POSTGRES_PASSWORD=fixture-owner
           kubectl -n smoke expose pod postgres --port=5432

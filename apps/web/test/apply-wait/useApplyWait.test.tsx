@@ -6,8 +6,7 @@ import { ApiError } from "../../src/lib/errors";
 import { useApplyWait } from "../../src/lib/useApplyWait";
 
 type ApplyResult =
-  | { status: "pending" | "applied" }
-  | { status: "failed"; errorCode: "system_unavailable" };
+  { status: "pending" | "applied" } | { status: "failed"; errorCode: "system_unavailable" };
 
 const pending: ApplyResult = { status: "pending" };
 const queryKey = ["apply"] as const;

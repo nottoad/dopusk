@@ -10,7 +10,7 @@ function runCli(
   dbUrl: string,
   args: readonly string[],
   extraEnv: Record<string, string> = {},
-): { exitCode: number; stdout: string; stderr: string } {
+): { exitCode: number | null; stdout: string; stderr: string } {
   const envArgs = [
     "DOPUSK_ENV=test",
     `DOPUSK_CONFIG=${CONFIG_PATH}`,

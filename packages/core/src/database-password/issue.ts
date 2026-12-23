@@ -22,10 +22,7 @@ import { type OutboxHandlerContext, type OutboxTaskFor, TaskError } from "../out
 import { lockPasswordOrderRows } from "./locks";
 
 type IssueFailure =
-  | "grant_not_active"
-  | "yandex_mdb_auth_method_mismatch"
-  | "mail_not_configured"
-  | "email_missing";
+  "grant_not_active" | "yandex_mdb_auth_method_mismatch" | "mail_not_configured" | "email_missing";
 type PasswordTask = OutboxTaskFor<"issue_database_password">;
 
 export interface IssueDatabasePasswordOptions {

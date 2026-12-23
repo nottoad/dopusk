@@ -84,8 +84,7 @@ type AccessRow = Pick<
 >;
 
 export type MemberImportResult =
-  | ImportMembersApplyResponse
-  | (ImportMembersApplyResponse & GovernancePending);
+  ImportMembersApplyResponse | (ImportMembersApplyResponse & GovernancePending);
 
 export interface MemberImportOptions {
   config: AppConfig;

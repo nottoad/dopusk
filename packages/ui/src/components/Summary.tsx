@@ -14,8 +14,7 @@ interface SummaryFigure {
 }
 
 type SummaryFoot =
-  | { segments?: readonly SummarySegment[]; note?: never }
-  | { note: ReactNode; segments?: never };
+  { segments?: readonly SummarySegment[]; note?: never } | { note: ReactNode; segments?: never };
 
 export type SummaryProps = { label: string } & (
   | { state: "loading" }

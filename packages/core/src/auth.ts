@@ -1313,10 +1313,7 @@ export async function unlinkPersonSignInMethod(
 }
 
 export type SignInMethodLinkRejection =
-  | "membership_required"
-  | "sign_in_blocked"
-  | "person_disabled"
-  | "sign_in_method_in_use";
+  "membership_required" | "sign_in_blocked" | "person_disabled" | "sign_in_method_in_use";
 
 export interface SignInMethodLinkParams {
   userId: string;

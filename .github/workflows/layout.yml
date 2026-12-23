@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     container:
-      image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
+      image: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
       options: --ipc=host
     steps:
       - name: Checkout repository
@@ -30,8 +30,8 @@ jobs:
       - name: Set up Bun
         shell: bash
         env:
-          BUN_VERSION: "1.4.5"
-          BUN_SHA256: 94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb
+          BUN_VERSION: "1.5.0"
+          BUN_SHA256: a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e
         run: |
           set -euo pipefail
           tool_version="$(awk '$1 == "bun" {print $2}' .tool-versions)"

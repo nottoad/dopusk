@@ -1,10 +1,7 @@
 import { matchesAccountIdentifierSet, normalizeAccountIdentifiers } from "../reconcile";
 
 export type ImportAccountListKey =
-  | "excludeAccounts"
-  | "serviceAccounts"
-  | "legacyAccounts"
-  | "externalAccounts";
+  "excludeAccounts" | "serviceAccounts" | "legacyAccounts" | "externalAccounts";
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

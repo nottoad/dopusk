@@ -14,7 +14,7 @@ const CONFIG_PATH = join(REPO_ROOT, "config.example.yaml");
 function runCliMigrateWithOutput(
   configPath: string,
   dbUrl: string,
-): { exitCode: number; stdout: string; stderr: string } {
+): { exitCode: number | null; stdout: string; stderr: string } {
   const proc = Bun.spawnSync(
     [
       "/usr/bin/env",
@@ -39,7 +39,7 @@ function runCliMigrateWithOutput(
   };
 }
 
-function runCliMigrate(configPath: string, dbUrl: string): number {
+function runCliMigrate(configPath: string, dbUrl: string): number | null {
   const res = runCliMigrateWithOutput(configPath, dbUrl);
   if (res.exitCode !== 0) {
     console.error(res.stderr);
@@ -50,7 +50,7 @@ function runCliMigrate(configPath: string, dbUrl: string): number {
 function runCliMigrateYaml(
   yamlText: string,
   dbUrl: string,
-): { exitCode: number; stdout: string; stderr: string } {
+): { exitCode: number | null; stdout: string; stderr: string } {
   const tempDir = mkdtempSync(join(tmpdir(), "dopusk-cli-migrate-"));
   try {
     const tempConfigPath = join(tempDir, "config.yaml");

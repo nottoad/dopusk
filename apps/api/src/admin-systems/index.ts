@@ -20,9 +20,7 @@ export interface AdminSystemTaskHandlersDeps {
 }
 
 export type AdminSystemTaskHandlerKeys =
-  | "adminSystems.check"
-  | "adminSystems.refresh"
-  | "adminPanelSystems.check";
+  "adminSystems.check" | "adminSystems.refresh" | "adminPanelSystems.check";
 
 function wrapBossForLazyStart(boss: PgBoss, bossReady: () => Promise<boolean>): PgBoss {
   // Start the queue only when a task row is actually inserted and enqueued.

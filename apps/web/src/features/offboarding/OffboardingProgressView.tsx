@@ -35,12 +35,10 @@ import { ResourceLink, SystemLink } from "../links";
 import { summarizeOffboarding } from "./offboardingHelpers";
 
 export type OffboardingStepAccount =
-  | OffboardingProgress["accounts"][number]
-  | RequestOffboarding["accounts"][number];
+  OffboardingProgress["accounts"][number] | RequestOffboarding["accounts"][number];
 
 export type OffboardingStepGrant =
-  | OffboardingProgress["grants"][number]
-  | RequestOffboarding["grants"][number];
+  OffboardingProgress["grants"][number] | RequestOffboarding["grants"][number];
 
 function getConnectorActionText(reason: ConnectorErrorReason, locale: Locale): string | undefined {
   if (reason === "protected_account") return undefined;

@@ -29,11 +29,7 @@ export interface GrantHandlersDeps {
 }
 
 export type GrantHandlerKeys =
-  | "grants.changeLevel"
-  | "grants.close"
-  | "grants.mine"
-  | "grants.retry"
-  | "grants.revoke";
+  "grants.changeLevel" | "grants.close" | "grants.mine" | "grants.retry" | "grants.revoke";
 
 export function createGrantHandlers(
   deps: GrantHandlersDeps,

@@ -44,7 +44,7 @@ function post(payload: string, country = "DE") {
       "cf-ipcountry": "FR",
     },
     body: payload,
-    cf: { country },
+    cf: { country: country as Iso3166Alpha2Code },
   });
 }
 

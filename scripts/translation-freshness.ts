@@ -8,11 +8,7 @@ const ROOT_README_TRANSLATION_RE = /^README\.([a-z]{2}(?:-[a-z0-9]+)?)\.md$/i;
 const DOCS_LANG_DIR_RE = /^[a-z]{2}(?:-[a-z0-9]+)?$/i;
 
 export type TranslationStatus =
-  | "current"
-  | "behind"
-  | "missing-marker"
-  | "missing-source"
-  | "standalone";
+  "current" | "behind" | "missing-marker" | "missing-source" | "standalone";
 
 export interface TranslationEntry {
   file: string;

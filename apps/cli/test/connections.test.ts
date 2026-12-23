@@ -12,7 +12,7 @@ const CONFIG_PATH = join(REPO_ROOT, "config.example.yaml");
 function runConfigPrint(
   yamlText: string,
   extraEnv: Record<string, string> = {},
-): { exitCode: number; stdout: string; stderr: string } {
+): { exitCode: number | null; stdout: string; stderr: string } {
   const dir = mkdtempSync(join(tmpdir(), "dopusk-cli-conn-"));
   const configPath = join(dir, "config.yaml");
   writeFileSync(configPath, yamlText, "utf8");
