@@ -21,7 +21,7 @@ function grant(
       role: "readonly",
       auth:
         overrides.method === "password"
-          ? { method: "password", canOrder: false }
+          ? { method: "password", canOrder: false, cannotOrderReason: "password_order_pending" }
           : { method: "iam" },
     },
   });

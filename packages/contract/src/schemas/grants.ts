@@ -17,6 +17,7 @@ import {
   systemSummaryRefSchema,
 } from "../common";
 import { catalogTermSchema } from "./catalog";
+import { databasePasswordRefusedReasonSchema } from "./database-password";
 
 export const grantsMineQuerySchema = createListQuerySchema({
   filters: {
@@ -24,6 +25,12 @@ export const grantsMineQuerySchema = createListQuerySchema({
   },
 });
 export type GrantsMineQuery = z.infer<typeof grantsMineQuerySchema>;
+
+const passwordAuthShape = {
+  method: z.literal("password"),
+  login: z.string().min(1).optional(),
+  lastDeliveredAt: isoDatetimeSchema.optional(),
+};
 
 export const grantSourceSchema = z.object({
   kind: z.enum(["direct", "bundle"]),
@@ -68,12 +75,14 @@ const myGrantSchema = z.object({
           login: z.string().min(1).optional(),
           federationId: z.string().min(1).optional(),
         }),
-        z.strictObject({
-          method: z.literal("password"),
-          login: z.string().min(1).optional(),
-          lastDeliveredAt: isoDatetimeSchema.optional(),
-          canOrder: z.boolean(),
-        }),
+        z.discriminatedUnion("canOrder", [
+          z.strictObject({ ...passwordAuthShape, canOrder: z.literal(true) }),
+          z.strictObject({
+            ...passwordAuthShape,
+            canOrder: z.literal(false),
+            cannotOrderReason: databasePasswordRefusedReasonSchema,
+          }),
+        ]),
       ]),
     })
     .optional(),

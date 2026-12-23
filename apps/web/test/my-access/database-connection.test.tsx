@@ -180,6 +180,7 @@ it("shows password availability without the IAM sign-in instructions", async () 
           method: "password",
           login: "dopusk_example",
           canOrder: false,
+          cannotOrderReason: "password_reissue_off",
           lastDeliveredAt: "2026-12-01T10:00:00Z",
         },
       },
@@ -1272,7 +1273,12 @@ describe("My access: How to connect on a database grant", () => {
       passwordGrant({
         databaseConnection: {
           ...connection(),
-          auth: { method: "password", login: "dopusk_example", canOrder: false },
+          auth: {
+            method: "password",
+            login: "dopusk_example",
+            canOrder: false,
+            cannotOrderReason: "password_order_pending",
+          },
         },
       }),
     ];

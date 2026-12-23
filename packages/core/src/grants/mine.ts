@@ -8,6 +8,7 @@ import {
   yandexMdbPrimaryHost,
 } from "@dopusk/connector-postgres/schema";
 import type {
+  DatabasePasswordRefusedReason,
   GrantOrigin,
   GrantSource,
   GrantStatus,
@@ -80,6 +81,25 @@ export function isEffectiveGrant(
     row.valid_from <= now &&
     (row.expires_at === null || row.expires_at > now)
   );
+}
+
+// The card names the refusal that requestDatabasePassword would give, in the same order.
+function databasePasswordRefusal(check: {
+  account: string | null;
+  state: { role_oid: string | null; pending: boolean; delivered_in_period: boolean } | undefined;
+  holderActive: boolean;
+  onceOnly: boolean;
+  emailEnabled: boolean;
+  mailboxes: number;
+}): DatabasePasswordRefusedReason | undefined {
+  if (!check.account) return "account_missing";
+  if (!check.state?.role_oid) return "yandex_mdb_user_conflict";
+  if (!check.holderActive) return "grant_not_active";
+  if (check.state.pending) return "password_order_pending";
+  if (check.onceOnly && check.state.delivered_in_period) return "password_reissue_off";
+  if (!check.emailEnabled) return "mail_not_configured";
+  if (check.mailboxes !== 1) return "email_missing";
+  return undefined;
 }
 
 function invalidCursor(): AppError {
@@ -237,6 +257,7 @@ export async function listMyGrants(
       eb.ref("person.full_name").as("holder_full_name"),
       eb.ref("person.kind").as("holder_kind"),
       eb.ref("person.status").as("holder_status"),
+      eb.ref("person.merged_into").as("holder_merged_into"),
       eb.ref("person.title").as("holder_title"),
       eb.ref("person.team").as("holder_team"),
       eb.ref("entitlement.id").as("entitlement_id"),
@@ -446,6 +467,17 @@ export async function listMyGrants(
     const passwordState = row.database_account_id
       ? passwordByAccount.get(row.database_account_id)
       : undefined;
+    const passwordRefusal =
+      databaseAuth?.provider === "yandex_mdb" && databaseAuth.method === "password"
+        ? databasePasswordRefusal({
+            account: row.database_account_id,
+            state: passwordState,
+            holderActive: row.holder_status === "active" && row.holder_merged_into === null,
+            onceOnly: databaseAuth.reissue === "once",
+            emailEnabled: options.emailEnabled === true,
+            mailboxes: mailboxes.size,
+          })
+        : undefined;
     const databaseConnection: MyGrant["databaseConnection"] =
       databaseAuth?.provider === "yandex_mdb" && role
         ? {
@@ -464,12 +496,9 @@ export async function listMyGrants(
                     ...(passwordState?.last_delivered_at
                       ? { lastDeliveredAt: passwordState.last_delivered_at.toISOString() }
                       : {}),
-                    canOrder:
-                      !!passwordState?.role_oid &&
-                      !passwordState.pending &&
-                      (databaseAuth.reissue !== "once" || !passwordState.delivered_in_period) &&
-                      row.holder_status === "active" &&
-                      mailboxes.size === 1,
+                    ...(passwordRefusal === undefined
+                      ? { canOrder: true }
+                      : { canOrder: false, cannotOrderReason: passwordRefusal }),
                   }
                 : {
                     method: "iam",
