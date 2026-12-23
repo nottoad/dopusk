@@ -190,9 +190,33 @@ it("shows password availability without the IAM sign-in instructions", async () 
   expect(view.getByText("dopusk_example")).toBeDefined();
   expect(view.getByText(/Last received:/)).toBeTruthy();
   expect(view.getByRole("button", { name: "Get password" }).hasAttribute("disabled")).toBe(true);
-  expect(view.getByText("A new password isn’t available right now.")).toBeTruthy();
+  expect(
+    view.getByText("A password has already been delivered during this access period"),
+  ).toBeTruthy();
   expect(view.queryByText("Sign in to Yandex Cloud once:")).toBeNull();
   expect(view.queryByText(/The way checked for IAM/)).toBeNull();
+});
+
+it.each([
+  ["grant_not_active", "The access is no longer active"],
+  ["account_missing", "no account in the system"],
+  ["yandex_mdb_user_conflict", "The database account cannot be confirmed"],
+  ["password_order_pending", "A password order is already in progress"],
+  ["password_reissue_off", "A password has already been delivered during this access period"],
+  ["mail_not_configured", "Email delivery is not configured"],
+  ["email_missing", "Your account has no usable email address"],
+] as const)("says why a password cannot be ordered: %s", async (reason, text) => {
+  renderMyAccess([
+    mdbGrant({
+      databaseConnection: {
+        ...connection(),
+        auth: { method: "password", canOrder: false, cannotOrderReason: reason },
+      },
+    }),
+  ]);
+  const { view } = await openConnectionDialog();
+  expect(view.getByRole("button", { name: "Get password" }).hasAttribute("disabled")).toBe(true);
+  expect(view.getByText(text)).toBeTruthy();
 });
 
 it("keeps IAM connection instructions without a password action", async () => {

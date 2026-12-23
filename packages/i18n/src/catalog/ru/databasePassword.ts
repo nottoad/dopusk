@@ -2,7 +2,6 @@ export const databasePassword = {
   "myAccess.databasePassword.title": "Получить пароль",
   "myAccess.databasePassword.lastDelivered": "Последнее получение: {date}",
   "myAccess.databasePassword.neverDelivered": "Пароль ещё не\u00a0получен.",
-  "myAccess.databasePassword.unavailable": "Новый пароль сейчас недоступен.",
   "myAccess.databasePassword.warning":
     "Новый пароль заменит прежний. Открытые соединения могут работать до\u00a0переподключения.",
   "myAccess.databasePassword.unsupported":
