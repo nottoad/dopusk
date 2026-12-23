@@ -43,11 +43,93 @@ jobs:
           curl --fail --silent --show-error --location --retry 3 --output "$archive" \
             "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-linux-x64.zip"
           printf '%s  %s\n' "$BUN_SHA256" "$archive" | sha256sum --check -
-          # The Playwright image has no unzip.
+          # The Playwright image has neither unzip nor python3; fall back to Node.js.
           if command -v unzip > /dev/null; then
             unzip -q "$archive" -d "$RUNNER_TEMP/layout-bun"
-          else
+          elif command -v python3 > /dev/null; then
             python3 -I -m zipfile -e "$archive" "$RUNNER_TEMP/layout-bun"
+          else
+            node - "$archive" "$RUNNER_TEMP/layout-bun" <<'NODE'
+              const fs = require('node:fs');
+              const path = require('node:path');
+              const zlib = require('node:zlib');
+
+              const entryName = 'bun-linux-x64/bun';
+              const [archive, outputDir] = process.argv.slice(2);
+              const buf = fs.readFileSync(archive);
+
+              // The record is at least 22 bytes and may be followed by a comment of up to 65535 bytes.
+              let eocd = -1;
+              for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) {
+                if (buf.readUInt32LE(i) === 0x06054b50 && i + 22 + buf.readUInt16LE(i + 20) === buf.length) {
+                  eocd = i;
+                  break;
+                }
+              }
+              if (eocd === -1) {
+                throw new Error('not a zip archive: end of central directory record not found');
+              }
+              const entryCount = buf.readUInt16LE(eocd + 10);
+              const directoryOffset = buf.readUInt32LE(eocd + 16);
+              if (buf.readUInt32LE(eocd + 12) === 0xffffffff || directoryOffset === 0xffffffff) {
+                throw new Error('zip64 archives are not supported');
+              }
+
+              let entry = null;
+              let pos = directoryOffset;
+              for (let n = 0; n < entryCount; n++) {
+                if (pos + 46 > eocd || buf.readUInt32LE(pos) !== 0x02014b50) {
+                  throw new Error('corrupt zip: bad central directory entry');
+                }
+                const nameLength = buf.readUInt16LE(pos + 28);
+                const next = pos + 46 + nameLength + buf.readUInt16LE(pos + 30) + buf.readUInt16LE(pos + 32);
+                if (next > eocd) {
+                  throw new Error('corrupt zip: bad central directory entry');
+                }
+                if (buf.toString('latin1', pos + 46, pos + 46 + nameLength) === entryName) {
+                  if (entry) {
+                    throw new Error('corrupt zip: duplicate ' + entryName);
+                  }
+                  entry = {
+                    method: buf.readUInt16LE(pos + 10),
+                    crc32: buf.readUInt32LE(pos + 16),
+                    compressedSize: buf.readUInt32LE(pos + 20),
+                    size: buf.readUInt32LE(pos + 24),
+                    localOffset: buf.readUInt32LE(pos + 42),
+                  };
+                }
+                pos = next;
+              }
+              if (!entry) {
+                throw new Error(entryName + ' not found in archive');
+              }
+
+              const { method, crc32, compressedSize, size, localOffset } = entry;
+              if (localOffset + 30 > buf.length || buf.readUInt32LE(localOffset) !== 0x04034b50) {
+                throw new Error('corrupt zip: bad local file header for ' + entryName);
+              }
+              const dataStart = localOffset + 30 + buf.readUInt16LE(localOffset + 26) + buf.readUInt16LE(localOffset + 28);
+              const dataEnd = dataStart + compressedSize;
+              if (dataEnd > buf.length) {
+                throw new Error('corrupt zip: truncated data for ' + entryName);
+              }
+              const compressed = buf.subarray(dataStart, dataEnd);
+              let data;
+              if (method === 8) {
+                data = zlib.inflateRawSync(compressed);
+              } else if (method === 0) {
+                data = compressed;
+              } else {
+                throw new Error('unsupported compression method ' + method + ' for ' + entryName);
+              }
+              if (data.length !== size || (zlib.crc32(data) >>> 0) !== (crc32 >>> 0)) {
+                throw new Error('corrupt zip: ' + entryName + ' failed its size or CRC-32 check');
+              }
+
+              const outPath = path.join(outputDir, entryName);
+              fs.mkdirSync(path.dirname(outPath), { recursive: true });
+              fs.writeFileSync(outPath, data);
+          NODE
           fi
           bun_dir="$RUNNER_TEMP/layout-bun/bun-linux-x64"
           chmod +x "$bun_dir/bun"
