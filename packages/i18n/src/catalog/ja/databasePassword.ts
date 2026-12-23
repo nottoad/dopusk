@@ -2,7 +2,6 @@ export const databasePassword = {
   "myAccess.databasePassword.title": "パスワードを取得",
   "myAccess.databasePassword.lastDelivered": "前回の受け取り：{date}",
   "myAccess.databasePassword.neverDelivered": "パスワードはまだ受け取っていません。",
-  "myAccess.databasePassword.unavailable": "現在、新しいパスワードを取得できません。",
   "myAccess.databasePassword.warning":
     "新しいパスワードは以前のものを置き換えます。既存の接続は再接続まで続く場合があります。",
   "myAccess.databasePassword.unsupported":

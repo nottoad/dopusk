@@ -1,6 +1,7 @@
 import { YANDEX_CLUSTER_ID_RE, YANDEX_DATABASE_NAME_RE } from "@dopusk/connector-postgres/schema";
 import type { MyGrant } from "@dopusk/contract";
 import { formatDateTime } from "@dopusk/i18n";
+import { getReasonText } from "@dopusk/i18n/client";
 import { Button, FormDialog, RadioGroup } from "@dopusk/ui";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "../../lib/i18n";
@@ -263,7 +264,14 @@ export function DatabaseConnectionDialog({
               </Button>
             </div>
             {!auth.canOrder ? (
-              <p className="hint m-0 wrap-anywhere">{t("myAccess.databasePassword.unavailable")}</p>
+              <p className="hint m-0 wrap-anywhere">
+                {getReasonText(
+                  locale,
+                  // A missing account is worded only in the connector group (docs/WRITING.md §4.6).
+                  auth.cannotOrderReason === "account_missing" ? "connector" : "auth",
+                  auth.cannotOrderReason,
+                )}
+              </p>
             ) : null}
           </div>
         ) : (

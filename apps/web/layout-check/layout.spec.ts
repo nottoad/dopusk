@@ -289,7 +289,9 @@ async function installMutableGrantResponses(page: Page) {
         const payload = (await response.clone().json()) as {
           items?: Array<{
             id?: number;
-            databaseConnection?: { auth?: { method?: string; canOrder?: boolean } };
+            databaseConnection?: {
+              auth?: { method?: string; canOrder?: boolean; cannotOrderReason?: string };
+            };
           }>;
         };
         if (payload.items) {
@@ -298,7 +300,10 @@ async function installMutableGrantResponses(page: Page) {
           }
           for (const item of payload.items) {
             if (item.id === 120 && item.databaseConnection?.auth?.method === "password") {
-              item.databaseConnection.auth.canOrder = controls.passwordCanOrder;
+              const auth = item.databaseConnection.auth;
+              auth.canOrder = controls.passwordCanOrder;
+              if (controls.passwordCanOrder) delete auth.cannotOrderReason;
+              else auth.cannotOrderReason = "password_reissue_off";
             }
           }
           return new Response(JSON.stringify(payload), {
@@ -921,6 +926,10 @@ for (const language of LANGUAGES) {
       await updateGrantsInBackground(page, { passwordCanOrder: false });
 
       await expect(getPassword).toBeDisabled();
+      await expect(
+        dialog.getByText(catalog["reason.auth.password_reissue_off"], { exact: true }),
+      ).toBeVisible();
+      expect(await measureDialogOverflow(page)).toEqual([]);
       await expect(dialog.locator(".database-connection-body")).toBeFocused();
       expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe("BODY");
     });

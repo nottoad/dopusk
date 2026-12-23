@@ -31,7 +31,15 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { getErrorDisplay } from "../../lib/errors";
 import { useI18n } from "../../lib/i18n";
 import { grantsMineQueryOptions, meQueryOptions, useEffectiveSettings } from "../../services";
@@ -246,14 +254,7 @@ export function MyAccessView({
     }
   }, [dbDialog, me]);
 
-  useEffect(() => {
-    if (dbDialog) {
-      lastDbDialogGrantId.current = dbDialog.grantId;
-      return;
-    }
-    const grantId = lastDbDialogGrantId.current;
-    if (grantId === null) return;
-    lastDbDialogGrantId.current = null;
+  const focusConnectionTrigger = useCallback((grantId: number) => {
     const trigger = document.querySelector<HTMLButtonElement>(
       `button[data-connection-grant-id="${grantId}"]`,
     );
@@ -262,7 +263,29 @@ export function MyAccessView({
     } else {
       searchInputRef.current?.focus();
     }
-  }, [dbDialog]);
+  }, []);
+
+  useEffect(() => {
+    if (dbDialog) {
+      lastDbDialogGrantId.current = dbDialog.grantId;
+      return;
+    }
+    const grantId = lastDbDialogGrantId.current;
+    if (grantId === null) return;
+    lastDbDialogGrantId.current = null;
+    focusConnectionTrigger(grantId);
+  }, [dbDialog, focusConnectionTrigger]);
+
+  // A refresh re-creates the row cells (FlexRender takes each new column function for a new
+  // component), which drops the focus of a connection button.
+  const focusedBeforeCommit = document.activeElement;
+  useLayoutEffect(() => {
+    const grantId = focusedBeforeCommit?.getAttribute("data-connection-grant-id");
+    if (!grantId || focusedBeforeCommit?.isConnected) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== focusedBeforeCommit) return;
+    focusConnectionTrigger(Number(grantId));
+  });
 
   useEffect(() => {
     if (!extendGrantId || !activeQuery.data) return;
