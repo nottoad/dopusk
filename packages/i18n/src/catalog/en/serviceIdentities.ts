@@ -136,7 +136,7 @@ export const serviceIdentities = {
   "serviceIdentities.credentials.issue.rotationWarning":
     "Issuing a new token immediately revokes the previous token in the target system. Systems using the old token will stop working right away.",
   "serviceIdentities.credentials.issue.unsupportedBrowser":
-    "This browser does not support sealed token pickup (ML-KEM-768). Open dopusk in a current browser to issue a token.",
+    "This browser does not support sealed token pickup. Open dopusk in a current browser to issue a token.",
   "serviceIdentities.credentials.issue.confirm": "Issue token",
   "serviceIdentities.credentials.issue.busy": "Issuing…",
   "serviceIdentities.credentials.issue.error": "Could not issue the access token. Try again.",

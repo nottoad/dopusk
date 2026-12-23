@@ -917,11 +917,11 @@ profile** to download a `.conf` file and show its SVG QR code (WireGuard and
 AmneziaWG) or download an `.ovpn` file without QR code (OpenVPN). The panel
 generates keys in the tab (X25519 for WireGuard and AmneziaWG; ECDSA P-384 for
 OpenVPN), claims the sealed remainder once with `Cache-Control: no-store`, and
-assembles the profile in the tab. Email delivery is available when the browser
-lacks ML-KEM-768. The worker queues a notice to the holder when it creates the
-device, deletes expired pickups, and revokes stale unclaimed devices. The agent
-requires `preservePublicKeys` in tunnel updates to retain any already installed
-peers for in-progress reservations.
+assembles the profile in the tab. Email delivery is available in every browser,
+including one that cannot open a sealed pickup. The worker queues a notice to
+the holder when it creates the device, deletes expired pickups, and revokes
+stale unclaimed devices. The agent requires `preservePublicKeys` in tunnel
+updates to retain any already installed peers for in-progress reservations.
 
 To revoke a single legacy certificate that `dopusk` does not manage, use `dopusk-vpn-agent revoke --endpoint <id> --serial <hex>` on the gateway; it is refused while the endpoint is in `readOnly` (see [Adopt Existing VPN Gateways](ADOPTION.md#4-adopt-existing-vpn-gateways)).
 [VPN devices API](API.md#vpn-devices) ·

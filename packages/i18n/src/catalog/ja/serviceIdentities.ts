@@ -137,7 +137,7 @@ export const serviceIdentities = {
   "serviceIdentities.credentials.issue.rotationWarning":
     "新しいトークンを発行すると、対象システム上の以前のトークンは直ちに失効します。古いトークンを使用している処理はすぐに停止します。",
   "serviceIdentities.credentials.issue.unsupportedBrowser":
-    "このブラウザーは封印されたトークンの受け取り（ML-KEM-768）に対応していません。最新のブラウザーでdopuskを開いてください。",
+    "このブラウザーは封印されたトークンの受け取りに対応していません。最新のブラウザーでdopuskを開いてください。",
   "serviceIdentities.credentials.issue.confirm": "トークンを発行",
   "serviceIdentities.credentials.issue.busy": "発行中…",
   "serviceIdentities.credentials.issue.error":
