@@ -760,6 +760,7 @@ export function formatConfigForPrint(config: AppConfig): string {
     notify,
     telemetry: config.telemetry,
     mcp: config.mcp,
+    http: config.http,
     ...(config.bootstrapAdmin !== undefined ? { bootstrapAdmin: config.bootstrapAdmin } : {}),
     ...(config.reconcileCeiling !== undefined ? { reconcileCeiling: config.reconcileCeiling } : {}),
     ...(config.clockFile !== undefined ? { clockFile: config.clockFile } : {}),

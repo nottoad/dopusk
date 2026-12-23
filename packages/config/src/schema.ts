@@ -175,6 +175,10 @@ const isoDateOrDatetimeSchema = z.union([
   z.iso.datetime({ offset: true, message: "Expected an ISO date (YYYY-MM-DD) or ISO datetime" }),
 ]);
 
+const ipOrCidrSchema = z.union([z.ipv4(), z.ipv6(), z.cidrv4(), z.cidrv6()], {
+  message: "Expected an IPv4 or IPv6 address or CIDR range",
+});
+
 const SECRET_SINGLE_WORDS = new Set([
   "password",
   "passwd",
@@ -657,6 +661,7 @@ export const rawConfigSchema = z
     notify: notifyConfigSchema,
     telemetry: z.strictObject({ enabled: z.boolean().default(true) }).prefault({}),
     mcp: z.strictObject({ allowedOrigins: z.array(exactOriginSchema).default([]) }).prefault({}),
+    http: z.strictObject({ trustedProxies: z.array(ipOrCidrSchema).default([]) }).prefault({}),
     bootstrapAdmin: z.email({ message: "Expected a valid email address" }).optional(),
     reconcileCeiling: z.enum(RECONCILE_OVERRIDES).optional(),
     clockFile: z.string().trim().min(1).optional(),
