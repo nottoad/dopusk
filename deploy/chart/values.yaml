@@ -60,6 +60,12 @@ panelSystems:
 mcp:
   allowedOrigins: []
 
+# Your reverse proxies in front of api, as IPv4 or IPv6 addresses or CIDR ranges, including the one that connects to
+# api. Empty renders nothing and keeps the default handling of proxy headers. See docs/INSTALL.md, "Client address
+# behind a proxy".
+http:
+  trustedProxies: []
+
 lifecycle:
   expiryEvery: "5m"
 
