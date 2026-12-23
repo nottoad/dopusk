@@ -73,7 +73,7 @@ x-dopusk: &dopusk
 
 services:
   postgres:
-    image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    image: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
     mem_limit: 512m
     restart: unless-stopped
     environment:
@@ -95,7 +95,7 @@ services:
       start_period: 5s
 
   mailpit:
-    image: axllent/mailpit:v1.34.0@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
     mem_limit: 128m
     restart: unless-stopped
     ports:
@@ -109,7 +109,7 @@ services:
       start_period: 3s
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+    image: quay.io/keycloak/keycloak:26.8.4-1@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17
     mem_limit: 1536m
     # Development mode: this stack is a demo on one host, not a production identity provider.
     command: ["start-dev", "--import-realm"]
@@ -248,7 +248,7 @@ services:
       start_period: 5s
 
   prometheus:
-    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     mem_limit: 512m
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
@@ -267,7 +267,7 @@ services:
       start_period: 5s
 
   grafana:
-    image: grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
+    image: grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
     mem_limit: 768m
     restart: unless-stopped
     environment:
