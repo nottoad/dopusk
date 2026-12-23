@@ -124,7 +124,7 @@ export const serviceIdentities = {
   "serviceIdentities.credentials.issue.rotationWarning":
     "签发新令牌会立即吊销目标系统中的旧令牌。使用旧令牌的服务将立刻失效。",
   "serviceIdentities.credentials.issue.unsupportedBrowser":
-    "当前浏览器不支持加密领取令牌（ML-KEM-768）。请使用新版浏览器打开 dopusk。",
+    "当前浏览器不支持加密领取令牌。请使用新版浏览器打开 dopusk。",
   "serviceIdentities.credentials.issue.confirm": "签发令牌",
   "serviceIdentities.credentials.issue.busy": "签发中…",
   "serviceIdentities.credentials.issue.error": "无法签发访问令牌，请重试。",
