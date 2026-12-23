@@ -1238,8 +1238,8 @@ Entries are IPv4 or IPv6 addresses and CIDR ranges, and an IPv4-mapped address s
 
 - The list replaces the default ranges: a connection from an unlisted address, private ones included, is taken as the client and its proxy headers are ignored. List every proxy, including the one that connects to `api`. When the connection address is missing or cannot be parsed, the headers are still read.
 - `api` reads `X-Forwarded-For` from right to left and takes the first address outside the list. Entries to the left of it, which the client can forge, are ignored. If every entry is listed, it takes the leftmost one.
-- An entry that is not a bare IP address, for example one with a port, ends the walk: the client address is the last listed entry passed, or else the connection address.
-- `X-Real-IP` is read only when the request has no `X-Forwarded-For`, so the proxy that connects to `api` must still overwrite or strip it.
+- An entry that is not a bare IP address, for example one with a port or an IPv6 zone ID, ends the walk: the client address is the last listed entry passed, or else the connection address.
+- `X-Real-IP` is read only when the request has no `X-Forwarded-For`, and counts only as a bare IP address. The proxy that connects to `api` must still overwrite or strip it.
 - Keep the ranges as narrow as you can. A client whose own address is inside a listed range can choose the address `api` sees by sending `X-Forwarded-For`.
 
 ## Notification channels

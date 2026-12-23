@@ -44,6 +44,11 @@ describe("http.trustedProxies", () => {
       "::/0",
       "2001:db8::1/128",
       "::ffff:192.0.2.0/120",
+      "192.0.2.0/1",
+      "192.0.2.0/31",
+      "2001:db8::/1",
+      "2001:db8::/64",
+      "2001:db8::/127",
     ];
     const config = loadConfig({}, { yaml: withHttp({ trustedProxies: entries }) });
     expect(config.http.trustedProxies).toEqual(entries);
@@ -71,6 +76,19 @@ describe("http.trustedProxies", () => {
     " 192.0.2.1",
     "192.0.2.1 ",
     "192.0.2.0 /24",
+    "192.0.2.0/24.5",
+    "192.0.2.0/1e-100",
+    "192.0.2.0/NaN",
+    "::ffff:192.0.2.0/120.5",
+    "2001:db8::/0.5",
+    "2001:db8::/64.5",
+    "2001:db8::/127.999",
+    "2001:db8::/0.000001",
+    "2001:db8::/1e-7",
+    "2001:db8::/1.5e-7",
+    "2001:db8::/1e-100",
+    "2001:db8::/5e-324",
+    "2001:db8::/NaN",
   ])("refuses %p", (entry) => {
     const yaml = withHttp({ trustedProxies: ["192.0.2.0/24", entry] });
     expect(refusedPaths(yaml)).toEqual(["http.trustedProxies.1"]);

@@ -139,10 +139,70 @@ describe("extractClientIp with http.trustedProxies", () => {
     ["fd00::/8", "fd00::1", "fcff:ffff::1"],
     ["2001:db8::1/128", "2001:DB8:0::1", "2001:db8::2"],
     ["2001:db8::/127", "2001:db8::1", "2001:db8::2"],
+    ["2001:db8::/64", "2001:db8::ffff:ffff:ffff:ffff", "2001:db8:0:1::"],
+    ["2001:db8::/1", "7fff::1", "8000::1"],
   ])("%s lists %s and not %s", (entry, listed, unlisted) => {
     // The header counts exactly when the connection comes from a listed address.
     expect(clientBehind("203.0.113.200", listed, [entry])).toBe("203.0.113.200");
     expect(clientBehind("203.0.113.200", unlisted, [entry])).not.toBe("203.0.113.200");
+  });
+
+  // The configuration refuses these; the matcher must not read one as a range if it ever meets it.
+  it.each([
+    "192.0.2.0/24.5",
+    "192.0.2.0/NaN",
+    "192.0.2.0/1e-7",
+    "192.0.2.0/1e-100",
+    "192.0.2.0/",
+    "192.0.2.0/08",
+    "192.0.2.0/-1",
+    "192.0.2.0/33",
+    "192.0.2.0/24/24",
+    "2001:db8::/0.5",
+    "2001:db8::/64.5",
+    "2001:db8::/127.999",
+    "2001:db8::/1e-7",
+    "2001:db8::/1e-100",
+    "2001:db8::/5e-324",
+    "2001:db8::/NaN",
+    "2001:db8::/",
+    "2001:db8::/129",
+  ])("lists nothing for the malformed range %p", (entry) => {
+    const entries = [entry, "203.0.113.5"];
+    for (const socket of ["192.0.2.0", "198.51.100.9", "2001:db8::", "2001:db9::1"]) {
+      expect(clientBehind("203.0.113.200", socket, entries)).toBe(socket);
+    }
+    expect(clientBehind("203.0.113.200", "203.0.113.5", entries)).toBe("203.0.113.200");
+  });
+
+  // A zone id is local to the sender's host, so a header value carrying one is not a bare address.
+  it.each([
+    "2001:db8:1::1%eth0",
+    "2001:db8:1::1%1",
+    "2001:db8:1::1%25eth0",
+    "2001:db8:2::1%eth0",
+    "::ffff:192.0.2.9%eth0",
+  ])("takes the zoned header value %p for a broken one", (value) => {
+    const proxies = ["2001:db8:2::/64"];
+    const socket = "2001:db8:2::9";
+    expect(clientBehind(`203.0.113.10, ${value}, 2001:db8:2::5`, socket, proxies)).toBe(
+      "2001:db8:2::5",
+    );
+    const rightmost = proxied({
+      "x-forwarded-for": `203.0.113.10, ${value}`,
+      "x-real-ip": "203.0.113.11",
+    });
+    expect(extractClientIp(rightmost, socket, proxies)).toBe(socket);
+    expect(extractClientIp(proxied({ "x-real-ip": value }), socket, proxies)).toBe(socket);
+  });
+
+  it("drops the zone of the connection address, and of a header while the list is empty", () => {
+    const proxies = ["2001:db8:2::/64"];
+    expect(extractClientIp(proxied({}), "2001:db8:1::1%eth0", proxies)).toBe("2001:db8:1::1");
+    expect(clientBehind("203.0.113.10", "2001:db8:2::1%eth0", proxies)).toBe("203.0.113.10");
+    expect(clientBehind("2001:db8:1::1%eth0", "127.0.0.1", [])).toBe("2001:db8:1::1");
+    const realIp = proxied({ "x-real-ip": "2001:db8:1::1%eth0" });
+    expect(extractClientIp(realIp, "127.0.0.1", [])).toBe("2001:db8:1::1");
   });
 
   it("keeps the rightmost-entry behaviour when the setting is absent", () => {

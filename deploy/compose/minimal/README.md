@@ -82,7 +82,7 @@ http:
     - 198.51.100.10 # the load balancer in front of it
 ```
 
-`api` does not see the proxy on the host as `127.0.0.1`: a connection to the published port arrives from an address of the Compose network, normally its gateway. Print the gateway with `docker network inspect dopusk_default -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}'`, and check it again after the network is recreated. With a non-empty list `api` trusts only the listed addresses. Apply the change with `docker compose up -d --force-recreate api`.
+`api` does not see the proxy on the host as `127.0.0.1`: a connection to the published port arrives from an address of the Compose network, normally its gateway. Print the gateway with `docker network inspect dopusk_default -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}'`, and check it again after the network is recreated. With a non-empty list `api` ignores the proxy headers of a connection whose address is known and not listed; when the address is missing or cannot be parsed, the headers are still read. Apply the change with `docker compose up -d --force-recreate api`.
 
 More in [Client address behind a proxy](../../../docs/INSTALL.md#client-address-behind-a-proxy).
 

@@ -175,9 +175,18 @@ const isoDateOrDatetimeSchema = z.union([
   z.iso.datetime({ offset: true, message: "Expected an ISO date (YYYY-MM-DD) or ISO datetime" }),
 ]);
 
-const ipOrCidrSchema = z.union([z.ipv4(), z.ipv6(), z.cidrv4(), z.cidrv6()], {
-  message: "Expected an IPv4 or IPv6 address or CIDR range",
-});
+// z.cidrv6() reads the prefix with Number(), so it takes "NaN", "64.5" and "1e-7".
+function hasWholePrefix(entry: string): boolean {
+  const [address = "", prefix] = entry.split("/");
+  if (prefix === undefined) return true;
+  return /^(?:0|[1-9]\d*)$/.test(prefix) && Number(prefix) <= (address.includes(":") ? 128 : 32);
+}
+
+const ipOrCidrSchema = z
+  .union([z.ipv4(), z.ipv6(), z.cidrv4(), z.cidrv6()], {
+    message: "Expected an IPv4 or IPv6 address or CIDR range",
+  })
+  .refine(hasWholePrefix, { message: "Expected a whole number as the CIDR prefix length" });
 
 const SECRET_SINGLE_WORDS = new Set([
   "password",
