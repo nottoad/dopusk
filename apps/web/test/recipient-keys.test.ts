@@ -46,25 +46,38 @@ afterEach(() => {
 const loadKeys = () => import("../src/lib/recipientKeys");
 
 // Node's WebCrypto with chosen methods hidden and chosen key algorithms refused.
-function browserCrypto({ without = [], refuses = [] }: { without?: string[]; refuses?: string[] }) {
+function browserCrypto({
+  without = [],
+  refuses = [],
+  refusesImport = [],
+}: {
+  without?: string[];
+  refuses?: string[];
+  refusesImport?: string[];
+}) {
   const subtle = new Proxy(webcrypto.subtle, {
     get(target, name) {
       if (typeof name !== "string" || without.includes(name)) return undefined;
       const method = Reflect.get(target, name).bind(target);
-      if (name !== "generateKey") return method;
-      return (algorithm: unknown, ...rest: unknown[]) =>
-        typeof algorithm === "string" && refuses.includes(algorithm)
+      if (name !== "generateKey" && name !== "importKey") return method;
+      return (...args: unknown[]) => {
+        const algorithm = name === "generateKey" ? args[0] : args[2];
+        const refused = name === "generateKey" ? refuses : refusesImport;
+        return typeof algorithm === "string" && refused.includes(algorithm)
           ? Promise.reject(new DOMException("Unsupported", "NotSupportedError"))
-          : method(algorithm, ...rest);
+          : method(...args);
+      };
     },
   });
   return { subtle, getRandomValues: webcrypto.getRandomValues.bind(webcrypto) };
 }
 
 const noKemMethods = browserCrypto({ without: ["encapsulateBits", "decapsulateBits"] });
+const noMlKemKeys = browserCrypto({ refuses: ["ML-KEM-768"] });
+const noMlKemImport = browserCrypto({ refusesImport: ["ML-KEM-768"] });
 const webKits = [
   ["WebCrypto has no ML-KEM methods", noKemMethods],
-  ["ML-KEM key generation is refused", browserCrypto({ refuses: ["ML-KEM-768"] })],
+  ["ML-KEM key generation is refused", noMlKemKeys],
 ] as const;
 
 const isZeroed = (bytes: Uint8Array) => bytes.every((byte) => byte === 0);
@@ -100,20 +113,25 @@ describe("supportsSealedPickup", () => {
     expect(libraryLoads).toBe(0);
   });
 
-  it.each([["ML-KEM is native", webcrypto] as const, ...webKits])(
-    "is true when %s, without loading the library",
-    async (_case, crypto) => {
-      const { supportsSealedPickup } = await loadKeys();
-      vi.stubGlobal("crypto", crypto);
+  it.each([
+    ["ML-KEM is native", webcrypto] as const,
+    ...webKits,
+    ["ML-KEM public key import is refused", noMlKemImport] as const,
+  ])("is true when %s, without loading the library", async (_case, crypto) => {
+    const { supportsSealedPickup } = await loadKeys();
+    vi.stubGlobal("crypto", crypto);
 
-      await expect(supportsSealedPickup()).resolves.toBe(true);
-      expect(libraryLoads).toBe(0);
-    },
-  );
+    await expect(supportsSealedPickup()).resolves.toBe(true);
+    expect(libraryLoads).toBe(0);
+  });
 
   it.each([
     [true, "ML-KEM is native", webcrypto],
     [false, "WebCrypto has no ML-KEM methods", noKemMethods],
+    [false, "WebCrypto cannot encapsulate", browserCrypto({ without: ["encapsulateBits"] })],
+    [false, "WebCrypto cannot decapsulate", browserCrypto({ without: ["decapsulateBits"] })],
+    [false, "ML-KEM key generation is refused", noMlKemKeys],
+    [false, "ML-KEM public key import is refused", noMlKemImport],
   ] as const)("is %s in the demo build when %s", async (expected, _case, crypto) => {
     const { supportsSealedPickup } = await loadKeys();
     vi.stubEnv("MODE", "demo");

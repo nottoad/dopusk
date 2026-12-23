@@ -19,6 +19,10 @@ type KemSubtleCrypto = SubtleCrypto & {
     usages: ["decapsulateBits"],
   ): Promise<CryptoKeyPair>;
   exportKey(format: "raw-public", key: CryptoKey): Promise<ArrayBuffer>;
+  encapsulateBits(
+    algorithm: "ML-KEM-768",
+    key: CryptoKey,
+  ): Promise<{ sharedKey: ArrayBuffer; ciphertext: ArrayBuffer }>;
   decapsulateBits(
     algorithm: "ML-KEM-768",
     key: CryptoKey,
@@ -69,6 +73,31 @@ function observeSecrets({ failHkdfImport = false } = {}) {
   }) as typeof crypto.subtle.importKey);
   return { x25519Secrets, hkdfInputs };
 }
+
+describe("sealForRecipient", () => {
+  afterEach(() => {
+    mock.restore();
+  });
+
+  it("zeroes the ML-KEM shared secret when deriveBits fails", async () => {
+    const { publicKey } = await createRecipient();
+    const encapsulateBits = subtle.encapsulateBits.bind(subtle);
+    const returned: ArrayBuffer[] = [];
+    spyOn(subtle, "encapsulateBits").mockImplementation(async (...args) => {
+      const result = await encapsulateBits(...args);
+      expect(isZeroed(result.sharedKey)).toBe(false);
+      returned.push(result.sharedKey);
+      return result;
+    });
+    spyOn(crypto.subtle, "deriveBits").mockRejectedValue(new Error("injected failure"));
+
+    await expect(sealForRecipient(plaintext, publicKey, label, fields)).rejects.toThrow(
+      "injected failure",
+    );
+    expect(returned.map((shared) => shared.byteLength)).toEqual([32]);
+    expect(returned.every(isZeroed)).toBe(true);
+  });
+});
 
 describe("openForRecipient", () => {
   let recipient: Awaited<ReturnType<typeof createRecipient>>;

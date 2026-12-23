@@ -15,6 +15,7 @@ import { createQueryClient } from "../../src/lib/query";
 import { insertDevicePrivateKey } from "../../src/lib/vpn/keys";
 import { mockServer } from "../../src/mocks/server";
 import { routeTree } from "../../src/routeTree.gen";
+import { taskKeys } from "../../src/services/tasks";
 
 const holder = createMeResponse({ role: "user", owns: [] });
 const ordinaryGrant = createMyGrant({ id: 1001, status: "active", expiresAt: undefined });
@@ -111,6 +112,7 @@ function renderMyAccess() {
       </I18nProvider>
     </QueryClientProvider>,
   );
+  return queryClient;
 }
 
 async function openVpnProfile() {
@@ -157,7 +159,7 @@ it("keeps email available when the browser has neither ML-KEM-768 nor X25519", a
   await waitFor(() =>
     expect(webKit.generateKey).toHaveBeenCalledWith("X25519", false, ["deriveBits"]),
   );
-  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  await act(() => Promise.allSettled(webKit.generateKey.mock.results.map((call) => call.value)));
   expect(screen.queryByRole("button", { name: "Download to this device or phone" })).toBe(null);
   fireEvent.click(email);
   await screen.findByText("VPN profile sent by email");
@@ -699,7 +701,7 @@ it("zeroes the key when closed while the task is pending", async () => {
     }),
     http.post("*/api/vpn/devices/445/pickup", pickup),
   );
-  renderMyAccess();
+  const queryClient = renderMyAccess();
   await openVpnProfile();
   await orderFromDialog();
   await waitFor(() => expect(started).toBe(true));
@@ -707,21 +709,17 @@ it("zeroes the key when closed while the task is pending", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(secretKeys.map(isZeroed)).toEqual([true]);
   task.resolve();
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await waitFor(() => expect(queryClient.getQueryData(taskKeys.detail(423))).toBeDefined());
   expect(pickup).not.toHaveBeenCalled();
 });
 
 it("zeroes the key when closed while the download keys are still being created", async () => {
   let held: Promise<void> | undefined;
   vi.stubGlobal("crypto", webKitCrypto({ beforeX25519: () => held }));
-  let orders = 0;
   mockServer.use(
     http.get("*/api/grants/1002/devices", () => HttpResponse.json(endpoint("wireguard"))),
-    http.post("*/api/grants/1002/vpn-profile", () => {
-      orders++;
-      return HttpResponse.json({ taskId: 423 }, { status: 202 });
-    }),
   );
+  const sent = vi.spyOn(globalThis, "fetch");
   renderMyAccess();
   await openVpnProfile();
   await screen.findByRole("button", { name: "Download to this device or phone" });
@@ -731,7 +729,8 @@ it("zeroes the key when closed while the download keys are still being created",
   await waitFor(() => expect(secretKeys).toHaveLength(1));
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   gate.resolve();
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  expect(secretKeys.map(isZeroed)).toEqual([true]);
-  expect(orders).toBe(0);
+  await waitFor(() => expect(secretKeys.map(isZeroed)).toEqual([true]));
+  expect(sent.mock.calls.map(([url]) => String(url))).not.toContainEqual(
+    expect.stringMatching(/\/vpn-profile$/),
+  );
 });

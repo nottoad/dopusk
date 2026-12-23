@@ -12,6 +12,7 @@ import { DatabasePasswordDialog } from "../../src/features/my-access/DatabasePas
 import { I18nProvider } from "../../src/lib/i18n";
 import { createQueryClient } from "../../src/lib/query";
 import { mockServer } from "../../src/mocks/server";
+import { taskKeys } from "../../src/services/tasks";
 
 const secretKeys = vi.hoisted(() => [] as Uint8Array[]);
 vi.mock("@noble/post-quantum/ml-kem.js", async (importOriginal) => {
@@ -337,7 +338,7 @@ it("blocks the order in a browser without X25519", async () => {
   vi.stubGlobal("crypto", webKit);
   renderDialog();
   await waitFor(() => expect(webKit.generateKey).toHaveBeenCalled());
-  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  await act(() => Promise.allSettled(webKit.generateKey.mock.results.map((call) => call.value)));
   const dialog = screen.getByRole("dialog");
   expect(within(dialog).getByRole("alert").textContent).toContain(
     "This browser cannot securely receive a password.",
@@ -374,27 +375,21 @@ it("zeroes the key when cancelled while the order waits", async () => {
       return HttpResponse.json({ sealed: "" });
     }),
   );
-  renderDialog();
+  const queryClient = renderDialog();
   await submit();
   await waitFor(() => expect(started).toBe(true));
   expect(secretKeys.map(isZeroed)).toEqual([false]);
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
   expect(secretKeys.map(isZeroed)).toEqual([true]);
   task.resolve();
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await waitFor(() => expect(queryClient.getQueryData(taskKeys.detail(91))).toBeDefined());
   expect(pickups).toBe(0);
 });
 
 it("zeroes the key when closed while the key pair is still being created", async () => {
   let held: Promise<void> | undefined;
   vi.stubGlobal("crypto", webKitCrypto({ beforeX25519: () => held }));
-  let orders = 0;
-  mockServer.use(
-    http.post("*/api/grants/42/database-password", () => {
-      orders++;
-      return HttpResponse.json({ taskId: 91 }, { status: 202 });
-    }),
-  );
+  const sent = vi.spyOn(globalThis, "fetch");
   renderDialog();
   const button = await screen.findByRole("button", { name: "Get password" });
   await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
@@ -404,7 +399,8 @@ it("zeroes the key when closed while the key pair is still being created", async
   await waitFor(() => expect(secretKeys).toHaveLength(1));
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
   gate.resolve();
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  expect(secretKeys.map(isZeroed)).toEqual([true]);
-  expect(orders).toBe(0);
+  await waitFor(() => expect(secretKeys.map(isZeroed)).toEqual([true]));
+  expect(sent.mock.calls.map(([url]) => String(url))).not.toContainEqual(
+    expect.stringMatching(/\/database-password$/),
+  );
 });

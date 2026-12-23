@@ -11,6 +11,7 @@ import { IssueServiceCredentialDialog } from "../../src/features/service-identit
 import { I18nProvider } from "../../src/lib/i18n";
 import { createQueryClient } from "../../src/lib/query";
 import { mockServer } from "../../src/mocks/server";
+import { taskKeys } from "../../src/services/tasks";
 
 const secretKeys = vi.hoisted(() => [] as Uint8Array[]);
 vi.mock("@noble/post-quantum/ml-kem.js", async (importOriginal) => {
@@ -71,6 +72,7 @@ afterAll(() => {
 });
 
 function renderDialog() {
+  const queryClient = createQueryClient({ retry: false });
   function Wrapper() {
     const [open, setOpen] = useState(true);
     return open ? (
@@ -83,7 +85,7 @@ function renderDialog() {
     ) : null;
   }
   render(
-    <QueryClientProvider client={createQueryClient({ retry: false })}>
+    <QueryClientProvider client={queryClient}>
       <I18nProvider initialLocale="en">
         <ThemeProvider>
           <ToastProvider closeLabel="Close">
@@ -93,6 +95,7 @@ function renderDialog() {
       </I18nProvider>
     </QueryClientProvider>,
   );
+  return queryClient;
 }
 
 async function issueButton() {
@@ -147,7 +150,7 @@ it("blocks issuing in a browser without X25519", async () => {
   vi.stubGlobal("crypto", webKit);
   renderDialog();
   await waitFor(() => expect(webKit.generateKey).toHaveBeenCalled());
-  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  await act(() => Promise.allSettled(webKit.generateKey.mock.results.map((call) => call.value)));
   const dialog = screen.getByRole("dialog");
   expect(within(dialog).getByRole("alert").textContent).toContain(
     "This browser does not support sealed token pickup",
@@ -177,7 +180,7 @@ it("zeroes the key when the page is left while the order waits", async () => {
       return HttpResponse.json({ sealed: "" });
     }),
   );
-  renderDialog();
+  const queryClient = renderDialog();
   fireEvent.click(await issueButton());
   await waitFor(() => expect(started).toBe(true));
   expect(secretKeys.map(isZeroed)).toEqual([false]);
@@ -187,20 +190,14 @@ it("zeroes the key when the page is left while the order waits", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(secretKeys.map(isZeroed)).toEqual([true]);
   task.resolve();
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await waitFor(() => expect(queryClient.getQueryData(taskKeys.detail(91))).toBeDefined());
   expect(pickups).toBe(0);
 });
 
 it("zeroes the key when closed while the key pair is still being created", async () => {
   let held: Promise<void> | undefined;
   vi.stubGlobal("crypto", webKitCrypto({ beforeX25519: () => held }));
-  let orders = 0;
-  mockServer.use(
-    http.post("*/api/grants/42/credential", () => {
-      orders++;
-      return HttpResponse.json({ taskId: 91 }, { status: 202 });
-    }),
-  );
+  const sent = vi.spyOn(globalThis, "fetch");
   renderDialog();
   const button = await issueButton();
   const gate = Promise.withResolvers<void>();
@@ -211,7 +208,8 @@ it("zeroes the key when closed while the key pair is still being created", async
     window.dispatchEvent(new Event("popstate"));
   });
   gate.resolve();
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  expect(secretKeys.map(isZeroed)).toEqual([true]);
-  expect(orders).toBe(0);
+  await waitFor(() => expect(secretKeys.map(isZeroed)).toEqual([true]));
+  expect(sent.mock.calls.map(([url]) => String(url))).not.toContainEqual(
+    expect.stringMatching(/\/credential$/),
+  );
 });

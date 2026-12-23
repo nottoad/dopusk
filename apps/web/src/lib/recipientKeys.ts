@@ -29,6 +29,13 @@ type KemSubtleCrypto = SubtleCrypto & {
     usages: ["decapsulateBits"],
   ): Promise<CryptoKeyPair>;
   exportKey(format: "raw-public", key: CryptoKey): Promise<ArrayBuffer>;
+  importKey(
+    format: "raw-public",
+    keyData: BufferSource,
+    algorithm: typeof ML_KEM,
+    extractable: false,
+    keyUsages: ["encapsulateBits"],
+  ): Promise<CryptoKey>;
   decapsulateBits?: unknown;
   encapsulateBits?: unknown;
 };
@@ -59,18 +66,32 @@ export function encodeBase64Url(bytes: Uint8Array): string {
   return encodeBase64(bytes).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
-// ML-KEM is not probed: without a native one, createRecipientKeyPair() uses a JavaScript one.
+// The demo's fake server seals in this page, so both ends need a native ML-KEM.
+async function supportsNativeMlKem(): Promise<boolean> {
+  const subtle = crypto.subtle as KemSubtleCrypto;
+  if (
+    typeof subtle.encapsulateBits !== "function" ||
+    typeof subtle.decapsulateBits !== "function"
+  ) {
+    return false;
+  }
+  try {
+    const { publicKey } = await subtle.generateKey(ML_KEM, false, ["decapsulateBits"]);
+    const rawPublic = await subtle.exportKey("raw-public", publicKey);
+    if (rawPublic.byteLength !== ML_KEM_PUBLIC_KEY_BYTES) return false;
+    await subtle.importKey("raw-public", rawPublic, ML_KEM, false, ["encapsulateBits"]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Outside the demo ML-KEM is not probed: createRecipientKeyPair() can use a JavaScript one.
 export async function supportsSealedPickup(): Promise<boolean> {
   const subtle = globalThis.crypto?.subtle;
   if (!subtle || typeof globalThis.crypto.getRandomValues !== "function") return false;
   if (SEAL_PRIMITIVES.some((name) => typeof subtle[name] !== "function")) return false;
-  // The demo's fake server seals in this page, which only a native ML-KEM can do.
-  if (
-    import.meta.env.MODE === "demo" &&
-    typeof (subtle as KemSubtleCrypto).encapsulateBits !== "function"
-  ) {
-    return false;
-  }
+  if (import.meta.env.MODE === "demo" && !(await supportsNativeMlKem())) return false;
   try {
     const { publicKey } = await subtle.generateKey("X25519", false, ["deriveBits"]);
     return (await subtle.exportKey("raw", publicKey)).byteLength === X25519_PUBLIC_KEY_BYTES;
