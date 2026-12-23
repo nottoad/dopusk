@@ -40,10 +40,12 @@ export {
   UnknownConnectorTypeError,
 } from "./registry";
 export type {
+  MlKemDecapsulator,
   SealedRecipient,
   ServiceCredentialSealContext,
 } from "./seal";
 export {
+  ML_KEM_CIPHERTEXT_BYTES,
   ML_KEM_PUBLIC_KEY_BYTES,
   openForRecipient,
   openServiceCredential,
