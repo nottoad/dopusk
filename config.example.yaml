@@ -1,6 +1,16 @@
 app:
   baseUrl: https://dopusk.example.com
 
+# Optional: your reverse proxies in front of api, as IPv4 or IPv6 addresses or CIDR ranges, including
+# the one that connects to api. api then takes the client address from X-Forwarded-For, reading from
+# the right past listed addresses, and ignores the headers of an unlisted connection. List proxies
+# only. Empty (the default) takes the rightmost entry from a loopback, private or link-local one.
+# See docs/INSTALL.md, "Client address behind a proxy".
+# http:
+#   trustedProxies:
+#     - 192.0.2.0/28
+#     - 198.51.100.10
+
 db:
   urlEnv: DOPUSK_DATABASE_URL
   maxConnections: 10
