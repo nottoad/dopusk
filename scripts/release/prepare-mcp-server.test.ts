@@ -110,16 +110,24 @@ test.each([
 const directory = mkdtempSync(join(tmpdir(), "dopusk-prepare-mcp-server-"));
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
+const REGISTRY_PRELOAD = `
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+globalThis.fetch = async () => {
+  const fixture = JSON.parse(readFileSync(join(import.meta.dir, "response.json"), "utf8"));
+  return new Response(fixture.body, { status: fixture.status });
+};
+`;
+
 function runCli(status: 200 | 404 | 503) {
   const cwd = mkdtempSync(join(directory, `${status}-`));
   const preload = join(cwd, "registry.ts");
   const output = join(cwd, "rendered.json");
   const body = status === 200 ? JSON.stringify({ server: { name: template.name, version } }) : null;
   writeFileSync(join(cwd, "server.json"), JSON.stringify(template));
-  writeFileSync(
-    preload,
-    `globalThis.fetch = async () => new Response(${JSON.stringify(body)}, { status: ${status} });`,
-  );
+  writeFileSync(join(cwd, "response.json"), JSON.stringify({ status, body }));
+  writeFileSync(preload, REGISTRY_PRELOAD);
 
   const result = Bun.spawnSync(
     [

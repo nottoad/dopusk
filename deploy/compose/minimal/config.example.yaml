@@ -1,6 +1,12 @@
 env: production
 app:
   baseUrl: https://dopusk.example.com
+# Optional: with more than one reverse proxy in front of api, list all of them, including the one
+# that connects to api. See "Client address behind a proxy" in docs/INSTALL.md.
+# http:
+#   trustedProxies:
+#     - 192.0.2.1 # replace with the gateway of the Compose network: the proxy on the host
+#     - 198.51.100.10 # the load balancer in front of it
 auth:
   providers:
     - id: keycloak

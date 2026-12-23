@@ -22,7 +22,7 @@ const { privateKey: FIXTURE_PRIVATE_KEY } = generateKeyPairSync("rsa", {
   publicKeyEncoding: { type: "spki", format: "pem" },
 });
 
-function createPasswordConfig(systemCode: string, clusterId: string, roles: readonly string[]) {
+function createRecoveryConfig(systemCode: string, clusterId: string, roles: readonly string[]) {
   return loadConfig(
     { DOPUSK_ENV: "test" },
     {
@@ -107,7 +107,7 @@ async function waitForAdvisoryWaiter(pool: ReturnType<typeof createServicePool>)
   );
 }
 
-async function seedPasswordAccount(input: {
+async function seedRecoveryFixture(input: {
   slug: string;
   roles: readonly string[];
   primaryRole: string;
@@ -180,7 +180,7 @@ async function seedPasswordAccount(input: {
     })
     .execute();
 
-  const config = createPasswordConfig(systemCode, clusterId, input.roles);
+  const config = createRecoveryConfig(systemCode, clusterId, input.roles);
   const connection = {
     accounts: "jit" as const,
     roles: [...input.roles],
@@ -257,7 +257,7 @@ async function waitForAdvisoryLockRelease(): Promise<void> {
 test("R635-1a: recovery finishes password end and sessions after disableAccount fails 503 before password write", async () => {
   const db = database.appDb;
   const clock = new ManualClock("2026-10-01T10:00:00Z");
-  const fixture = await seedPasswordAccount({
+  const fixture = await seedRecoveryFixture({
     slug: "dis",
     roles: ["app_dis_ro", "app_dis_other"],
     primaryRole: "app_dis_ro",
@@ -453,7 +453,7 @@ test("R635-1a: recovery finishes password end and sessions after disableAccount 
 test("R635-1b: recovery finishes unfinished sessions after confirmed end write with end_requested=true and end_role=NULL", async () => {
   const db = database.appDb;
   const clock = new ManualClock("2026-10-01T10:00:00Z");
-  const fixture = await seedPasswordAccount({
+  const fixture = await seedRecoveryFixture({
     slug: "sess",
     roles: ["app_sess_ro"],
     primaryRole: "app_sess_ro",
@@ -569,7 +569,7 @@ test("R635-1b: recovery finishes unfinished sessions after confirmed end write w
 
 test("R635-2: recovery rechecks under lock without borrowing from a 1-connection worker pool during concurrent grant", async () => {
   const clock = new ManualClock("2026-10-01T10:00:00Z");
-  const fixture = await seedPasswordAccount({
+  const fixture = await seedRecoveryFixture({
     slug: "pool",
     roles: ["app_pool_ro"],
     primaryRole: "app_pool_ro",
@@ -767,7 +767,7 @@ test("R635-2: recovery rechecks under lock without borrowing from a 1-connection
 test("R635-3: query_timeout on lockClient target recheck is retryable/system_unavailable and recovery succeeds on retry", async () => {
   const db = database.appDb;
   const clock = new ManualClock("2026-10-01T10:00:00Z");
-  const fixture = await seedPasswordAccount({
+  const fixture = await seedRecoveryFixture({
     slug: "qto",
     roles: ["app_qto_ro"],
     primaryRole: "app_qto_ro",
