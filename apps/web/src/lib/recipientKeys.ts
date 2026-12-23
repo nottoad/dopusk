@@ -30,6 +30,7 @@ type KemSubtleCrypto = SubtleCrypto & {
   ): Promise<CryptoKeyPair>;
   exportKey(format: "raw-public", key: CryptoKey): Promise<ArrayBuffer>;
   decapsulateBits?: unknown;
+  encapsulateBits?: unknown;
 };
 
 export interface RecipientKeyPair {
@@ -63,6 +64,13 @@ export async function supportsSealedPickup(): Promise<boolean> {
   const subtle = globalThis.crypto?.subtle;
   if (!subtle || typeof globalThis.crypto.getRandomValues !== "function") return false;
   if (SEAL_PRIMITIVES.some((name) => typeof subtle[name] !== "function")) return false;
+  // The demo's fake server seals in this page, which only a native ML-KEM can do.
+  if (
+    import.meta.env.MODE === "demo" &&
+    typeof (subtle as KemSubtleCrypto).encapsulateBits !== "function"
+  ) {
+    return false;
+  }
   try {
     const { publicKey } = await subtle.generateKey("X25519", false, ["deriveBits"]);
     return (await subtle.exportKey("raw", publicKey)).byteLength === X25519_PUBLIC_KEY_BYTES;

@@ -40,6 +40,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 const loadKeys = () => import("../src/lib/recipientKeys");
@@ -60,8 +61,9 @@ function browserCrypto({ without = [], refuses = [] }: { without?: string[]; ref
   return { subtle, getRandomValues: webcrypto.getRandomValues.bind(webcrypto) };
 }
 
+const noKemMethods = browserCrypto({ without: ["encapsulateBits", "decapsulateBits"] });
 const webKits = [
-  ["decapsulateBits is missing", browserCrypto({ without: ["decapsulateBits"] })],
+  ["WebCrypto has no ML-KEM methods", noKemMethods],
   ["ML-KEM key generation is refused", browserCrypto({ refuses: ["ML-KEM-768"] })],
 ] as const;
 
@@ -108,6 +110,18 @@ describe("supportsSealedPickup", () => {
       expect(libraryLoads).toBe(0);
     },
   );
+
+  it.each([
+    [true, "ML-KEM is native", webcrypto],
+    [false, "WebCrypto has no ML-KEM methods", noKemMethods],
+  ] as const)("is %s in the demo build when %s", async (expected, _case, crypto) => {
+    const { supportsSealedPickup } = await loadKeys();
+    vi.stubEnv("MODE", "demo");
+    vi.stubGlobal("crypto", crypto);
+
+    await expect(supportsSealedPickup()).resolves.toBe(expected);
+    expect(libraryLoads).toBe(0);
+  });
 });
 
 describe("createRecipientKeyPair with native ML-KEM", () => {
