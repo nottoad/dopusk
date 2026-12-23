@@ -15,8 +15,7 @@ export type IamSubjectRefusal =
   | "subject_duplicated";
 
 export type IamSubjectResolution =
-  | { readonly subjectId: string }
-  | { readonly refusal: IamSubjectRefusal };
+  { readonly subjectId: string } | { readonly refusal: IamSubjectRefusal };
 
 // The ID of the person from the last stored snapshot of the sign-in system. There is no fallback:
 // the caller either gets this exact value or a refusal.

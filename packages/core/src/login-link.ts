@@ -461,8 +461,7 @@ export async function issueAdminLoginLink(
 }
 
 type RedeemOutcome =
-  | { ok: true; value: RedeemAdminLoginLinkResult }
-  | { ok: false; error: AppError };
+  { ok: true; value: RedeemAdminLoginLinkResult } | { ok: false; error: AppError };
 
 export async function redeemAdminLoginLink(
   db: DopuskDatabase,

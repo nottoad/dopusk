@@ -41,7 +41,7 @@ describe("profile language", () => {
 
   const actorOf = async (userId: string) => {
     const actor = await getActorForSession(tdb.appDb, userId, clock);
-    if (!actor || actor.kind !== "user") throw new Error("Missing user actor");
+    if (actor?.kind !== "user") throw new Error("Missing user actor");
     return actor;
   };
 

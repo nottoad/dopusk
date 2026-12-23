@@ -21,9 +21,7 @@ export interface SettingsHandlersDeps {
 }
 
 export type SettingsHandlerKeys =
-  | "settings.effective"
-  | "adminSettings.get"
-  | "adminSettings.update";
+  "settings.effective" | "adminSettings.get" | "adminSettings.update";
 
 export function createSettingsHandlers(
   deps: SettingsHandlersDeps,

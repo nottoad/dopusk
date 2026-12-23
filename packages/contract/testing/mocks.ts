@@ -98,12 +98,7 @@ import {
 } from "./factories";
 
 export type MockScenario =
-  | "default"
-  | "empty"
-  | "error"
-  | "forbidden"
-  | "conflict"
-  | "snapshotMissing";
+  "default" | "empty" | "error" | "forbidden" | "conflict" | "snapshotMissing";
 
 export interface ContractMockOptions {
   baseUrl?: string;

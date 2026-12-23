@@ -1,6 +1,6 @@
 # dopusk full-stack deployment (a demo, not for production)
 
-**Not for production.** This Docker Compose project runs the whole of dopusk on one host for a trial: PostgreSQL 18, Keycloak 26.8.2 with an imported demo realm, Mailpit, a one-shot `keycloak-setup`, a one-shot `migrate`, `api`, `worker`, Prometheus and Grafana. Every password is a demo value from [`.env.example`](.env.example), everything is served over plain HTTP on the loopback of the host, and GitLab is not part of the stack. To run dopusk for real use [`../minimal`](../minimal/README.md) or the [Helm chart](../../../docs/INSTALL.md); the processes and their secrets are the same there.
+**Not for production.** This Docker Compose project runs the whole of dopusk on one host for a trial: PostgreSQL 18, Keycloak 26.8.4-1 with an imported demo realm, Mailpit, a one-shot `keycloak-setup`, a one-shot `migrate`, `api`, `worker`, Prometheus and Grafana. Every password is a demo value from [`.env.example`](.env.example), everything is served over plain HTTP on the loopback of the host, and GitLab is not part of the stack. To run dopusk for real use [`../minimal`](../minimal/README.md) or the [Helm chart](../../../docs/INSTALL.md); the processes and their secrets are the same there.
 
 ## What runs
 
@@ -8,11 +8,11 @@
 |---|---|---|
 | `postgres` | PostgreSQL 18.7 | the database; roles `dopusk` (schema owner) and `dopusk_app` |
 | `mailpit` | Mailpit | SMTP catcher: the emails of Keycloak and of dopusk, with a web UI |
-| `keycloak` | Keycloak 26.8.2 | the identity provider; imports the demo realm on the first start |
+| `keycloak` | Keycloak 26.8.4-1 | the identity provider; imports the demo realm on the first start |
 | `migrate` | dopusk | schema, queues, the first administrator |
 | `keycloak-setup` | dopusk | the one-shot `dopusk keycloak-setup`: restricts the service client of the connector as [ADR-0002](../../../docs/adr/0002-keycloak-service-client.md) requires |
 | `api`, `worker` | dopusk | the panel with the API; the jobs and the Keycloak connector |
-| `prometheus`, `grafana` | Prometheus 3.16.0, Grafana 13.3.2 | the metrics of `api` and `worker`; the dashboard *dopusk Operations* |
+| `prometheus`, `grafana` | Prometheus 3.17.0, Grafana 13.4.0 | the metrics of `api` and `worker`; the dashboard *dopusk Operations* |
 
 The image is published for `linux/amd64` and `linux/arm64`; the stack runs on Apple Silicon without emulation.
 

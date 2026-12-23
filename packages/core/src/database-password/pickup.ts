@@ -115,8 +115,7 @@ export async function pickupDatabasePassword(
         return null;
       };
       if (
-        !person ||
-        person.status !== "active" ||
+        person?.status !== "active" ||
         person.merged_into !== null ||
         !account ||
         account.person_id !== personId ||

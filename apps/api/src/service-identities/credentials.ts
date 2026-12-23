@@ -22,9 +22,7 @@ export interface ServiceCredentialHandlersDeps {
 }
 
 export type ServiceCredentialHandlerKeys =
-  | "serviceCredentials.issue"
-  | "serviceCredentials.pickup"
-  | "serviceCredentials.list";
+  "serviceCredentials.issue" | "serviceCredentials.pickup" | "serviceCredentials.list";
 
 export function createServiceCredentialHandlers(
   deps: ServiceCredentialHandlersDeps,

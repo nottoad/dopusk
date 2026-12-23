@@ -337,7 +337,7 @@ describe("@dopusk/observability", () => {
     const longSchemeRuns = "a.".repeat(15_000);
     const repeatedCredentials = "http://user:pass/".repeat(900);
     const repeatedWithoutAt = "a://x:y".repeat(1_500);
-    const longSchemeBeforeUrl = "a.".repeat(7_500) + "://host/path";
+    const longSchemeBeforeUrl = `${"a.".repeat(7_500)}://host/path`;
 
     for (const input of [
       longPath,

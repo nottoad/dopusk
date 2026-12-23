@@ -1,6 +1,5 @@
 type WorkerHealthPayload =
-  | { readonly status: "ok" }
-  | { readonly status: "stopped"; readonly queue: "stopped" };
+  { readonly status: "ok" } | { readonly status: "stopped"; readonly queue: "stopped" };
 
 export interface WorkerHealthOptions {
   isQueueRunning: () => boolean;

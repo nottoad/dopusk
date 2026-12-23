@@ -15,8 +15,7 @@ const slug = z
 const teamObject = /^team:([a-z0-9][a-z0-9_-]*)$/;
 
 export type SentryObject =
-  | { readonly kind: "orgRole" }
-  | { readonly kind: "team"; readonly slug: string };
+  { readonly kind: "orgRole" } | { readonly kind: "team"; readonly slug: string };
 
 export function parseSentryObject(value: string): SentryObject | undefined {
   const normalized = value.trim().toLowerCase();

@@ -234,7 +234,7 @@ export async function listGrantServiceCredentials(
     .select(["access_grant.id", "person.kind", "person.owner_id"])
     .where("access_grant.id", "=", id)
     .executeTakeFirst();
-  if (!grant || grant.kind !== "service") {
+  if (grant?.kind !== "service") {
     throw notFound();
   }
 

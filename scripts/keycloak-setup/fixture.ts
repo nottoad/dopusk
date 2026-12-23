@@ -11,7 +11,7 @@ import {
 } from "../../apps/cli/src/keycloak-setup/setup-permissions";
 
 const KEYCLOAK_IMAGE =
-  "quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3";
+  "quay.io/keycloak/keycloak:26.8.4-1@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17";
 
 export const FIXTURE_REALM = "dopusk-test";
 export const FIXTURE_SERVICE_CLIENT_ID = "dopusk-connector";

@@ -301,9 +301,7 @@ export function formatActivityShowMoreLabel(
 }
 
 type RequestEntityTextPart =
-  | string
-  | PersonSummary
-  | Pick<RequestItemDetail["entitlement"], "id" | "name">;
+  string | PersonSummary | Pick<RequestItemDetail["entitlement"], "id" | "name">;
 
 function RequestEntityText({
   parts,

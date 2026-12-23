@@ -11,8 +11,7 @@ const PERSON_PROFILE_SYNC_SOURCE = "identity_account";
 export const PERSON_PROFILE_SIGN_IN_SYNC_SOURCE = "oidc_sign_in";
 
 type PersonProfileSyncSource =
-  | typeof PERSON_PROFILE_SYNC_SOURCE
-  | typeof PERSON_PROFILE_SIGN_IN_SYNC_SOURCE;
+  typeof PERSON_PROFILE_SYNC_SOURCE | typeof PERSON_PROFILE_SIGN_IN_SYNC_SOURCE;
 
 const SYSTEM_ACTOR: Actor = { kind: "system", login: "system" };
 
