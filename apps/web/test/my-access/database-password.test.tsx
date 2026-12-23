@@ -12,6 +12,49 @@ import { DatabasePasswordDialog } from "../../src/features/my-access/DatabasePas
 import { I18nProvider } from "../../src/lib/i18n";
 import { createQueryClient } from "../../src/lib/query";
 import { mockServer } from "../../src/mocks/server";
+import { taskKeys } from "../../src/services/tasks";
+
+const secretKeys = vi.hoisted(() => [] as Uint8Array[]);
+vi.mock("@noble/post-quantum/ml-kem.js", async (importOriginal) => {
+  const { ml_kem768 } = await importOriginal<typeof import("@noble/post-quantum/ml-kem.js")>();
+  return {
+    ml_kem768: {
+      ...ml_kem768,
+      keygen: () => {
+        const pair = ml_kem768.keygen();
+        secretKeys.push(pair.secretKey);
+        return pair;
+      },
+    },
+  };
+});
+
+// WebKit's WebCrypto: no ML-KEM key generation or decapsulation. The fake server still encapsulates.
+function webKitCrypto({
+  refuses = ["ML-KEM-768"],
+  beforeX25519,
+}: {
+  refuses?: string[];
+  beforeX25519?: () => Promise<void> | undefined;
+} = {}) {
+  const generateKey = vi.fn(async (algorithm: unknown, ...rest: unknown[]) => {
+    if (typeof algorithm === "string" && refuses.includes(algorithm)) {
+      throw new DOMException("Unsupported", "NotSupportedError");
+    }
+    if (algorithm === "X25519") await beforeX25519?.();
+    return Reflect.apply(webcrypto.subtle.generateKey, webcrypto.subtle, [algorithm, ...rest]);
+  });
+  const subtle = new Proxy(webcrypto.subtle, {
+    get(target, name) {
+      if (name === "decapsulateBits") return undefined;
+      if (name === "generateKey") return generateKey;
+      return Reflect.get(target, name).bind(target);
+    },
+  });
+  return { subtle, generateKey, getRandomValues: webcrypto.getRandomValues.bind(webcrypto) };
+}
+
+const isZeroed = (bytes: Uint8Array) => bytes.every((byte) => byte === 0);
 
 beforeAll(() => {
   vi.stubGlobal("crypto", webcrypto);
@@ -23,6 +66,8 @@ afterEach(() => {
   window.localStorage.clear();
   window.sessionStorage.clear();
   vi.restoreAllMocks();
+  vi.stubGlobal("crypto", webcrypto);
+  secretKeys.length = 0;
 });
 afterAll(() => {
   mockServer.close();
@@ -245,4 +290,117 @@ it("closing while the order waits never picks up the password", async () => {
   expect(pickups).toBe(0);
   fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
   expect(screen.queryByText("Copy this password now. It won’t be shown again.")).toBeNull();
+});
+
+it("picks up a password in a browser without native ML-KEM and zeroes the key", async () => {
+  vi.stubGlobal("crypto", webKitCrypto());
+  const secret = "fictional-password-for-webkit";
+  let sealed = "";
+  let pickups = 0;
+  mockServer.use(
+    http.post("*/api/grants/42/database-password", async ({ request }) => {
+      const body = (await request.json()) as { recipientKey: string };
+      sealed = Buffer.from(
+        await sealForRecipient(
+          secret,
+          Buffer.from(body.recipientKey, "base64url"),
+          "dopusk/database-password/v1",
+          ["81", "42", "91", "7"],
+        ),
+      ).toString("base64url");
+      return HttpResponse.json({ taskId: 91 }, { status: 202 });
+    }),
+    http.get("*/api/tasks/91", () =>
+      HttpResponse.json({
+        id: 91,
+        operation: "issue_database_password",
+        status: "done",
+        attempts: 1,
+        createdAt: "2026-12-01T10:00:00Z",
+        result: { credentialId: 81 },
+      }),
+    ),
+    http.post("*/api/database-passwords/81/pickup", () => {
+      pickups++;
+      return HttpResponse.json({ sealed });
+    }),
+  );
+  renderDialog();
+  await submit();
+  await screen.findByText(secret);
+  expect(pickups).toBe(1);
+  expect(secretKeys).toHaveLength(1);
+  expect(secretKeys.every(isZeroed)).toBe(true);
+});
+
+it("blocks the order in a browser without X25519", async () => {
+  const webKit = webKitCrypto({ refuses: ["ML-KEM-768", "X25519"] });
+  vi.stubGlobal("crypto", webKit);
+  renderDialog();
+  await waitFor(() => expect(webKit.generateKey).toHaveBeenCalled());
+  await act(() => Promise.allSettled(webKit.generateKey.mock.results.map((call) => call.value)));
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByRole("alert").textContent).toContain(
+    "This browser cannot securely receive a password.",
+  );
+  expect(
+    within(dialog).getByRole("button", { name: "Get password" }).hasAttribute("disabled"),
+  ).toBe(true);
+  expect(secretKeys).toHaveLength(0);
+});
+
+it("zeroes the key when cancelled while the order waits", async () => {
+  vi.stubGlobal("crypto", webKitCrypto());
+  const task = Promise.withResolvers<void>();
+  let started = false;
+  let pickups = 0;
+  mockServer.use(
+    http.post("*/api/grants/42/database-password", () =>
+      HttpResponse.json({ taskId: 91 }, { status: 202 }),
+    ),
+    http.get("*/api/tasks/91", async () => {
+      started = true;
+      await task.promise;
+      return HttpResponse.json({
+        id: 91,
+        operation: "issue_database_password",
+        status: "done",
+        attempts: 1,
+        createdAt: "2026-12-01T10:00:00Z",
+        result: { credentialId: 81 },
+      });
+    }),
+    http.post("*/api/database-passwords/81/pickup", () => {
+      pickups++;
+      return HttpResponse.json({ sealed: "" });
+    }),
+  );
+  const queryClient = renderDialog();
+  await submit();
+  await waitFor(() => expect(started).toBe(true));
+  expect(secretKeys.map(isZeroed)).toEqual([false]);
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+  expect(secretKeys.map(isZeroed)).toEqual([true]);
+  task.resolve();
+  await waitFor(() => expect(queryClient.getQueryData(taskKeys.detail(91))).toBeDefined());
+  expect(pickups).toBe(0);
+});
+
+it("zeroes the key when closed while the key pair is still being created", async () => {
+  let held: Promise<void> | undefined;
+  vi.stubGlobal("crypto", webKitCrypto({ beforeX25519: () => held }));
+  const sent = vi.spyOn(globalThis, "fetch");
+  renderDialog();
+  const button = await screen.findByRole("button", { name: "Get password" });
+  await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+  const gate = Promise.withResolvers<void>();
+  held = gate.promise;
+  fireEvent.click(button);
+  await waitFor(() => expect(secretKeys).toHaveLength(1));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+  gate.resolve();
+  await waitFor(() => expect(secretKeys.map(isZeroed)).toEqual([true]));
+  expect(sent.mock.calls.map(([url]) => String(url))).not.toContainEqual(
+    expect.stringMatching(/\/database-password$/),
+  );
 });

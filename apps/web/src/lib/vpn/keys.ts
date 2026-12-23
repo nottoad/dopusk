@@ -23,6 +23,7 @@ export interface VpnDownloadKeys {
   deviceKeyFingerprint: string;
   recipient: VpnProfileRecipient;
   recipientKey: string;
+  dispose: () => void;
 }
 
 export async function deviceKeyFingerprint(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
@@ -43,26 +44,31 @@ function formatPem(label: string, bytes: Uint8Array): string {
 export async function createVpnDownloadKeys(
   protocol: VpnProfileProtocol = "wireguard",
 ): Promise<VpnDownloadKeys> {
-  const [device, recipientKeys] = await Promise.all([
-    protocol === "openvpn"
-      ? crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-384" }, true, ["sign"])
-      : crypto.subtle.generateKey("X25519", true, ["deriveBits"]),
-    createRecipientKeyPair(),
-  ]);
-  const devicePublic =
-    protocol === "openvpn"
-      ? await crypto.subtle.exportKey("spki", device.publicKey)
-      : await crypto.subtle.exportKey("raw", device.publicKey);
-  const deviceBytes = new Uint8Array(devicePublic);
+  const recipientKeys = await createRecipientKeyPair();
+  try {
+    const device =
+      protocol === "openvpn"
+        ? await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-384" }, true, ["sign"])
+        : await crypto.subtle.generateKey("X25519", true, ["deriveBits"]);
+    const devicePublic =
+      protocol === "openvpn"
+        ? await crypto.subtle.exportKey("spki", device.publicKey)
+        : await crypto.subtle.exportKey("raw", device.publicKey);
+    const deviceBytes = new Uint8Array(devicePublic);
 
-  return {
-    protocol,
-    devicePrivateKey: device.privateKey,
-    devicePublicKey: encodeBase64(deviceBytes),
-    deviceKeyFingerprint: await deviceKeyFingerprint(deviceBytes),
-    recipient: recipientKeys.recipient,
-    recipientKey: recipientKeys.recipientKey,
-  };
+    return {
+      protocol,
+      devicePrivateKey: device.privateKey,
+      devicePublicKey: encodeBase64(deviceBytes),
+      deviceKeyFingerprint: await deviceKeyFingerprint(deviceBytes),
+      recipient: recipientKeys.recipient,
+      recipientKey: recipientKeys.recipientKey,
+      dispose: recipientKeys.dispose,
+    };
+  } catch (cause) {
+    recipientKeys.dispose();
+    throw cause;
+  }
 }
 
 export function insertDevicePrivateKey(template: string, privateKey: string): string {

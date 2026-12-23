@@ -141,7 +141,7 @@ export const serviceIdentities = {
   "serviceIdentities.credentials.issue.rotationWarning":
     "Выпуск нового токена сразу отключает прежний токен в\u00a0целевой системе. Сервисы со\u00a0старым токеном перестанут работать немедленно.",
   "serviceIdentities.credentials.issue.unsupportedBrowser":
-    "Этот браузер не\u00a0поддерживает запечатанный забор токена (ML-KEM-768). Откройте dopusk в\u00a0актуальном браузере.",
+    "Этот браузер не\u00a0поддерживает запечатанный забор токена. Откройте dopusk в\u00a0актуальном браузере.",
   "serviceIdentities.credentials.issue.confirm": "Выпустить токен",
   "serviceIdentities.credentials.issue.busy": "Выпускаем…",
   "serviceIdentities.credentials.issue.error":

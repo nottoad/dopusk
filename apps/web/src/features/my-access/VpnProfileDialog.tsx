@@ -71,6 +71,7 @@ export function VpnProfileDialog({ grantId, personId, onClose }: VpnProfileDialo
     const current = order.current;
     order.current = null;
     if (current) {
+      current.keys?.dispose();
       current.keys = undefined;
       current.controller.abort();
     }
@@ -188,6 +189,7 @@ export function VpnProfileDialog({ grantId, personId, onClose }: VpnProfileDialo
           return;
         }
         const keys = await createVpnDownloadKeys(protocol);
+        if (signal.aborted) keys.dispose();
         signal.throwIfAborted();
         current.keys = keys;
         const { devicePublicKey, recipientKey } = keys;
