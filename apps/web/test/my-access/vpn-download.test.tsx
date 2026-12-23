@@ -24,6 +24,48 @@ const vpnGrant = {
   system: { ...ordinaryGrant.system, connectorType: "vpn" },
 };
 
+const secretKeys = vi.hoisted(() => [] as Uint8Array[]);
+vi.mock("@noble/post-quantum/ml-kem.js", async (importOriginal) => {
+  const { ml_kem768 } = await importOriginal<typeof import("@noble/post-quantum/ml-kem.js")>();
+  return {
+    ml_kem768: {
+      ...ml_kem768,
+      keygen: () => {
+        const pair = ml_kem768.keygen();
+        secretKeys.push(pair.secretKey);
+        return pair;
+      },
+    },
+  };
+});
+
+// WebKit's WebCrypto: no ML-KEM key generation or decapsulation. The fake server still encapsulates.
+function webKitCrypto({
+  refuses = ["ML-KEM-768"],
+  beforeX25519,
+}: {
+  refuses?: string[];
+  beforeX25519?: () => Promise<void> | undefined;
+} = {}) {
+  const generateKey = vi.fn(async (algorithm: unknown, ...rest: unknown[]) => {
+    if (typeof algorithm === "string" && refuses.includes(algorithm)) {
+      throw new DOMException("Unsupported", "NotSupportedError");
+    }
+    if (algorithm === "X25519") await beforeX25519?.();
+    return Reflect.apply(webcrypto.subtle.generateKey, webcrypto.subtle, [algorithm, ...rest]);
+  });
+  const subtle = new Proxy(webcrypto.subtle, {
+    get(target, name) {
+      if (name === "decapsulateBits") return undefined;
+      if (name === "generateKey") return generateKey;
+      return Reflect.get(target, name).bind(target);
+    },
+  });
+  return { subtle, generateKey, getRandomValues: webcrypto.getRandomValues.bind(webcrypto) };
+}
+
+const isZeroed = (bytes: Uint8Array) => bytes.every((byte) => byte === 0);
+
 beforeAll(() => {
   vi.stubGlobal("crypto", webcrypto);
   mockServer.listen({ onUnhandledFrame: "error" });
@@ -36,6 +78,8 @@ afterEach(() => {
   window.localStorage.clear();
   window.sessionStorage.clear();
   vi.restoreAllMocks();
+  vi.stubGlobal("crypto", webcrypto);
+  secretKeys.length = 0;
 });
 
 afterAll(() => {
@@ -88,38 +132,35 @@ function endpoint(protocol: "wireguard" | "amneziawg"): VpnGrantDevicesResponse 
   };
 }
 
-it("keeps email available when the browser cannot generate an ML-KEM-768 key", async () => {
-  const generateKey = vi
-    .fn()
-    .mockRejectedValue(new DOMException("Unsupported", "NotSupportedError"));
-  vi.stubGlobal("crypto", { subtle: { generateKey, decapsulateBits: vi.fn() } });
-  try {
-    mockServer.use(
-      http.get("*/api/grants/1002/devices", () => HttpResponse.json(endpoint("wireguard"))),
-      http.post("*/api/grants/1002/vpn-profile", async ({ request }) => {
-        expect(await request.json()).toEqual({ delivery: "email" });
-        return HttpResponse.json({ taskId: 423 }, { status: 202 });
+it("keeps email available when the browser has neither ML-KEM-768 nor X25519", async () => {
+  const webKit = webKitCrypto({ refuses: ["ML-KEM-768", "X25519"] });
+  vi.stubGlobal("crypto", webKit);
+  mockServer.use(
+    http.get("*/api/grants/1002/devices", () => HttpResponse.json(endpoint("wireguard"))),
+    http.post("*/api/grants/1002/vpn-profile", async ({ request }) => {
+      expect(await request.json()).toEqual({ delivery: "email" });
+      return HttpResponse.json({ taskId: 423 }, { status: 202 });
+    }),
+    http.get("*/api/tasks/423", () =>
+      HttpResponse.json({
+        id: 423,
+        operation: "issue_vpn_profile",
+        status: "done",
+        attempts: 1,
+        createdAt: "2026-11-27T12:40:00Z",
       }),
-      http.get("*/api/tasks/423", () =>
-        HttpResponse.json({
-          id: 423,
-          operation: "issue_vpn_profile",
-          status: "done",
-          attempts: 1,
-          createdAt: "2026-11-27T12:40:00Z",
-        }),
-      ),
-    );
-    renderMyAccess();
-    await openVpnProfile();
-    const email = await screen.findByRole("button", { name: "Send by email" });
-    expect(generateKey).toHaveBeenCalledWith("ML-KEM-768", false, ["decapsulateBits"]);
-    expect(screen.queryByRole("button", { name: "Download to this device or phone" })).toBe(null);
-    fireEvent.click(email);
-    await screen.findByText("VPN profile sent by email");
-  } finally {
-    vi.stubGlobal("crypto", webcrypto);
-  }
+    ),
+  );
+  renderMyAccess();
+  await openVpnProfile();
+  const email = await screen.findByRole("button", { name: "Send by email" });
+  await waitFor(() =>
+    expect(webKit.generateKey).toHaveBeenCalledWith("X25519", false, ["deriveBits"]),
+  );
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(screen.queryByRole("button", { name: "Download to this device or phone" })).toBe(null);
+  fireEvent.click(email);
+  await screen.findByText("VPN profile sent by email");
 });
 
 it("offers VPN actions only on VPN grants and keeps email available for OpenVPN", async () => {
@@ -621,4 +662,76 @@ it("aborts an in-flight pickup when the holder closes the dialog", async () => {
   } finally {
     complete.resolve();
   }
+});
+
+it("downloads a profile in a browser without native ML-KEM and zeroes the key", async () => {
+  vi.stubGlobal("crypto", webKitCrypto());
+  installDownloadHandlers("wireguard", `[Interface]\nPrivateKey = ${marker}\n`);
+  renderMyAccess();
+  await openVpnProfile();
+  await orderFromDialog();
+  await screen.findByRole("button", { name: "Download .conf" }, { timeout: 5000 });
+  expect(secretKeys).toHaveLength(1);
+  expect(secretKeys.every(isZeroed)).toBe(true);
+});
+
+it("zeroes the key when closed while the task is pending", async () => {
+  vi.stubGlobal("crypto", webKitCrypto());
+  const task = Promise.withResolvers<void>();
+  const pickup = vi.fn(() => HttpResponse.json({ sealed: "unused" }));
+  let started = false;
+  mockServer.use(
+    http.get("*/api/grants/1002/devices", () => HttpResponse.json(endpoint("wireguard"))),
+    http.post("*/api/grants/1002/vpn-profile", () =>
+      HttpResponse.json({ taskId: 423 }, { status: 202 }),
+    ),
+    http.get("*/api/tasks/423", async () => {
+      started = true;
+      await task.promise;
+      return HttpResponse.json({
+        id: 423,
+        operation: "issue_vpn_profile",
+        status: "done",
+        attempts: 1,
+        result: { deviceId: "445" },
+        createdAt: "2026-11-27T12:40:00Z",
+      });
+    }),
+    http.post("*/api/vpn/devices/445/pickup", pickup),
+  );
+  renderMyAccess();
+  await openVpnProfile();
+  await orderFromDialog();
+  await waitFor(() => expect(started).toBe(true));
+  expect(secretKeys.map(isZeroed)).toEqual([false]);
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(secretKeys.map(isZeroed)).toEqual([true]);
+  task.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(pickup).not.toHaveBeenCalled();
+});
+
+it("zeroes the key when closed while the download keys are still being created", async () => {
+  let held: Promise<void> | undefined;
+  vi.stubGlobal("crypto", webKitCrypto({ beforeX25519: () => held }));
+  let orders = 0;
+  mockServer.use(
+    http.get("*/api/grants/1002/devices", () => HttpResponse.json(endpoint("wireguard"))),
+    http.post("*/api/grants/1002/vpn-profile", () => {
+      orders++;
+      return HttpResponse.json({ taskId: 423 }, { status: 202 });
+    }),
+  );
+  renderMyAccess();
+  await openVpnProfile();
+  await screen.findByRole("button", { name: "Download to this device or phone" });
+  const gate = Promise.withResolvers<void>();
+  held = gate.promise;
+  await orderFromDialog();
+  await waitFor(() => expect(secretKeys).toHaveLength(1));
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  gate.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(secretKeys.map(isZeroed)).toEqual([true]);
+  expect(orders).toBe(0);
 });
