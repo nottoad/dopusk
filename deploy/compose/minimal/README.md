@@ -67,11 +67,22 @@ With the GitLab system in `config.yaml` and no token in `.env`, `worker` exits a
 
 The reverse proxy on the host holds the TLS certificate and forwards requests to `api` over plain HTTP at `127.0.0.1:3000` (or `DOPUSK_HTTP_PORT`). Set `app.baseUrl` to the public `https://` address in `config.yaml`. dopusk uses that address for notification links and the sign-in redirect URI (`{app.baseUrl}/api/auth/callback/keycloak`). Keep the port of `api` bound to loopback.
 
-`api` ignores the proxy headers only when the connection comes from a known public address, one outside the loopback, private and link-local ranges. Otherwise, including when the connection address is missing or cannot be parsed, the client address for its rate limits and session records is the rightmost entry of `X-Forwarded-For` if it is a valid IP address, else `X-Real-IP` if it is valid, else the connection address. So:
+By default `api` ignores the proxy headers only when the connection comes from a known public address, one outside the loopback, private and link-local ranges. Otherwise, including when the connection address is missing or cannot be parsed, the client address for its rate limits and session records is the rightmost entry of `X-Forwarded-For` if it is a valid IP address, else `X-Real-IP` if it is valid, else the connection address. So:
 
 - Only the designated nearest reverse proxy should reach `api`.
 - That proxy must overwrite `X-Forwarded-For` with the single verified client address, or make sure that address is the rightmost entry. It must also overwrite or strip any incoming `X-Real-IP`.
 - In a chain of proxies, the nearest one must derive the client address from a trusted upstream hop. If it appends the address of the upstream proxy to the right instead, all users behind that proxy share one sign-in rate limit and that address is recorded on their sessions.
+
+With a load balancer or another proxy in front of the one on the host, you can instead let each proxy append to `X-Forwarded-For` and list them all in `config.yaml`:
+
+```yaml
+http:
+  trustedProxies:
+    - 192.0.2.1 # replace with the gateway of the Compose network: the proxy on the host
+    - 198.51.100.10 # the load balancer in front of it
+```
+
+`api` does not see the proxy on the host as `127.0.0.1`: a connection to the published port arrives from an address of the Compose network, normally its gateway. Print the gateway with `docker network inspect dopusk_default -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}'`, and check it again after the network is recreated. With a non-empty list `api` ignores the proxy headers of a connection whose address is known and not listed; when the address is missing or cannot be parsed, the headers are still read. Apply the change with `docker compose up -d --force-recreate api`.
 
 More in [Client address behind a proxy](../../../docs/INSTALL.md#client-address-behind-a-proxy).
 

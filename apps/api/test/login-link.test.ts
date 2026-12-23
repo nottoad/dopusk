@@ -267,18 +267,18 @@ describe("POST /api/auth/login-link", () => {
     const proxiedReq = new Request(`${APP_ORIGIN}/api/auth/login-link`, {
       headers: { "x-forwarded-for": "198.51.100.1, 203.0.113.77" },
     });
-    expect(extractClientIp(proxiedReq, "127.0.0.1")).toBe("203.0.113.77");
-    expect(extractClientIp(proxiedReq, "fd00::1")).toBe("203.0.113.77");
+    expect(extractClientIp(proxiedReq, "127.0.0.1", [])).toBe("203.0.113.77");
+    expect(extractClientIp(proxiedReq, "fd00::1", [])).toBe("203.0.113.77");
 
     // Direct connection from a non-proxy public IP must ignore spoofed proxy headers completely
-    expect(extractClientIp(proxiedReq, "198.51.100.99")).toBe("198.51.100.99");
+    expect(extractClientIp(proxiedReq, "198.51.100.99", [])).toBe("198.51.100.99");
 
     // Invalid rightmost X-Forwarded-For falls back to valid X-Real-IP or socket IP, never leftmost
     const malformedXffReq = new Request(`${APP_ORIGIN}/api/auth/login-link`, {
       headers: { "x-forwarded-for": "198.51.100.1, ...." },
     });
-    expect(extractClientIp(malformedXffReq, "127.0.0.1")).toBe("127.0.0.1");
-    expect(extractClientIp(malformedXffReq)).toBeUndefined();
+    expect(extractClientIp(malformedXffReq, "127.0.0.1", [])).toBe("127.0.0.1");
+    expect(extractClientIp(malformedXffReq, undefined, [])).toBeUndefined();
 
     // HTTP verification: varying leftmost X-Forwarded-For cannot bypass rate limit
     const app = buildApp({ maxAttempts: 2, windowMs: 60_000 });

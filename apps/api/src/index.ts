@@ -532,7 +532,11 @@ export function createApp(deps: ApiDeps): ApiApp {
       if (isCrossOriginUnsafeRequest(request, appOrigin)) {
         return createCorsDeniedResponse();
       }
-      const clientIp = extractClientIp(request, requestRemoteAddresses.get(request));
+      const clientIp = extractClientIp(
+        request,
+        requestRemoteAddresses.get(request),
+        deps.config.http.trustedProxies,
+      );
       const rateDecision = loginLinkRateLimiter.check(toRateLimitIpKey(clientIp));
       if (!rateDecision.allowed) {
         return new Response(
@@ -589,7 +593,11 @@ export function createApp(deps: ApiDeps): ApiApp {
     "auth.handler": ({ request }) => {
       const headers = new Headers(request.headers);
       headers.delete(INTERNAL_CLIENT_IP_HEADER);
-      const clientIp = extractClientIp(request, requestRemoteAddresses.get(request));
+      const clientIp = extractClientIp(
+        request,
+        requestRemoteAddresses.get(request),
+        deps.config.http.trustedProxies,
+      );
       if (clientIp) headers.set(INTERNAL_CLIENT_IP_HEADER, clientIp);
       return deps.auth.handler(new Request(request, { headers }));
     },

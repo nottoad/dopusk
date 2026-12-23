@@ -24,7 +24,7 @@ Each limit below applies to one `api` replica and resets when the replica restar
 
 - A message is at most 64 KiB.
 - A credential makes up to 60 read calls and 10 mutation calls per minute.
-- A client address with 10 failed Bearer attempts in a minute (a missing, malformed, unknown, expired or revoked credential) receives `429` with `Retry-After` for every request, valid credentials included, until the oldest failure leaves the minute. The address is the connection address; `X-Forwarded-For` and `X-Real-IP` are read only when the connection comes from a loopback or private address.
+- A client address with 10 failed Bearer attempts in a minute (a missing, malformed, unknown, expired or revoked credential) receives `429` with `Retry-After` for every request, valid credentials included, until the oldest failure leaves the minute. By default the address is the connection address; `X-Forwarded-For` and `X-Real-IP` are read only when that address is loopback, private or link-local, or is missing or cannot be parsed. With a non-empty `http.trustedProxies` those ranges no longer apply: the proxy headers are ignored when the connection address is known and not listed ([Client address behind a proxy](INSTALL.md#client-address-behind-a-proxy)).
 
 ## Issue and revoke credentials
 
